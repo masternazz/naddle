@@ -33,6 +33,7 @@ add_subdirectory(apps/game-doctor)
 add_subdirectory(apps/hotkey-doctor)
 add_subdirectory(apps/ipc-doctor)
 add_subdirectory(apps/library-doctor)
+add_subdirectory(apps/process-audio-doctor)
 add_subdirectory(apps/recorder-runtime-doctor)
 add_subdirectory(apps/recorder-doctor)
 

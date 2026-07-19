@@ -9,6 +9,8 @@ add_library(
   STATIC
     src/audio_capture_windows.cpp
     src/audio_endpoints_windows.cpp
+    src/audio_process_capture_windows.cpp
+    src/audio_process_routing.cpp
     src/audio_timing.cpp
     src/capabilities_windows.cpp
     src/capture_frame_probe_windows.cpp
@@ -74,6 +76,7 @@ target_link_libraries(
     dwmapi
     mf
     mfplat
+    mmdevapi
     mfuuid
     ole32
     propsys
