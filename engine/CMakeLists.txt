@@ -14,6 +14,8 @@ add_library(
     src/audio_timing.cpp
     src/capabilities_windows.cpp
     src/capture_frame_probe_windows.cpp
+    src/capture_frame_queue.cpp
+    src/capture_frame_source_windows.cpp
     src/capture_source_rules.cpp
     src/capture_sources_windows.cpp
     src/config_configuration_codec.cpp
@@ -35,6 +37,10 @@ add_library(
     src/library_store_catalog.cpp
     src/library_store_codec.cpp
     src/library_store_windows.cpp
+    src/media_h264.cpp
+    src/media_matroska_muxer_windows.cpp
+    src/media_matroska_validator.cpp
+    src/media_packet.cpp
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
     src/recorder_coordinator.cpp

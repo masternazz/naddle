@@ -79,5 +79,5 @@ still discards all captured samples and reports packet, frame, silence, disconti
 and queue-overflow counters. Silence is a valid result when the target tree owns no active render
 stream.
 
-[sample]: https://learn.microsoft.com/windows/win32/coreaudio/application-loopback
+[sample]: https://learn.microsoft.com/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/
 [mode]: https://learn.microsoft.com/windows/win32/api/audioclientactivationparams/ne-audioclientactivationparams-process_loopback_mode

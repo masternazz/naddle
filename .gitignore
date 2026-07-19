@@ -3,6 +3,7 @@ build/
 out/
 bin/
 obj/
+*.obj
 .vs/
 CMakeCache.txt
 CMakeFiles/
