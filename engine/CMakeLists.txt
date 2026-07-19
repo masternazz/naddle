@@ -36,6 +36,8 @@ add_library(
     src/system_recommendation.cpp
     src/service_named_pipe_windows.cpp
     src/service_protocol.cpp
+    src/ui_desktop_model.cpp
+    src/ui_recorder_controller.cpp
 )
 
 add_library(Naddle::Engine ALIAS naddle_engine)
