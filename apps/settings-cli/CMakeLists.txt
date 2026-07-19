@@ -1,0 +1,5 @@
+add_executable(naddle_settings_cli main.cpp)
+set_target_properties(naddle_settings_cli PROPERTIES OUTPUT_NAME "naddle-settings")
+target_compile_features(naddle_settings_cli PRIVATE cxx_std_20)
+target_link_libraries(naddle_settings_cli PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_settings_cli)

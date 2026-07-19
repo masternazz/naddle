@@ -1,5 +1,9 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <Windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdlib>
@@ -7,6 +11,7 @@
 #include <filesystem>
 #include <iostream>
 #include <mutex>
+#include <naddle/config/configuration_store.hpp>
 #include <naddle/config/settings.hpp>
 #include <naddle/input/hotkey.hpp>
 #include <naddle/input/hotkey_manager.hpp>
@@ -24,27 +29,25 @@ namespace {
 
 using namespace std::chrono_literals;
 
-// Supplies one fixed configuration so the coordinator has a pipeline to start. The desktop UI never
-// sends settings, so the host applies this revision itself at startup.
+// Supplies the persisted configuration so the coordinator has a pipeline to start. The desktop UI
+// never sends settings, so the host applies its stored settings itself at startup.
 class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
  public:
+  explicit HostSettingsSource(naddle::AppSettings settings) : settings_(std::move(settings)) {}
+
   [[nodiscard]] std::optional<naddle::runtime::ResolvedSettings> load(
       const std::uint64_t /*revision*/) override {
-    naddle::AppSettings settings;
-    settings.capture_mode = naddle::CaptureMode::display;
-    settings.capture_target_id = "primary-display";
-    settings.video.width = 1920;
-    settings.video.height = 1080;
-    settings.video.frames_per_second = 60;
-    settings.video.encoder = naddle::EncoderPreference::automatic;
     return naddle::runtime::ResolvedSettings{
-        .settings = std::move(settings),
+        .settings = settings_,
         .change = naddle::recorder::SettingsChange::RestartRequired,
     };
   }
+
+ private:
+  naddle::AppSettings settings_;
 };
 
-[[nodiscard]] std::filesystem::path clips_directory() {
+[[nodiscard]] std::filesystem::path naddle_directory() {
   std::filesystem::path directory;
   wchar_t* profile = nullptr;
   std::size_t length = 0;
@@ -60,15 +63,63 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
   return directory;
 }
 
+[[nodiscard]] std::filesystem::path configuration_path() {
+  return naddle_directory() / "config.naddle";
+}
+
+// Loads the persisted configuration, always returning a usable document: a missing or corrupt file
+// yields validated defaults so the host can still run.
+[[nodiscard]] naddle::config::ConfigurationDocument load_configuration() {
+  const naddle::config::ConfigurationStore store(configuration_path());
+  const auto result = store.load();
+  if (result.can_apply()) {
+    return result.document;
+  }
+  return {};
+}
+
+// Translates persisted settings into the replay recorder's runtime options.
+[[nodiscard]] naddle::recording::ReplayRecorderOptions recorder_options(
+    const naddle::AppSettings& settings) {
+  std::uint32_t retention_seconds = 30;
+  for (const std::uint32_t duration : settings.replay.clip_durations_seconds) {
+    retention_seconds = std::max(retention_seconds, duration);
+  }
+  auto preference = naddle::encoding::StreamEncoderPreference::PreferHardware;
+  if (settings.video.encoder == naddle::EncoderPreference::cpu) {
+    preference = naddle::encoding::StreamEncoderPreference::RequireSoftware;
+  }
+  return naddle::recording::ReplayRecorderOptions{
+      .segment_config = {.target_segment_duration =
+                             std::chrono::seconds{std::max<std::uint32_t>(
+                                 settings.replay.segment_duration_seconds, 1)},
+                         .retention = std::chrono::seconds{retention_seconds}},
+      .frames_per_second = std::max<std::uint32_t>(settings.video.frames_per_second, 1),
+      .bitrate = std::max<std::uint32_t>(settings.video.bitrate_bits_per_second, 1'000'000),
+      .capture_system_audio = settings.audio.game_track || settings.audio.compatibility_mix,
+      .capture_microphone = settings.audio.microphone_track,
+      .encoder_preference = preference,
+  };
+}
+
+[[nodiscard]] std::filesystem::path clips_directory() {
+  const auto directory = naddle_directory() / "clips";
+  std::error_code error;
+  std::filesystem::create_directories(directory, error);
+  return directory;
+}
+
 // Binds the recorder coordinator to the real capture pipeline. Coordinator port callbacks arrive on
 // the serialized dispatch thread and must return promptly, so slow work (starting capture, freezing
 // a clip) is handed to a worker thread that reports completion back into the coordinator.
 class RecorderHost final : public naddle::recorder::RecorderPorts {
  public:
   RecorderHost()
-      : coordinator_(*this),
+      : configuration_(load_configuration()),
+        settings_source_(configuration_.settings),
+        coordinator_(*this),
         dispatcher_(coordinator_, settings_source_),
-        recorder_({.segment_config = {.target_segment_duration = 2s, .retention = 30s}}),
+        recorder_(recorder_options(configuration_.settings)),
         clips_directory_(clips_directory()) {}
 
   [[nodiscard]] bool start() {
@@ -89,8 +140,8 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       static_cast<void>(dispatcher_.dispatch(naddle::service::make_apply_settings(next_id(), 1)));
     }
 
-    hotkeys_ = std::make_unique<naddle::input::HotkeyManager>(naddle::input::HotkeyManagerOptions{
-        .bindings = naddle::input::default_replay_hotkeys()});
+    hotkeys_ = std::make_unique<naddle::input::HotkeyManager>(
+        naddle::input::HotkeyManagerOptions{.bindings = configuration_.replay_hotkeys});
     hotkeys_running_ = hotkeys_->start();
     if (hotkeys_running_) {
       hotkey_thread_ = std::thread([this] { hotkey_loop(); });
@@ -262,6 +313,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     }
   }
 
+  naddle::config::ConfigurationDocument configuration_;
   HostSettingsSource settings_source_;
   naddle::recorder::RecorderCoordinator coordinator_;
   naddle::runtime::RecorderRuntimeDispatcher dispatcher_;
@@ -359,7 +411,8 @@ int main(const int argument_count, const char* const* arguments) {
   }
 
   RecorderHost host;
-  std::cout << "Naddle recorder host\nclips: " << host.clips_directory_path().string() << '\n';
+  std::cout << "Naddle recorder host\nconfig: " << configuration_path().string()
+            << "\nclips: " << host.clips_directory_path().string() << '\n';
   if (!host.start()) {
     return EXIT_FAILURE;
   }

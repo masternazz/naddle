@@ -38,6 +38,7 @@ add_subdirectory(apps/record-doctor)
 add_subdirectory(apps/recorder-host)
 add_subdirectory(apps/replay-doctor)
 add_subdirectory(apps/replay-live-doctor)
+add_subdirectory(apps/settings-cli)
 add_subdirectory(apps/recorder-runtime-doctor)
 add_subdirectory(apps/recorder-doctor)
 
