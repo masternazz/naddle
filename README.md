@@ -6,10 +6,11 @@ Naddle is a Windows-first instant replay and game-clipping application. Its
 goal is to combine a simple Medal-style workflow with configurable capture,
 GPU-vendor independence, and editable multi-track audio.
 
-> Status: pre-alpha engine development. The native foundation builds and tests;
-> live diagnostics enumerate capture/audio targets, acquire Windows Graphics
-> Capture frames, measure WASAPI loopback/microphone timing, and exercise the
-> replay segment lifecycle without persisting private audio.
+> Status: pre-alpha engine development, not yet a usable recorder. The native
+> foundation, desktop/tray controller, secure IPC, settings/profiles/hotkeys,
+> replay lifecycle, and durable clip catalog build and test. Live diagnostics
+> acquire Windows Graphics Capture frames, measure WASAPI timing, and produce a
+> validated hardware-only H.264 elementary stream on supported GPUs.
 
 ## Product goals
 
@@ -25,18 +26,20 @@ GPU-vendor independence, and editable multi-track audio.
 detect the machine's capabilities, and fall back safely. Physical encoder,
 memory, disk, and game-performance limits still apply.
 
-## Day-one prototype
+## Implemented foundation
 
-The first prototype is intentionally narrower than the complete product:
+The repository now includes:
 
 - Windows project and build pipeline
 - GPU and encoder capability detection
 - Display/window capture proof of concept
-- H.264 hardware encoding when supported
+- Real GPU-backed H.264 sample encoding when supported, with no silent software fallback
 - Rolling replay-buffer experiment
-- Global save-clip hotkey
+- Persistent configurable global replay hotkeys
 - Basic system-audio and microphone plumbing
-- Diagnostic logging
+- Secure per-user named-pipe commands and a native desktop/tray controller
+- Atomic settings and clip-catalog recovery
+- Sanitized diagnostic logging
 
 It will not yet be a production-ready Medal replacement. The polished clip
 library, editor, game-event auto-clipping, cloud sharing, installer, updater,
@@ -60,11 +63,15 @@ Run focused hardware diagnostics with:
 ./scripts/doctor.ps1 -Configuration Release
 ./out/build/windows-release/apps/capture-doctor/Release/naddle-capture-doctor.exe --probe-first-display
 ./out/build/windows-release/apps/audio-doctor/Release/naddle-audio-doctor.exe --capture loopback --seconds 2
+./out/build/windows-release/apps/encode-sample-doctor/Release/naddle-encode-sample-doctor.exe
+./out/build/windows-release/apps/desktop/Release/naddle-desktop.exe --diagnostic
 ```
 
 The diagnostics enumerate DXGI adapters and capture targets, Media Foundation
-H.264/HEVC/AV1 encoders, and Windows audio endpoints. Captured frames currently
-produce metadata only, and the audio diagnostic always discards raw samples.
+H.264/HEVC/AV1 encoders, and Windows audio endpoints. The H.264 sample diagnostic
+generates synthetic GPU frames, validates the temporary elementary stream, and
+removes it. Captured private frames currently produce metadata only, and the
+audio diagnostic always discards raw samples.
 
 ## Planned architecture
 
@@ -89,7 +96,7 @@ or restarting the interface does not destroy the active replay buffer.
 apps/doctor/         Hardware capability diagnostic
 apps/audio-doctor/   WASAPI endpoint and timing diagnostic
 apps/capture-doctor/ Display/window and frame diagnostic
-apps/desktop/        Desktop UI (planned)
+apps/desktop/        Native desktop/tray recorder controller
 engine/              Native capture and recording engine
 docs/                Product and engineering documentation
 scripts/             Repeatable developer build and diagnostic commands
