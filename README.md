@@ -6,8 +6,10 @@ Naddle is a Windows-first instant replay and game-clipping application. Its
 goal is to combine a simple Medal-style workflow with configurable capture,
 GPU-vendor independence, and editable multi-track audio.
 
-> Status: pre-alpha. The native foundation builds, tests, and reports local
-> graphics adapters, hardware video encoders, and audio endpoints.
+> Status: pre-alpha engine development. The native foundation builds and tests;
+> live diagnostics enumerate capture/audio targets, acquire Windows Graphics
+> Capture frames, measure WASAPI loopback/microphone timing, and exercise the
+> replay segment lifecycle without persisting private audio.
 
 ## Product goals
 
@@ -52,9 +54,17 @@ cd naddle
 ./scripts/doctor.ps1
 ```
 
-The diagnostic currently enumerates DXGI graphics adapters, Media Foundation
-H.264/HEVC/AV1 hardware encoders, and active Windows audio inputs and outputs.
-It does not record yet.
+Run focused hardware diagnostics with:
+
+```powershell
+./scripts/doctor.ps1 -Configuration Release
+./out/build/windows-release/apps/capture-doctor/Release/naddle-capture-doctor.exe --probe-first-display
+./out/build/windows-release/apps/audio-doctor/Release/naddle-audio-doctor.exe --capture loopback --seconds 2
+```
+
+The diagnostics enumerate DXGI adapters and capture targets, Media Foundation
+H.264/HEVC/AV1 encoders, and Windows audio endpoints. Captured frames currently
+produce metadata only, and the audio diagnostic always discards raw samples.
 
 ## Planned architecture
 
@@ -76,17 +86,20 @@ or restarting the interface does not destroy the active replay buffer.
 ## Repository layout
 
 ```text
-apps/doctor/        Hardware capability diagnostic
-apps/desktop/       Desktop UI (planned)
-engine/             Native capture and recording engine
-docs/               Product and engineering documentation
-scripts/            Repeatable developer build and diagnostic commands
-tests/              Automated engine tests
+apps/doctor/         Hardware capability diagnostic
+apps/audio-doctor/   WASAPI endpoint and timing diagnostic
+apps/capture-doctor/ Display/window and frame diagnostic
+apps/desktop/        Desktop UI (planned)
+engine/              Native capture and recording engine
+docs/                Product and engineering documentation
+scripts/             Repeatable developer build and diagnostic commands
+tests/               Automated engine tests
 ```
 
-See [the day-one plan](docs/DAY_ONE.md), [architecture](docs/ARCHITECTURE.md),
-[roadmap](docs/ROADMAP.md), and [v1 specification](docs/V1_SPEC.md) for the
-implementation sequence.
+See the [full execution plan](docs/EXECUTION_PLAN.md),
+[architecture](docs/ARCHITECTURE.md), [replay invariants](docs/REPLAY_BUFFER.md),
+[dependency policy](docs/DEPENDENCIES.md), [roadmap](docs/ROADMAP.md), and
+[v1 specification](docs/V1_SPEC.md) for the implementation sequence.
 
 ## Contributing
 
@@ -95,7 +108,7 @@ Development happens on short feature branches through pull requests. Run
 [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and privacy requirements.
 
 Current work is tracked in [GitHub Issues](https://github.com/masternazz/naddle/issues)
-and grouped by the M0-M3 milestones.
+and grouped by the M0-M7 milestones.
 
 ## Supported platform
 

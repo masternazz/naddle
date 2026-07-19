@@ -12,23 +12,27 @@ application.
 - [x] GPU, Media Foundation encoder, and audio-endpoint capability report
 - [x] Basic unit-test target
 - [x] Windows continuous-integration workflow
+- [x] Display and eligible top-level-window enumeration
+- [x] Windows Graphics Capture/D3D11 frame metadata probe
+- [x] Named WASAPI endpoints, loopback, and microphone timing probe
+- [x] Thread-safe reference-counted replay segment metadata ring
 
 ## Next implementation slice
 
-- [ ] Enumerate capturable displays and top-level windows
-- [ ] Create a D3D11 device on the selected physical adapter
-- [ ] Acquire Windows Graphics Capture permission and the selected target
-- [ ] Deliver timestamped frames to a bounded in-process queue
-- [ ] Report resolution, color format, frame cadence, and dropped-frame count
-- [ ] Stop and restart cleanly when the target closes or changes size
+- [x] Enumerate capturable displays and top-level windows
+- [x] Create a D3D11 device on the selected physical adapter
+- [x] Acquire a Windows Graphics Capture session for a selected target
+- [x] Deliver timestamped frame metadata to a bounded in-process queue
+- [x] Report resolution, color format, frame cadence, and dropped-frame count
+- [x] Stop cleanly and recreate the frame pool when content size changes
 
 ## Parallel audio slice
 
-- [ ] Enumerate friendly names and stable IDs for render and capture devices
-- [ ] Capture the default output with WASAPI loopback
-- [ ] Capture one selected microphone
-- [ ] Timestamp both streams against a shared monotonic clock
-- [ ] Report sample rate, channel layout, discontinuities, and clock drift
+- [x] Enumerate friendly names and stable IDs for render and capture devices
+- [x] Capture the default output with WASAPI loopback
+- [x] Capture one selected microphone
+- [x] Timestamp both streams against a shared monotonic clock
+- [x] Report sample rate, channel layout, discontinuities, and clock drift
 
 ## Day-one exit criteria
 

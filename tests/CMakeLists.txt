@@ -4,3 +4,45 @@ target_link_libraries(naddle_core_tests PRIVATE Naddle::Engine)
 naddle_set_warnings(naddle_core_tests)
 
 add_test(NAME naddle_core_tests COMMAND naddle_core_tests)
+
+add_executable(naddle_diagnostics_tests diagnostics_tests.cpp)
+target_compile_features(naddle_diagnostics_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_diagnostics_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_diagnostics_tests)
+
+add_test(NAME naddle_diagnostics_tests COMMAND naddle_diagnostics_tests)
+
+add_executable(naddle_settings_tests settings_tests.cpp)
+target_compile_features(naddle_settings_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_settings_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_settings_tests)
+
+add_test(NAME naddle_settings_tests COMMAND naddle_settings_tests)
+
+add_executable(naddle_bounded_queue_tests bounded_queue_tests.cpp)
+target_compile_features(naddle_bounded_queue_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_bounded_queue_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_bounded_queue_tests)
+
+add_test(NAME naddle_bounded_queue_tests COMMAND naddle_bounded_queue_tests)
+
+add_executable(naddle_replay_buffer_tests replay_buffer_tests.cpp)
+target_compile_features(naddle_replay_buffer_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_replay_buffer_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_replay_buffer_tests)
+
+add_test(NAME naddle_replay_buffer_tests COMMAND naddle_replay_buffer_tests)
+
+add_executable(naddle_audio_timing_tests audio_timing_tests.cpp)
+target_compile_features(naddle_audio_timing_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_audio_timing_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_audio_timing_tests)
+
+add_test(NAME naddle_audio_timing_tests COMMAND naddle_audio_timing_tests)
+
+add_executable(naddle_capture_source_rules_tests capture_source_rules_tests.cpp)
+target_compile_features(naddle_capture_source_rules_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_capture_source_rules_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_capture_source_rules_tests)
+
+add_test(NAME naddle_capture_source_rules_tests COMMAND naddle_capture_source_rules_tests)

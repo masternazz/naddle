@@ -7,7 +7,16 @@ configure_file(
 add_library(
   naddle_engine
   STATIC
+    src/audio_capture_windows.cpp
+    src/audio_endpoints_windows.cpp
+    src/audio_timing.cpp
     src/capabilities_windows.cpp
+    src/capture_frame_probe_windows.cpp
+    src/capture_source_rules.cpp
+    src/capture_sources_windows.cpp
+    src/diagnostics.cpp
+    src/replay_buffer.cpp
+    src/settings.cpp
 )
 
 add_library(Naddle::Engine ALIAS naddle_engine)
@@ -34,10 +43,14 @@ target_link_libraries(
   naddle_engine
   PRIVATE
     dxgi
+    d3d11
+    dwmapi
     mf
     mfplat
     mfuuid
     ole32
+    propsys
+    windowsapp
 )
 
 naddle_set_warnings(naddle_engine)

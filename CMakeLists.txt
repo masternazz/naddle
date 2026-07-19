@@ -20,6 +20,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 include(cmake/CompilerWarnings.cmake)
 
 add_subdirectory(engine)
+add_subdirectory(apps/audio-doctor)
+add_subdirectory(apps/capture-doctor)
 add_subdirectory(apps/doctor)
 
 if(NADDLE_BUILD_TESTS)

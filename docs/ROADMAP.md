@@ -7,9 +7,10 @@
 - Create the Windows build, formatting, tests, and CI checks.
 - Define structured logs and a machine-capability report.
 
-Current status: in progress. The native build, initial tests, CI definition,
-and GPU/encoder/audio capability diagnostic are present. Dependency licensing
-and the first capture-frame diagnostic remain open.
+Current status: substantially complete. The native build, tests, CI, structured
+diagnostics, dependency boundary, GPU/encoder/audio capability report, live WGC
+frame probe, live WASAPI timing probe, and replay metadata ring are present.
+Public distribution licensing remains an owner decision.
 
 Exit condition: a fresh checkout builds successfully and reports the machine's
 Windows, GPU, encoder, display, and audio-device capabilities.

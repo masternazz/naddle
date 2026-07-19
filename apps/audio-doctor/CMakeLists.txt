@@ -1,0 +1,5 @@
+add_executable(naddle_audio_doctor main.cpp)
+set_target_properties(naddle_audio_doctor PROPERTIES OUTPUT_NAME "naddle-audio-doctor")
+target_compile_features(naddle_audio_doctor PRIVATE cxx_std_20)
+target_link_libraries(naddle_audio_doctor PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_audio_doctor)
