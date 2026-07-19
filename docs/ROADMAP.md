@@ -1,0 +1,88 @@
+# ClipForge roadmap
+
+## Milestone 0: foundation
+
+- Finalize v1 requirements and non-goals.
+- Select the capture/encoding dependency strategy and compatible licenses.
+- Create the Windows build, formatting, tests, and CI checks.
+- Define structured logs and a machine-capability report.
+
+Exit condition: a fresh checkout builds successfully and reports the machine's
+Windows, GPU, encoder, display, and audio-device capabilities.
+
+## Milestone 1: capture spike
+
+- Capture a selected display or window into Direct3D 11 textures.
+- Preserve native resolution and timestamps.
+- Negotiate an available H.264 hardware encoder.
+- Fall back cleanly when hardware encoding is unavailable.
+- Write a playable local test recording.
+
+Exit condition: a 30-minute 1080p60 test recording has stable frame pacing and
+remains synchronized on the initial development machine.
+
+## Milestone 2: audio and synchronization
+
+- Capture system output, microphone input, and selected applications.
+- Resample sources into a consistent internal format.
+- Correct clock drift without abrupt audio changes.
+- Write a combined compatibility track and isolated source tracks.
+- Handle default-device changes and device disconnection.
+
+Exit condition: game, microphone, and voice-chat tracks remain independently
+editable and synchronized with the video.
+
+## Milestone 3: instant replay
+
+- Write short, independently managed recording segments.
+- Maintain disk-backed rolling buffers for multiple clip lengths.
+- Register configurable global hotkeys.
+- Freeze referenced segments without stopping capture.
+- Finalize clips asynchronously without re-encoding where possible.
+- Enforce storage limits and remove only unreferenced segments.
+
+Exit condition: repeatedly saving overlapping clips does not interrupt capture
+or corrupt earlier clips.
+
+## Milestone 4: desktop experience
+
+- Add a first-run hardware test and recommended profile.
+- Add tray controls, capture status, and failure notifications.
+- Expose encoder, codec, resolution, FPS, quality, and track settings.
+- Add per-game profiles and automatic foreground-game selection.
+- Keep the recording service independent from the UI process.
+
+Exit condition: a new user can install, configure, and save a first clip without
+editing configuration files.
+
+## Milestone 5: local library and editor
+
+- Generate thumbnails and store searchable metadata in SQLite.
+- Add playback with track mute, solo, and volume controls.
+- Add non-destructive trimming and markers.
+- Export or remux to compatible MP4 files.
+- Add favorites, tags, folders, and safe delete/restore behavior.
+
+Exit condition: users can find, trim, mix, and export clips entirely offline.
+
+## Milestone 6: compatibility alpha
+
+- Test NVIDIA, AMD, and Intel discrete and integrated GPUs.
+- Test DirectX 11, DirectX 12, Vulkan, and OpenGL games.
+- Test fullscreen, borderless, windowed, HDR, ultrawide, and multiple monitors.
+- Test 30/60/120/144/240 FPS requests where the hardware supports them.
+- Test GPU saturation, low disk space, sleep/resume, crashes, and upgrades.
+- Package and sign the installer and updater.
+
+Exit condition: private alpha testers can submit a capability report and logs,
+and known unsupported configurations fail with an actionable explanation.
+
+## Later milestones
+
+- Game-event and user-configurable automatic clipping
+- Webcam overlays and richer editing
+- Optional encrypted uploads and share links
+- Accounts, device sync, reactions, and social discovery
+- macOS and Linux capture-engine implementations
+
+These features begin only after local recording is demonstrably reliable.

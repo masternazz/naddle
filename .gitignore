@@ -1,0 +1,29 @@
+# Build output
+build/
+out/
+bin/
+obj/
+.vs/
+CMakeUserPresets.json
+
+# Editors and operating system
+.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
+
+# Runtime data
+clips/
+buffer/
+logs/
+*.mkv
+*.mp4
+*.log
+
+# Secrets and signing material
+.env
+.env.*
+*.pfx
+*.p12
+*.key
