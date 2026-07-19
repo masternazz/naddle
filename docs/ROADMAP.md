@@ -103,6 +103,14 @@ editing configuration files.
 - Export or remux to compatible MP4 files.
 - Add favorites, tags, folders, and safe delete/restore behavior.
 
+Current status: in progress. A Matroska reader parses finalized clips back into
+tracks and blocks, and a non-destructive trim re-muxes a keyframe-aligned
+sub-range into a new validated clip without re-encoding, preserving every track.
+`naddle-library` lists saved clips with their length, size, and track counts,
+trims a clip to a chosen range, and moves clips to a trash folder for safe
+delete. Thumbnails, track mixing controls, and MP4 export remain; MP4 export in
+particular needs an MP4 muxer and audio transcoding to a widely supported codec.
+
 Exit condition: users can find, trim, mix, and export clips entirely offline.
 
 ## Milestone 6: compatibility alpha

@@ -40,8 +40,10 @@ add_library(
     src/library_store_codec.cpp
     src/library_store_windows.cpp
     src/media_audio_muxing.cpp
+    src/media_clip_editor.cpp
     src/media_h264.cpp
     src/media_matroska_muxer_windows.cpp
+    src/media_matroska_reader.cpp
     src/media_matroska_validator.cpp
     src/media_packet.cpp
     src/media_replay_segments.cpp

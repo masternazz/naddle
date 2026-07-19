@@ -1,0 +1,5 @@
+add_executable(naddle_library_cli main.cpp)
+set_target_properties(naddle_library_cli PROPERTIES OUTPUT_NAME "naddle-library")
+target_compile_features(naddle_library_cli PRIVATE cxx_std_20)
+target_link_libraries(naddle_library_cli PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_library_cli)
