@@ -20,6 +20,9 @@ add_library(
     src/diagnostics.cpp
     src/encoding_mf_windows.cpp
     src/encoding_selection.cpp
+    src/game_foreground_policy.cpp
+    src/game_foreground_watcher_windows.cpp
+    src/game_foreground_windows.cpp
     src/input_hotkey_manager_windows.cpp
     src/input_hotkey_rules.cpp
     src/library_model.cpp
