@@ -28,6 +28,9 @@ add_library(
     src/library_model.cpp
     src/library_query.cpp
     src/library_reconciliation.cpp
+    src/library_store_catalog.cpp
+    src/library_store_codec.cpp
+    src/library_store_windows.cpp
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
     src/recorder_coordinator.cpp

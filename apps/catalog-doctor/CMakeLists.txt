@@ -1,0 +1,5 @@
+add_executable(naddle_catalog_doctor main.cpp)
+set_target_properties(naddle_catalog_doctor PROPERTIES OUTPUT_NAME "naddle-catalog-doctor")
+target_compile_features(naddle_catalog_doctor PRIVATE cxx_std_20)
+target_link_libraries(naddle_catalog_doctor PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_catalog_doctor)
