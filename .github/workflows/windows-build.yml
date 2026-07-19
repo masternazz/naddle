@@ -16,12 +16,14 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: windows-latest
+    # The CMake presets intentionally target Visual Studio 2022 (generator 17).
+    # Pin the runner so a future windows-latest image change cannot remove it.
+    runs-on: windows-2022
     timeout-minutes: 30
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure
         run: cmake --preset windows-release
@@ -33,7 +35,7 @@ jobs:
         run: ctest --preset windows-release
 
       - name: Upload diagnostic executable
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: naddle-doctor-windows-x64
           path: out/build/windows-release/apps/doctor/Release/naddle-doctor.exe
