@@ -116,4 +116,82 @@ std::vector<std::int16_t> convert_pcm_to_export_format(const std::vector<std::by
   return output;
 }
 
+std::vector<std::int16_t> mix_export_audio(const std::vector<MixSource>& sources) {
+  // Every source is already 48 kHz stereo, so an offset in nanoseconds maps to a whole number of
+  // interleaved samples.
+  const auto offset_samples = [](const std::chrono::nanoseconds offset) -> std::size_t {
+    if (offset <= std::chrono::nanoseconds::zero()) {
+      return 0;
+    }
+    const auto frames = static_cast<std::size_t>(offset.count() *
+                                                 static_cast<std::int64_t>(export_sample_rate) /
+                                                 1'000'000'000LL);
+    return frames * export_channel_count;
+  };
+
+  std::size_t total = 0;
+  for (const MixSource& source : sources) {
+    total = std::max(total, offset_samples(source.offset) + source.samples.size());
+  }
+  std::vector<std::int32_t> accumulator(total, 0);
+  for (const MixSource& source : sources) {
+    const std::size_t base = offset_samples(source.offset);
+    for (std::size_t index = 0; index < source.samples.size(); ++index) {
+      accumulator[base + index] += source.samples[index];
+    }
+  }
+
+  std::vector<std::int16_t> mixed(total);
+  for (std::size_t index = 0; index < total; ++index) {
+    mixed[index] = static_cast<std::int16_t>(
+        std::clamp(accumulator[index], -32'768, 32'767));
+  }
+  return mixed;
+}
+
+std::vector<EncodedPacket> packetize_export_audio(const std::vector<std::int16_t>& samples,
+                                                  const TrackId track_id,
+                                                  const std::chrono::nanoseconds start_timestamp,
+                                                  const std::chrono::nanoseconds packet_duration) {
+  std::vector<EncodedPacket> packets;
+  if (samples.empty() || packet_duration <= std::chrono::nanoseconds::zero()) {
+    return packets;
+  }
+  const auto frames_per_packet = static_cast<std::size_t>(
+      packet_duration.count() * static_cast<std::int64_t>(export_sample_rate) / 1'000'000'000LL);
+  if (frames_per_packet == 0) {
+    return packets;
+  }
+  const std::size_t samples_per_packet = frames_per_packet * export_channel_count;
+
+  auto timestamp = start_timestamp;
+  for (std::size_t offset = 0; offset < samples.size(); offset += samples_per_packet) {
+    const std::size_t count = std::min(samples_per_packet, samples.size() - offset);
+    const std::size_t frames = count / export_channel_count;
+    if (frames == 0) {
+      break;
+    }
+    // The muxer validates duration against the frame count with this exact rounding.
+    const std::uint64_t duration_ns =
+        (static_cast<std::uint64_t>(frames) * 1'000'000'000ULL + export_sample_rate / 2) /
+        export_sample_rate;
+
+    std::vector<std::byte> data(frames * export_channel_count * sizeof(std::int16_t));
+    for (std::size_t index = 0; index < frames * export_channel_count; ++index) {
+      const auto value = static_cast<std::uint16_t>(samples[offset + index]);
+      data[index * 2] = static_cast<std::byte>(value & 0xFF);
+      data[index * 2 + 1] = static_cast<std::byte>((value >> 8) & 0xFF);
+    }
+    packets.push_back(EncodedPacket{
+        .track_id = track_id,
+        .timestamp = timestamp,
+        .duration = std::chrono::nanoseconds{static_cast<std::int64_t>(duration_ns)},
+        .data = std::move(data),
+        .keyframe = false,
+    });
+    timestamp += std::chrono::nanoseconds{static_cast<std::int64_t>(duration_ns)};
+  }
+  return packets;
+}
+
 }  // namespace naddle::media

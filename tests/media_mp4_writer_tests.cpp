@@ -146,9 +146,52 @@ void test_pcm_downmix_and_resample_shape() {
   expect(converted.size() % 2 == 0, "the output is interleaved stereo");
 }
 
+void test_mix_sums_sources_and_respects_offsets() {
+  using namespace std::chrono_literals;
+  // Two sources at full-ish level; the second starts 10 ms in (480 frames = 960 samples).
+  naddle::media::MixSource first{.samples = std::vector<std::int16_t>(4'800, 1'000), .offset = 0ns};
+  naddle::media::MixSource second{.samples = std::vector<std::int16_t>(4'800, 2'000),
+                                  .offset = 10'000'000ns};
+  const auto mixed = naddle::media::mix_export_audio({first, second});
+
+  expect(mixed.size() == 960 + 4'800, "the mix spans the latest source's end");
+  expect(mixed[0] == 1'000, "before the second source only the first contributes");
+  expect(mixed[960] == 3'000, "overlapping regions are summed");
+  expect(mixed.back() == 2'000, "after the first source ends only the second contributes");
+}
+
+void test_mix_clamps_instead_of_wrapping() {
+  naddle::media::MixSource loud{.samples = std::vector<std::int16_t>(100, 30'000)};
+  naddle::media::MixSource louder{.samples = std::vector<std::int16_t>(100, 30'000)};
+  const auto mixed = naddle::media::mix_export_audio({loud, louder});
+  expect(!mixed.empty() && mixed[0] == 32'767, "summed overflow clamps to full scale");
+}
+
+void test_packetize_produces_muxer_ready_packets() {
+  using namespace std::chrono_literals;
+  // One second of 48 kHz stereo.
+  const std::vector<std::int16_t> samples(48'000 * 2, 0);
+  const auto packets = naddle::media::packetize_export_audio(samples, 2, 0ns, 20ms);
+  expect(packets.size() == 50, "one second at 20 ms per packet yields fifty packets");
+  expect(packets.front().track_id == 2 && !packets.front().keyframe,
+         "packets carry the track id and are not keyframes");
+  expect(packets.front().timestamp == 0ns && packets.front().duration == 20'000'000ns,
+         "the first packet starts at zero with a 20 ms duration");
+  bool contiguous = true;
+  for (std::size_t index = 1; index < packets.size(); ++index) {
+    if (packets[index].timestamp != packets[index - 1].timestamp + packets[index - 1].duration) {
+      contiguous = false;
+    }
+  }
+  expect(contiguous, "packets are laid end to end without gaps or overlap");
+}
+
 }  // namespace
 
 int main() {
+  test_mix_sums_sources_and_respects_offsets();
+  test_mix_clamps_instead_of_wrapping();
+  test_packetize_produces_muxer_ready_packets();
   test_video_only_mp4_structure();
   test_mp4_with_audio_has_two_tracks();
   test_empty_video_yields_no_file();

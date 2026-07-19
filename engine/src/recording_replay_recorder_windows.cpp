@@ -8,6 +8,7 @@
 #include <naddle/capture/source_enumerator.hpp>
 #include <naddle/media/audio_muxing.hpp>
 #include <naddle/media/matroska_validator.hpp>
+#include <naddle/media/pcm_convert.hpp>
 #include <naddle/recording/replay_recorder.hpp>
 #include <optional>
 #include <thread>
@@ -18,6 +19,12 @@ namespace naddle::recording {
 namespace {
 
 using namespace std::chrono_literals;
+
+// Track 1 is video. The compatibility mix takes the first audio slot so default playback hears
+// everything; the isolated sources follow it.
+constexpr media::TrackId mix_track_id = 2;
+constexpr media::TrackId system_track_id = 3;
+constexpr media::TrackId microphone_track_id = 4;
 
 [[nodiscard]] std::uint32_t even_floor(const std::uint32_t value) {
   return value - value % 2U;
@@ -231,12 +238,12 @@ class ReplayRecorder::Impl final {
     if (options_.capture_system_audio) {
       audio_rings_.push_back(std::make_unique<AudioTrackRing>(
           naddle::audio::PcmCaptureConfig{.mode = naddle::audio::PcmCaptureMode::render_loopback}));
-      configure_ring(*audio_rings_.back(), 2, "system");
+      configure_ring(*audio_rings_.back(), system_track_id, "System");
     }
     if (options_.capture_microphone) {
       audio_rings_.push_back(std::make_unique<AudioTrackRing>(
           naddle::audio::PcmCaptureConfig{.mode = naddle::audio::PcmCaptureMode::microphone}));
-      configure_ring(*audio_rings_.back(), 3, "microphone");
+      configure_ring(*audio_rings_.back(), microphone_track_id, "Microphone");
     }
   }
 
@@ -366,11 +373,56 @@ class ReplayRecorder::Impl final {
       return media::ReplayFreezeResult{.error = media::ReplayFreezeError::empty_buffer,
                                        .detail = "The selected replay window contains no packets."};
     }
-    for (const auto& track : audio) {
-      for (auto& packet : media::slice_audio_for_clip(track, clip_zero)) {
+    // Build the compatibility mix first so ordinary players, which play only the first audio track,
+    // hear game audio and voice together. The isolated tracks follow for editing.
+    std::vector<media::MixSource> mix_sources;
+    std::vector<std::vector<media::EncodedPacket>> isolated;
+    for (std::size_t index = 0; index < audio.size(); ++index) {
+      auto sliced = media::slice_audio_for_clip(audio[index], clip_zero);
+      if (sliced.empty()) {
+        isolated.push_back(std::move(sliced));
+        continue;
+      }
+      std::vector<std::byte> raw;
+      for (const media::EncodedPacket& packet : sliced) {
+        raw.insert(raw.end(), packet.data.begin(), packet.data.end());
+      }
+      mix_sources.push_back(media::MixSource{
+          .samples = media::convert_pcm_to_export_format(raw, audio_configs[index].format,
+                                                         audio_configs[index].sample_rate,
+                                                         audio_configs[index].channel_count),
+          .offset = sliced.front().timestamp,
+      });
+      isolated.push_back(std::move(sliced));
+    }
+
+    std::vector<media::PcmAudioTrackConfig> muxer_audio_tracks;
+    if (!mix_sources.empty()) {
+      const auto mixed = media::mix_export_audio(mix_sources);
+      auto mix_packets = media::packetize_export_audio(mixed, mix_track_id,
+                                                       std::chrono::nanoseconds::zero(),
+                                                       std::chrono::milliseconds{20});
+      if (!mix_packets.empty()) {
+        muxer_audio_tracks.push_back({.id = mix_track_id,
+                                      .name = "Mix",
+                                      .format = media::PcmSampleFormat::signed_16_le,
+                                      .sample_rate = media::export_sample_rate,
+                                      .channel_count = media::export_channel_count});
+        for (auto& packet : mix_packets) {
+          stream.push_back(std::move(packet));
+        }
+      }
+    }
+    for (std::size_t index = 0; index < isolated.size(); ++index) {
+      if (isolated[index].empty()) {
+        continue;
+      }
+      muxer_audio_tracks.push_back(audio_configs[index]);
+      for (auto& packet : isolated[index]) {
         stream.push_back(std::move(packet));
       }
     }
+    audio_configs = std::move(muxer_audio_tracks);
     stream = media::order_packets_for_muxer(std::move(stream));
 
     media::MatroskaSegmentMuxer muxer({
