@@ -13,6 +13,8 @@
 #include <string>
 #include <string_view>
 
+#include "panels.hpp"
+
 namespace {
 
 constexpr wchar_t kWindowClass[] = L"NaddleDesktopControllerWindow";
@@ -20,6 +22,8 @@ constexpr wchar_t kSingleInstanceMutex[] = L"Local\\Naddle.Desktop.Controller.v1
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kControllerChanged = WM_APP + 2;
 constexpr UINT kActivateExisting = WM_APP + 3;
+constexpr UINT kOpenSettings = 400;
+constexpr UINT kOpenLibrary = 401;
 constexpr UINT_PTR kDiagnosticTimer = 9;
 constexpr UINT kTrayIconId = 1;
 constexpr int kStatusLabelId = 200;
@@ -310,6 +314,10 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
       state->recorder_menu = CreatePopupMenu();
       AppendMenuW(state->menu_bar, MF_POPUP, reinterpret_cast<UINT_PTR>(state->recorder_menu),
                   L"&Recorder");
+      const HMENU tools_menu = CreatePopupMenu();
+      AppendMenuW(tools_menu, MF_STRING, kOpenSettings, L"&Settings…");
+      AppendMenuW(tools_menu, MF_STRING, kOpenLibrary, L"Clip &Library…");
+      AppendMenuW(state->menu_bar, MF_POPUP, reinterpret_cast<UINT_PTR>(tools_menu), L"&Tools");
       SetMenu(window, state->menu_bar);
       apply_window_theme(window);
       update_font_and_layout(*state);
@@ -337,8 +345,16 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
       return 0;
     case WM_COMMAND:
       if (state != nullptr && HIWORD(wparam) == 0) {
-        handle_command(*state, static_cast<naddle::ui::DesktopCommand>(
-                                   static_cast<std::uint16_t>(LOWORD(wparam))));
+        const auto command_id = static_cast<std::uint16_t>(LOWORD(wparam));
+        const auto instance =
+            reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(window, GWLP_HINSTANCE));
+        if (command_id == kOpenSettings) {
+          naddle::desktop::show_settings_window(instance);
+        } else if (command_id == kOpenLibrary) {
+          naddle::desktop::show_library_window(instance);
+        } else {
+          handle_command(*state, static_cast<naddle::ui::DesktopCommand>(command_id));
+        }
       }
       return 0;
     case kTrayMessage:

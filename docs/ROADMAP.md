@@ -89,8 +89,11 @@ ReplayRecorder so start, stop, and save commands capture and freeze clips.
 Global replay hotkeys are handled in-process and save clips to the user's
 Videos\Naddle folder. The existing `naddle-desktop` tray UI connects to the
 host over the pipe and its Start, Stop, and Save controls drive real capture;
-a `--self-test` mode exercises the full pipe-to-clip path headlessly. A
-first-run hardware test, live settings UI, and per-game profiles remain.
+a `--self-test` mode exercises the full pipe-to-clip path headlessly. The tray
+app now has a Tools menu with a Settings window (frame rate, bitrate, encoder,
+audio tracks, and segment length, saved through the configuration store) and a
+Clip Library window for browsing, trimming, exporting, and deleting clips. A
+first-run hardware test and per-game profiles remain.
 
 Exit condition: a new user can install, configure, and save a first clip without
 editing configuration files.
@@ -107,9 +110,11 @@ Current status: in progress. A Matroska reader parses finalized clips back into
 tracks and blocks, and a non-destructive trim re-muxes a keyframe-aligned
 sub-range into a new validated clip without re-encoding, preserving every track.
 `naddle-library` lists saved clips with their length, size, and track counts,
-trims a clip to a chosen range, and moves clips to a trash folder for safe
-delete. Thumbnails, track mixing controls, and MP4 export remain; MP4 export in
-particular needs an MP4 muxer and audio transcoding to a widely supported codec.
+trims a clip to a chosen range, exports to a shareable H.264+AAC MP4, and moves
+clips to a trash folder for safe delete; the desktop app's Clip Library window
+exposes the same actions. A self-contained MP4 muxer remuxes the video without
+re-encoding while the audio is converted to 48 kHz stereo AAC. Thumbnails and
+per-track mixing (mute, solo, volume) remain.
 
 Exit condition: users can find, trim, mix, and export clips entirely offline.
 
