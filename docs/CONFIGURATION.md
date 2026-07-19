@@ -1,7 +1,7 @@
 # Configuration persistence and game profiles
 
 Naddle stores settings in a deterministic, versioned UTF-8 format beginning with
-`NADDLE-CONFIG<TAB>1`. The format is intentionally small and strict; it does not require a JSON
+`NADDLE-CONFIG<TAB>2`. The format is intentionally small and strict; it does not require a JSON
 library or accept JSON's more ambiguous edge cases.
 
 Every `AppSettings` field is present in every document. Unknown, missing, duplicate, malformed, and
@@ -9,6 +9,10 @@ out-of-range fields are rejected. Strings are quoted and support backslash, quot
 tab, and byte escapes. The complete document is validated before it can be returned for application
 or written to disk. Unsupported format and `AppSettings` schema versions require an explicit future
 migration rather than guessing.
+
+Version 2 also persists the validated global replay-hotkey list. Version 1 documents are migrated
+in memory by adding the safe default 30, 60, and 120 second bindings; the next save writes version
+2. Future-version documents remain rejected rather than guessed.
 
 ## Atomic storage
 

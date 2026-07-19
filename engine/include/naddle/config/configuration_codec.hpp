@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <naddle/config/profiles.hpp>
+#include <naddle/input/hotkey.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -10,11 +11,12 @@
 
 namespace naddle::config {
 
-inline constexpr std::uint32_t current_configuration_format = 1;
+inline constexpr std::uint32_t current_configuration_format = 2;
 
 struct ConfigurationDocument {
   std::uint32_t format_version{current_configuration_format};
   AppSettings settings;
+  std::vector<input::ReplayHotkeyBinding> replay_hotkeys{input::default_replay_hotkeys()};
   std::vector<GameProfile> profiles;
 };
 

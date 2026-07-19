@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -20,6 +21,7 @@ namespace {
 
 constexpr std::size_t kMaximumConfigurationBytes = 4U * 1024U * 1024U;
 constexpr std::size_t kMaximumProfiles = 128;
+constexpr std::size_t kMaximumHotkeys = 16;
 constexpr std::string_view kHeaderPrefix = "NADDLE-CONFIG\t";
 
 struct EncodedField {
@@ -265,7 +267,7 @@ template <typename Integer>
                  "Configuration format version is malformed."};
         return std::nullopt;
       }
-      if (format_version != current_configuration_format) {
+      if (format_version == 0 || format_version > current_configuration_format) {
         error = {ConfigurationCodecErrorCode::unsupported_version, line_number, "format_version",
                  "Configuration format version is not supported."};
         return std::nullopt;
@@ -471,6 +473,24 @@ void encode_settings(std::ostringstream& output, const std::string& prefix,
               quote(path_to_utf8(settings.replay.storage_directory)));
 }
 
+void encode_hotkeys(std::ostringstream& output,
+                    const std::vector<input::ReplayHotkeyBinding>& bindings) {
+  write_field(output, "hotkeys.count", std::to_string(bindings.size()));
+  for (std::size_t index = 0; index < bindings.size(); ++index) {
+    const auto& binding = bindings[index];
+    const std::string prefix = "hotkey." + std::to_string(index) + '.';
+    write_field(output, prefix + "action_id", std::to_string(binding.action_id));
+    write_field(
+        output, prefix + "key",
+        std::to_string(static_cast<std::underlying_type_t<input::HotkeyKey>>(binding.chord.key)));
+    write_field(output, prefix + "modifiers",
+                std::to_string(static_cast<std::underlying_type_t<input::HotkeyModifier>>(
+                    binding.chord.modifiers)));
+    write_field(output, prefix + "duration_seconds",
+                std::to_string(binding.replay_duration.count()));
+  }
+}
+
 [[nodiscard]] bool parse_capture_mode(FieldReader& reader, const std::string& key,
                                       CaptureMode& mode) {
   std::string value;
@@ -601,6 +621,41 @@ void encode_settings(std::ostringstream& output, const std::string& prefix,
          ((settings.replay.storage_directory = utf8_to_path(path)), true);
 }
 
+[[nodiscard]] bool decode_hotkeys(FieldReader& reader,
+                                  std::vector<input::ReplayHotkeyBinding>& bindings) {
+  std::size_t count = 0;
+  if (!reader.read_unsigned("hotkeys.count", count)) {
+    return false;
+  }
+  if (count > kMaximumHotkeys) {
+    reader.invalid("hotkeys.count", 0, "At most 16 replay hotkeys are supported.");
+    return false;
+  }
+
+  bindings.clear();
+  bindings.reserve(count);
+  for (std::size_t index = 0; index < count; ++index) {
+    const std::string prefix = "hotkey." + std::to_string(index) + '.';
+    std::uint32_t action_id = 0;
+    std::uint16_t key = 0;
+    std::uint8_t modifiers = 0;
+    std::uint32_t duration_seconds = 0;
+    if (!reader.read_unsigned(prefix + "action_id", action_id) ||
+        !reader.read_unsigned(prefix + "key", key) ||
+        !reader.read_unsigned(prefix + "modifiers", modifiers) ||
+        !reader.read_unsigned(prefix + "duration_seconds", duration_seconds)) {
+      return false;
+    }
+    bindings.push_back(input::ReplayHotkeyBinding{
+        .action_id = action_id,
+        .chord = {.key = static_cast<input::HotkeyKey>(key),
+                  .modifiers = static_cast<input::HotkeyModifier>(modifiers)},
+        .replay_duration = std::chrono::seconds(duration_seconds),
+    });
+  }
+  return true;
+}
+
 [[nodiscard]] bool decode_profile(FieldReader& reader, const std::size_t index,
                                   GameProfile& profile) {
   const std::string prefix = "profile." + std::to_string(index) + '.';
@@ -653,6 +708,12 @@ std::vector<ValidationIssue> validate_configuration(const ConfigurationDocument&
   issues.insert(issues.end(), std::make_move_iterator(setting_issues.begin()),
                 std::make_move_iterator(setting_issues.end()));
   validate_setting_text(issues, document.settings, "settings.");
+  const auto hotkey_issues = input::validate_replay_hotkeys(document.replay_hotkeys);
+  for (const auto& hotkey_issue : hotkey_issues) {
+    issues.push_back({IssueSeverity::error,
+                      "hotkeys[" + std::to_string(hotkey_issue.binding_index) + "]",
+                      hotkey_issue.message});
+  }
   auto profile_issues = validate_profiles(document.profiles);
   issues.insert(issues.end(), std::make_move_iterator(profile_issues.begin()),
                 std::make_move_iterator(profile_issues.end()));
@@ -682,6 +743,7 @@ ConfigurationEncodeResult encode_configuration(const ConfigurationDocument& docu
   std::ostringstream output;
   output << kHeaderPrefix << document.format_version << '\n';
   encode_settings(output, "settings.", document.settings);
+  encode_hotkeys(output, document.replay_hotkeys);
   write_field(output, "profiles.count", std::to_string(document.profiles.size()));
   for (std::size_t index = 0; index < document.profiles.size(); ++index) {
     const GameProfile& profile = document.profiles[index];
@@ -704,8 +766,13 @@ ConfigurationDecodeResult decode_configuration(const std::string_view text) {
 
   FieldReader reader(std::move(*fields), error);
   ConfigurationDocument document;
-  document.format_version = format_version;
+  document.format_version = current_configuration_format;
   if (!decode_settings(reader, "settings.", document.settings)) {
+    return {.error = std::move(error)};
+  }
+  if (format_version == 1) {
+    document.replay_hotkeys = input::default_replay_hotkeys();
+  } else if (!decode_hotkeys(reader, document.replay_hotkeys)) {
     return {.error = std::move(error)};
   }
 

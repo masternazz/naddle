@@ -46,6 +46,11 @@ void expect(const bool condition, const std::string_view name) {
   document.settings.video.codec = naddle::CodecPreference::hevc;
   document.settings.audio.microphone_device_id = "Mic \"Studio\" — Ω";
   document.settings.replay.clip_durations_seconds = {15, 30, 90};
+  document.replay_hotkeys = naddle::input::default_replay_hotkeys();
+  document.replay_hotkeys.front().chord = {
+      .key = naddle::input::HotkeyKey::f7,
+      .modifiers = naddle::input::HotkeyModifier::control | naddle::input::HotkeyModifier::shift,
+  };
   document.settings.replay.storage_directory = LR"(C:\Naddle Clips\Ω)";
 
   document.profiles = {
@@ -101,6 +106,35 @@ void codec_tests() {
     expect(decoded.document->settings.replay.storage_directory ==
                document.settings.replay.storage_directory,
            "Unicode filesystem path round trips");
+    expect(
+        decoded.document->replay_hotkeys.size() == document.replay_hotkeys.size() &&
+            decoded.document->replay_hotkeys.front().chord == document.replay_hotkeys.front().chord,
+        "configurable replay hotkeys round trip");
+  }
+
+  std::string legacy = "NADDLE-CONFIG\t1\n";
+  std::size_t legacy_position = encoded.text.find('\n') + 1;
+  while (legacy_position < encoded.text.size()) {
+    const auto end = encoded.text.find('\n', legacy_position);
+    const auto line_end = end == std::string::npos ? encoded.text.size() : end;
+    const std::string_view line(encoded.text.data() + legacy_position, line_end - legacy_position);
+    if (!line.starts_with("hotkeys.") && !line.starts_with("hotkey.")) {
+      legacy.append(line);
+      legacy.push_back('\n');
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    legacy_position = end + 1;
+  }
+  const auto migrated = naddle::config::decode_configuration(legacy);
+  expect(static_cast<bool>(migrated), "v1 configuration migrates");
+  if (migrated) {
+    expect(migrated.document->format_version == naddle::config::current_configuration_format,
+           "migration advances the configuration version");
+    expect(
+        migrated.document->replay_hotkeys.size() == naddle::input::default_replay_hotkeys().size(),
+        "v1 migration adds safe default hotkeys");
   }
 
   std::string unknown = encoded.text + "future.field=1\n";
@@ -127,6 +161,12 @@ void codec_tests() {
   invalid.settings.video.width = 1921;
   expect(!naddle::config::encode_configuration(invalid),
          "invalid AppSettings rejected before encoding");
+
+  auto duplicate_hotkey = document;
+  duplicate_hotkey.replay_hotkeys[1].chord = duplicate_hotkey.replay_hotkeys[0].chord;
+  const auto hotkey_issues = naddle::config::validate_configuration(duplicate_hotkey);
+  expect(has_error_field(hotkey_issues, "hotkeys[1]"),
+         "duplicate configured hotkey is rejected through shared validation");
 }
 
 void profile_tests() {
