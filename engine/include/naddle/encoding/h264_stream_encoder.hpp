@@ -35,6 +35,9 @@ struct H264StreamEncoderOptions {
   std::uint32_t height{};
   std::uint32_t frames_per_second{60};
   std::uint32_t bitrate{12'000'000};
+  // Maximum frames between keyframes. Zero leaves the encoder's default GOP. Set this to bound
+  // keyframe spacing, for example to cut short replay segments on keyframe boundaries.
+  std::uint32_t keyframe_interval{0};
   bool low_latency{true};
   // The device that owns submitted BGRA textures. The encoder MFT and the BGRA-to-NV12 video
   // processor both run on this device; it must have been created with video support.

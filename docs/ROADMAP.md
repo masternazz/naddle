@@ -40,6 +40,11 @@ remains synchronized on the initial development machine.
 - Write a combined compatibility track and isolated source tracks.
 - Handle default-device changes and device disconnection.
 
+Current status: in progress. Shared-mode WASAPI capture records system output
+(loopback) and the microphone as separate PCM tracks, rebased onto the video
+epoch and muxed into a multi-track recording by `naddle-record-doctor`.
+Per-application isolation and mid-recording device-change handling remain.
+
 Exit condition: game, microphone, and voice-chat tracks remain independently
 editable and synchronized with the video.
 
@@ -51,6 +56,14 @@ editable and synchronized with the video.
 - Freeze referenced segments without stopping capture.
 - Finalize clips asynchronously without re-encoding where possible.
 - Enforce storage limits and remove only unreferenced segments.
+
+Current status: the segment and freeze layer is proven. Encoded access units
+are cut into keyframe-aligned segments, each flushed to its own finalized .mkv
+for crash survival, with a rolling retention window that evicts old segments.
+Freezing the last N seconds re-muxes the covering segments into a validated
+clip without re-encoding, demonstrated by `naddle-replay-doctor` (10 s capture,
+5 s freeze). A one-second GOP option bounds keyframe spacing so segment cuts
+land cleanly. Global hotkey wiring and audio inside replay clips remain.
 
 Exit condition: repeatedly saving overlapping clips does not interrupt capture
 or corrupt earlier clips.

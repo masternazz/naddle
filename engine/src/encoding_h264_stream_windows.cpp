@@ -219,6 +219,12 @@ class EventWaiter final : public IMFAsyncCallback {
   if (SUCCEEDED(result) && options.low_latency) {
     result = set_codec_bool(*codec.Get(), CODECAPI_AVLowLatencyMode, true);
   }
+  // A bounded GOP is best-effort: some encoders reject the property, which must not fail the
+  // session, so the result is deliberately ignored.
+  if (SUCCEEDED(result) && options.keyframe_interval != 0) {
+    static_cast<void>(
+        set_codec_uint32(*codec.Get(), CODECAPI_AVEncMPVGOPSize, options.keyframe_interval));
+  }
   if (FAILED(result)) {
     return result;
   }
