@@ -4,7 +4,8 @@ Naddle is a Windows-first instant replay and game-clipping application. Its
 goal is to combine a simple Medal-style workflow with configurable capture,
 GPU-vendor independence, and editable multi-track audio.
 
-> Status: planning and capture-engine prototype.
+> Status: pre-alpha. The native foundation builds, tests, and reports local
+> graphics adapters, hardware video encoders, and audio endpoints.
 
 ## Product goals
 
@@ -37,6 +38,22 @@ It will not yet be a production-ready Medal replacement. The polished clip
 library, editor, game-event auto-clipping, cloud sharing, installer, updater,
 and broad hardware testing are later milestones.
 
+## Build the current foundation
+
+Prerequisites are 64-bit Windows 10/11 and Visual Studio 2022 with the
+**Desktop development with C++** and CMake components.
+
+```powershell
+git clone https://github.com/masternazz/naddle.git
+cd naddle
+./scripts/build.ps1
+./scripts/doctor.ps1
+```
+
+The diagnostic currently enumerates DXGI graphics adapters, Media Foundation
+H.264/HEVC/AV1 hardware encoders, and active Windows audio inputs and outputs.
+It does not record yet.
+
 ## Planned architecture
 
 ```text
@@ -57,14 +74,23 @@ or restarting the interface does not destroy the active replay buffer.
 ## Repository layout
 
 ```text
+apps/doctor/        Hardware capability diagnostic
 apps/desktop/       Desktop UI (planned)
-engine/             Native capture and recording service (planned)
+engine/             Native capture and recording engine
 docs/               Product and engineering documentation
-tests/              Automated and hardware test tools (planned)
+scripts/            Repeatable developer build and diagnostic commands
+tests/              Automated engine tests
 ```
 
-See [the roadmap](docs/ROADMAP.md) and [the v1 specification](docs/V1_SPEC.md)
-for the planned implementation sequence.
+See [the day-one plan](docs/DAY_ONE.md), [architecture](docs/ARCHITECTURE.md),
+[roadmap](docs/ROADMAP.md), and [v1 specification](docs/V1_SPEC.md) for the
+implementation sequence.
+
+## Contributing
+
+Development happens on short feature branches through pull requests. Run
+`./scripts/build.ps1 -Configuration Release` before requesting review. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and privacy requirements.
 
 ## Supported platform
 

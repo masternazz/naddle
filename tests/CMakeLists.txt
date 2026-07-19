@@ -1,0 +1,6 @@
+add_executable(naddle_core_tests core_tests.cpp)
+target_compile_features(naddle_core_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_core_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_core_tests)
+
+add_test(NAME naddle_core_tests COMMAND naddle_core_tests)

@@ -7,6 +7,10 @@
 - Create the Windows build, formatting, tests, and CI checks.
 - Define structured logs and a machine-capability report.
 
+Current status: in progress. The native build, initial tests, CI definition,
+and GPU/encoder/audio capability diagnostic are present. Dependency licensing
+and the first capture-frame diagnostic remain open.
+
 Exit condition: a fresh checkout builds successfully and reports the machine's
 Windows, GPU, encoder, display, and audio-device capabilities.
 
@@ -84,5 +88,6 @@ and known unsupported configurations fail with an actionable explanation.
 - Optional encrypted uploads and share links
 - Accounts, device sync, reactions, and social discovery
 - macOS and Linux capture-engine implementations
+- Public branding and trademark review before announcing the product
 
 These features begin only after local recording is demonstrably reliable.

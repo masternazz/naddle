@@ -1,0 +1,29 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(
+  Naddle
+  VERSION 0.1.0
+  DESCRIPTION "GPU-agnostic instant replay and multi-track game clipping"
+  LANGUAGES CXX
+)
+
+if(NOT WIN32)
+  message(FATAL_ERROR "Naddle v1 currently supports Windows only.")
+endif()
+
+option(NADDLE_BUILD_TESTS "Build the Naddle test suite" ON)
+option(NADDLE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(cmake/CompilerWarnings.cmake)
+
+add_subdirectory(engine)
+add_subdirectory(apps/doctor)
+
+if(NADDLE_BUILD_TESTS)
+  include(CTest)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

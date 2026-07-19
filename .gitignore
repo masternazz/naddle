@@ -4,12 +4,26 @@ out/
 bin/
 obj/
 .vs/
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/
+compile_commands.json
 CMakeUserPresets.json
+Testing/
+_deps/
+packages/
 
 # Editors and operating system
 .vscode/
+.idea/
 *.user
 *.suo
+*.VC.db
+*.VC.VC.opendb
+*.code-workspace
+*.swp
+*.tmp
+*.bak
 Thumbs.db
 Desktop.ini
 
@@ -19,11 +33,28 @@ buffer/
 logs/
 *.mkv
 *.mp4
+*.mov
+*.wav
+*.aac
+*.flac
 *.log
+*.dmp
 
 # Secrets and signing material
 .env
 .env.*
+!.env.example
 *.pfx
 *.p12
 *.key
+*.cer
+*.pem
+
+# Package manager and generated metadata
+vcpkg_installed/
+.cache/
+coverage/
+*.gcda
+*.gcno
+*.profraw
+*.profdata
