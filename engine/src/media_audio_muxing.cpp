@@ -48,6 +48,21 @@ AudioRebaseResult rebase_audio_track(const TrackId track_id, const std::uint32_t
   return result;
 }
 
+std::vector<EncodedPacket> slice_audio_for_clip(const std::vector<EncodedPacket>& track_packets,
+                                                const std::chrono::nanoseconds clip_zero) {
+  std::vector<EncodedPacket> clip;
+  clip.reserve(track_packets.size());
+  for (const EncodedPacket& packet : track_packets) {
+    if (packet.timestamp < clip_zero) {
+      continue;
+    }
+    EncodedPacket shifted = packet;
+    shifted.timestamp = packet.timestamp - clip_zero;
+    clip.push_back(std::move(shifted));
+  }
+  return clip;
+}
+
 std::vector<EncodedPacket> order_packets_for_muxer(std::vector<EncodedPacket> packets) {
   std::stable_sort(packets.begin(), packets.end(),
                    [](const EncodedPacket& left, const EncodedPacket& right) {

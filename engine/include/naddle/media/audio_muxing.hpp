@@ -36,4 +36,10 @@ struct AudioRebaseResult {
 // within a track is preserved.
 [[nodiscard]] std::vector<EncodedPacket> order_packets_for_muxer(std::vector<EncodedPacket> packets);
 
+// Selects the audio packets at or after clip_zero from a track buffer whose packets already carry
+// global-timeline timestamps, and rebases them so clip_zero becomes zero. Packets beginning before
+// clip_zero are dropped, so a frozen clip's audio never precedes its opening video keyframe.
+[[nodiscard]] std::vector<EncodedPacket> slice_audio_for_clip(
+    const std::vector<EncodedPacket>& track_packets, std::chrono::nanoseconds clip_zero);
+
 }  // namespace naddle::media

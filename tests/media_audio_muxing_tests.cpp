@@ -13,6 +13,7 @@ using naddle::media::EncodedPacket;
 using naddle::media::order_packets_for_muxer;
 using naddle::media::rebase_audio_track;
 using naddle::media::RawAudioPacket;
+using naddle::media::slice_audio_for_clip;
 
 int failures = 0;
 
@@ -97,6 +98,20 @@ void test_rebase_produces_contiguous_non_overlapping_timeline() {
   expect(result.packets[2].timestamp == 20'000'000ns, "packet three follows packet two exactly");
 }
 
+void test_slice_audio_drops_before_clip_zero_and_rebases() {
+  std::vector<EncodedPacket> track;
+  for (int index = 0; index < 5; ++index) {
+    track.push_back(EncodedPacket{.track_id = 2, .timestamp = index * 10'000'000ns,
+                                  .duration = 10'000'000ns});
+  }  // Global-timeline audio at 0, 10, 20, 30, 40 ms.
+
+  const auto clip = slice_audio_for_clip(track, 20'000'000ns);  // Freeze from t=20 ms.
+  expect(clip.size() == 3, "packets before the clip origin are dropped");
+  expect(clip.front().timestamp == 0ns, "the first kept packet rebases to zero");
+  expect(clip.back().timestamp == 20'000'000ns, "later packets keep their relative spacing");
+  expect(clip.front().track_id == 2, "the audio track id is preserved");
+}
+
 void test_ordering_places_video_keyframe_first() {
   std::vector<EncodedPacket> packets;
   // Audio at exactly zero must never sort ahead of the video keyframe that shares timestamp zero.
@@ -125,6 +140,7 @@ int main() {
   test_rebase_drops_packets_before_epoch();
   test_rebase_skips_empty_and_zero_frame_packets();
   test_rebase_produces_contiguous_non_overlapping_timeline();
+  test_slice_audio_drops_before_clip_zero_and_rebases();
   test_ordering_places_video_keyframe_first();
   if (failures == 0) {
     std::cout << "All Naddle media audio-muxing tests passed.\n";

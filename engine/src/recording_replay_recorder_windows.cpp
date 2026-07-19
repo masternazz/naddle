@@ -1,0 +1,471 @@
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <naddle/audio/pcm_capture.hpp>
+#include <naddle/capture/frame_source.hpp>
+#include <naddle/capture/source_enumerator.hpp>
+#include <naddle/media/audio_muxing.hpp>
+#include <naddle/media/matroska_validator.hpp>
+#include <naddle/recording/replay_recorder.hpp>
+#include <optional>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace naddle::recording {
+namespace {
+
+using namespace std::chrono_literals;
+
+[[nodiscard]] std::uint32_t even_floor(const std::uint32_t value) {
+  return value - value % 2U;
+}
+
+// Current QueryPerformanceCounter time in nanoseconds. Windows Graphics Capture stamps frames with
+// the same QPC clock, so paced synthetic frames and real frames share one timeline that audio (also
+// QPC-derived) aligns to.
+[[nodiscard]] std::int64_t now_qpc_nanoseconds() {
+  LARGE_INTEGER frequency{};
+  LARGE_INTEGER counter{};
+  QueryPerformanceFrequency(&frequency);
+  QueryPerformanceCounter(&counter);
+  if (frequency.QuadPart == 0) {
+    return 0;
+  }
+  const long double seconds =
+      static_cast<long double>(counter.QuadPart) / static_cast<long double>(frequency.QuadPart);
+  return static_cast<std::int64_t>(seconds * 1'000'000'000.0L);
+}
+
+// One audio source's rolling history on the video timeline. WASAPI shared capture is continuous, so
+// packets are laid contiguously by accumulated duration from an epoch-relative anchor, matching the
+// muxer's exact-duration and non-overlap rules.
+struct AudioTrackRing {
+  naddle::audio::PcmCaptureSession session;
+  media::PcmAudioTrackConfig config;
+  bool started{};
+  bool anchored{};
+  std::chrono::nanoseconds next_timestamp{};
+  std::vector<media::EncodedPacket> packets;
+
+  explicit AudioTrackRing(naddle::audio::PcmCaptureConfig capture_config)
+      : session(std::move(capture_config)) {}
+
+  void append(const std::chrono::nanoseconds video_epoch) {
+    for (naddle::audio::PcmCapturedPacket& packet : session.take_packets()) {
+      if (packet.frame_count == 0 || packet.samples.empty()) {
+        continue;
+      }
+      if (!anchored) {
+        const auto rebased = packet.monotonic_timestamp - video_epoch;
+        if (rebased < std::chrono::nanoseconds::zero()) {
+          continue;  // Captured before the first video frame; cannot precede the keyframe.
+        }
+        next_timestamp = rebased;
+        anchored = true;
+      }
+      const std::uint64_t expected_ns =
+          (static_cast<std::uint64_t>(packet.frame_count) * 1'000'000'000ULL +
+           config.sample_rate / 2) /
+          config.sample_rate;
+      const std::chrono::nanoseconds duration{static_cast<std::int64_t>(expected_ns)};
+      packets.push_back(media::EncodedPacket{
+          .track_id = config.id,
+          .timestamp = next_timestamp,
+          .duration = duration,
+          .data = std::move(packet.samples),
+          .keyframe = false,
+      });
+      next_timestamp += duration;
+    }
+  }
+
+  void trim(const std::chrono::nanoseconds horizon) {
+    const auto keep = std::find_if(packets.begin(), packets.end(),
+                                   [horizon](const media::EncodedPacket& packet) {
+                                     return packet.timestamp + packet.duration >= horizon;
+                                   });
+    if (keep != packets.begin()) {
+      packets.erase(packets.begin(), keep);
+    }
+  }
+};
+
+}  // namespace
+
+class ReplayRecorder::Impl final {
+ public:
+  explicit Impl(ReplayRecorderOptions options)
+      : options_(std::move(options)),
+        segmenter_(options_.segment_config, 1),
+        frame_duration_(1'000'000'000LL / std::max<std::uint32_t>(options_.frames_per_second, 1)) {}
+
+  ~Impl() { stop(); }
+
+  [[nodiscard]] bool start() {
+    if (running_.load()) {
+      return true;
+    }
+    if (!open_capture()) {
+      return false;
+    }
+    if (!start_encoder()) {
+      source_.reset();
+      return false;
+    }
+    start_audio();
+
+    running_.store(true);
+    worker_ = std::thread([this] { capture_loop(); });
+    return true;
+  }
+
+  void stop() noexcept {
+    if (!running_.exchange(false)) {
+      return;
+    }
+    if (worker_.joinable()) {
+      worker_.join();
+    }
+  }
+
+  [[nodiscard]] media::ReplayFreezeResult freeze_last(
+      const std::chrono::nanoseconds window, const std::filesystem::path& output_path) {
+    // Copy the recent history under the lock, then mux outside it so capture keeps running.
+    std::vector<media::ReplaySegment> segments;
+    std::vector<std::vector<media::EncodedPacket>> audio;
+    std::vector<media::PcmAudioTrackConfig> audio_configs;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    {
+      std::scoped_lock lock(mutex_);
+      segments = segmenter_.snapshot();
+      width = width_;
+      height = height_;
+      for (const auto& ring : audio_rings_) {
+        if (ring->started) {
+          audio.push_back(ring->packets);
+          audio_configs.push_back(ring->config);
+        }
+      }
+    }
+    return mux_clip(std::move(segments), std::move(audio), std::move(audio_configs), width, height,
+                    window, output_path);
+  }
+
+  [[nodiscard]] ReplayRecorderStats stats() const {
+    std::scoped_lock lock(mutex_);
+    ReplayRecorderStats stats;
+    stats.running = running_.load();
+    stats.width = width_;
+    stats.height = height_;
+    stats.encoded_frames = encoded_frames_;
+    stats.retained_segments = segmenter_.snapshot().size();
+    stats.encoder_name = encoder_name_;
+    stats.hardware_encoder = hardware_encoder_;
+    for (const auto& ring : audio_rings_) {
+      if (ring->started) {
+        ++stats.audio_track_count;
+      }
+    }
+    return stats;
+  }
+
+  [[nodiscard]] std::string last_error() const {
+    std::scoped_lock lock(mutex_);
+    return last_error_;
+  }
+
+ private:
+  [[nodiscard]] bool open_capture() {
+    const auto displays = naddle::capture::enumerate_displays();
+    if (displays.sources.empty()) {
+      return set_error("No active display is available to record.");
+    }
+    const naddle::capture::DisplaySource* selected = &displays.sources.front();
+    for (const naddle::capture::DisplaySource& display : displays.sources) {
+      if (display.primary) {
+        selected = &display;
+      }
+    }
+    source_ = std::make_unique<naddle::capture::FrameSource>(naddle::capture::FrameSourceOptions{
+        .target = naddle::capture::frame_source_target(*selected),
+        .queue_capacity = 8,
+        .capture_cursor = true,
+    });
+    if (!source_->start()) {
+      return set_error("Frame capture failed to start: " + source_->last_error());
+    }
+    first_frame_ = source_->wait_pop(2000ms);
+    if (!first_frame_.has_value()) {
+      return set_error("No frame arrived from Windows Graphics Capture: " + source_->last_error());
+    }
+    width_ = even_floor(first_frame_->width);
+    height_ = even_floor(first_frame_->height);
+    video_epoch_ = std::chrono::nanoseconds{first_frame_->monotonic_timestamp_nanoseconds};
+    return true;
+  }
+
+  [[nodiscard]] bool start_encoder() {
+    encoder_ = std::make_unique<encoding::H264StreamEncoder>(encoding::H264StreamEncoderOptions{
+        .width = width_,
+        .height = height_,
+        .frames_per_second = options_.frames_per_second,
+        .bitrate = options_.bitrate,
+        .keyframe_interval = options_.frames_per_second,  // One-second GOP for clean segment cuts.
+        .device = source_->device(),
+        .preference = options_.encoder_preference,
+    });
+    if (!encoder_->start()) {
+      return set_error("The stream encoder failed to start: " + encoder_->last_error());
+    }
+    const auto encoder_stats = encoder_->stats();
+    encoder_name_ = encoder_stats.encoder_name;
+    hardware_encoder_ = encoder_stats.hardware;
+    return true;
+  }
+
+  void start_audio() {
+    if (options_.capture_system_audio) {
+      audio_rings_.push_back(std::make_unique<AudioTrackRing>(
+          naddle::audio::PcmCaptureConfig{.mode = naddle::audio::PcmCaptureMode::render_loopback}));
+      configure_ring(*audio_rings_.back(), 2, "system");
+    }
+    if (options_.capture_microphone) {
+      audio_rings_.push_back(std::make_unique<AudioTrackRing>(
+          naddle::audio::PcmCaptureConfig{.mode = naddle::audio::PcmCaptureMode::microphone}));
+      configure_ring(*audio_rings_.back(), 3, "microphone");
+    }
+  }
+
+  void configure_ring(AudioTrackRing& ring, const media::TrackId track_id, const std::string& name) {
+    const auto result = ring.session.start();
+    if (!result.started) {
+      return;
+    }
+    ring.started = true;
+    ring.config = media::PcmAudioTrackConfig{
+        .id = track_id,
+        .name = name,
+        .format = result.sample_format,
+        .sample_rate = result.mix_format.sample_rate,
+        .channel_count = result.mix_format.channel_count,
+    };
+  }
+
+  void ingest_encoder_output() {
+    for (const auto& unit : encoder_->take_output()) {
+      static_cast<void>(
+          segmenter_.push(unit.timestamp, unit.duration, unit.keyframe, unit.annex_b));
+    }
+  }
+
+  // Encodes one frame at a paced timestamp and folds any encoder output into the segmenter.
+  [[nodiscard]] bool emit_frame(ID3D11Texture2D& texture, const std::chrono::nanoseconds timestamp) {
+    if (!encoder_->encode(texture, timestamp)) {
+      static_cast<void>(set_error("Encoding a captured frame failed: " + encoder_->last_error()));
+      return false;
+    }
+    std::scoped_lock lock(mutex_);
+    ++encoded_frames_;
+    ingest_encoder_output();
+    return true;
+  }
+
+  void capture_loop() {
+    // Windows Graphics Capture only delivers a frame when content changes, so the newest frame is
+    // held and re-emitted on a fixed cadence to keep a constant output frame rate on static content.
+    auto held = std::move(first_frame_);
+    first_frame_.reset();
+    const std::int64_t first_ts = held->monotonic_timestamp_nanoseconds;
+    if (!emit_frame(*held->texture.Get(), std::chrono::nanoseconds{first_ts})) {
+      teardown();
+      return;
+    }
+    auto next_emit = std::chrono::nanoseconds{first_ts} + frame_duration_;
+    auto last_audio_drain = std::chrono::steady_clock::now();
+    // Bound how many frames a single stalled iteration may catch up, so a hitch cannot burst.
+    const std::uint32_t max_catch_up = std::max<std::uint32_t>(options_.frames_per_second / 4U, 2U);
+
+    while (running_.load()) {
+      if (auto frame = source_->wait_pop(std::chrono::milliseconds{4}); frame.has_value()) {
+        held = std::move(frame);
+      }
+      const std::chrono::nanoseconds now{now_qpc_nanoseconds()};
+      std::uint32_t emitted = 0;
+      while (next_emit <= now && emitted < max_catch_up) {
+        if (!emit_frame(*held->texture.Get(), next_emit)) {
+          teardown();
+          return;
+        }
+        next_emit += frame_duration_;
+        ++emitted;
+      }
+      // If capture stalled far past the cadence, resynchronize instead of encoding a long burst.
+      if (next_emit + frame_duration_ < now) {
+        next_emit = now + frame_duration_;
+      }
+
+      const auto steady_now = std::chrono::steady_clock::now();
+      if (steady_now - last_audio_drain >= 200ms) {
+        last_audio_drain = steady_now;
+        drain_audio();
+      }
+    }
+
+    if (encoder_->drain()) {
+      std::scoped_lock lock(mutex_);
+      ingest_encoder_output();
+    }
+    drain_audio();
+    teardown();
+  }
+
+  void drain_audio() {
+    std::scoped_lock lock(mutex_);
+    const auto newest = segmenter_.newest_timestamp();
+    const auto horizon = newest > options_.segment_config.retention
+                             ? newest - options_.segment_config.retention
+                             : std::chrono::nanoseconds::zero();
+    for (auto& ring : audio_rings_) {
+      if (ring->started) {
+        ring->append(video_epoch_);
+        ring->trim(horizon);
+      }
+    }
+  }
+
+  void teardown() {
+    if (source_ != nullptr) {
+      source_->stop();
+    }
+    for (auto& ring : audio_rings_) {
+      ring->session.stop();
+    }
+    if (encoder_ != nullptr) {
+      encoder_->stop();
+    }
+  }
+
+  [[nodiscard]] media::ReplayFreezeResult mux_clip(
+      std::vector<media::ReplaySegment> segments,
+      std::vector<std::vector<media::EncodedPacket>> audio,
+      std::vector<media::PcmAudioTrackConfig> audio_configs, const std::uint32_t width,
+      const std::uint32_t height, const std::chrono::nanoseconds window,
+      const std::filesystem::path& output_path) const {
+    const auto start = media::select_freeze_start(segments, window);
+    if (!start.has_value()) {
+      return media::ReplayFreezeResult{.error = media::ReplayFreezeError::empty_buffer,
+                                       .detail = "The replay buffer holds no segments to freeze."};
+    }
+    const auto clip_zero = segments[*start].global_start;
+    auto stream = media::assemble_freeze_clip(segments, *start);
+    if (stream.empty()) {
+      return media::ReplayFreezeResult{.error = media::ReplayFreezeError::empty_buffer,
+                                       .detail = "The selected replay window contains no packets."};
+    }
+    for (const auto& track : audio) {
+      for (auto& packet : media::slice_audio_for_clip(track, clip_zero)) {
+        stream.push_back(std::move(packet));
+      }
+    }
+    stream = media::order_packets_for_muxer(std::move(stream));
+
+    media::MatroskaSegmentMuxer muxer({
+        .final_path = output_path,
+        .video = {.id = 1,
+                  .pixel_width = width,
+                  .pixel_height = height,
+                  .default_frame_duration = frame_duration_},
+        .audio_tracks = std::move(audio_configs),
+    });
+    auto muxer_result = muxer.start();
+    if (!muxer_result.succeeded) {
+      return media::ReplayFreezeResult{.error = media::ReplayFreezeError::muxer_failed,
+                                       .detail = "Freeze muxer failed to start: " +
+                                                 muxer_result.detail};
+    }
+    for (const media::EncodedPacket& packet : stream) {
+      muxer_result = muxer.write_packet(packet);
+      if (!muxer_result.succeeded) {
+        muxer.abort();
+        return media::ReplayFreezeResult{.error = media::ReplayFreezeError::muxer_failed,
+                                         .detail = "Freeze muxer rejected a packet: " +
+                                                   muxer_result.detail};
+      }
+    }
+    muxer_result = muxer.finalize();
+    if (!muxer_result.succeeded) {
+      return media::ReplayFreezeResult{.error = media::ReplayFreezeError::muxer_failed,
+                                       .detail = "Freeze finalize failed: " + muxer_result.detail};
+    }
+    const auto report = media::validate_matroska_segment(output_path);
+    if (!report.valid) {
+      return media::ReplayFreezeResult{.error = media::ReplayFreezeError::validation_failed,
+                                       .detail = "Frozen clip failed validation: " + report.detail};
+    }
+    return media::ReplayFreezeResult{
+        .succeeded = true,
+        .detail = "Replay clip frozen and validated.",
+        .path = output_path,
+        .clip_duration = std::chrono::nanoseconds{static_cast<std::int64_t>(report.duration_ns)},
+        .segment_count = segments.size() - *start,
+    };
+  }
+
+  [[nodiscard]] bool set_error(std::string message) {
+    std::scoped_lock lock(mutex_);
+    last_error_ = std::move(message);
+    return false;
+  }
+
+  ReplayRecorderOptions options_;
+  mutable std::mutex mutex_;
+  std::atomic_bool running_{};
+  std::thread worker_;
+
+  std::unique_ptr<naddle::capture::FrameSource> source_;
+  std::unique_ptr<encoding::H264StreamEncoder> encoder_;
+  std::vector<std::unique_ptr<AudioTrackRing>> audio_rings_;
+  std::optional<naddle::capture::GpuFrame> first_frame_;
+
+  media::ReplaySegmenter segmenter_;
+  std::chrono::nanoseconds frame_duration_{};
+  std::chrono::nanoseconds video_epoch_{};
+  std::uint32_t width_{};
+  std::uint32_t height_{};
+  std::uint64_t encoded_frames_{};
+  std::string encoder_name_;
+  bool hardware_encoder_{};
+  std::string last_error_;
+};
+
+ReplayRecorder::ReplayRecorder(ReplayRecorderOptions options)
+    : impl_(std::make_unique<Impl>(std::move(options))) {}
+
+ReplayRecorder::~ReplayRecorder() = default;
+
+bool ReplayRecorder::start() {
+  return impl_->start();
+}
+
+void ReplayRecorder::stop() noexcept {
+  impl_->stop();
+}
+
+media::ReplayFreezeResult ReplayRecorder::freeze_last(const std::chrono::nanoseconds window,
+                                                      const std::filesystem::path& output_path) {
+  return impl_->freeze_last(window, output_path);
+}
+
+ReplayRecorderStats ReplayRecorder::stats() const {
+  return impl_->stats();
+}
+
+std::string ReplayRecorder::last_error() const {
+  return impl_->last_error();
+}
+
+}  // namespace naddle::recording

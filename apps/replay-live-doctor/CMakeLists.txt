@@ -1,0 +1,5 @@
+add_executable(naddle_replay_live_doctor main.cpp)
+set_target_properties(naddle_replay_live_doctor PROPERTIES OUTPUT_NAME "naddle-replay-live-doctor")
+target_compile_features(naddle_replay_live_doctor PRIVATE cxx_std_20)
+target_link_libraries(naddle_replay_live_doctor PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_replay_live_doctor)

@@ -57,13 +57,19 @@ editable and synchronized with the video.
 - Finalize clips asynchronously without re-encoding where possible.
 - Enforce storage limits and remove only unreferenced segments.
 
-Current status: the segment and freeze layer is proven. Encoded access units
-are cut into keyframe-aligned segments, each flushed to its own finalized .mkv
-for crash survival, with a rolling retention window that evicts old segments.
-Freezing the last N seconds re-muxes the covering segments into a validated
-clip without re-encoding, demonstrated by `naddle-replay-doctor` (10 s capture,
-5 s freeze). A one-second GOP option bounds keyframe spacing so segment cuts
-land cleanly. Global hotkey wiring and audio inside replay clips remain.
+Current status: substantially complete. Encoded access units are cut into
+keyframe-aligned segments, each flushed to its own finalized .mkv for crash
+survival, with a rolling retention window that evicts old segments. Freezing
+the last N seconds re-muxes the covering segments into a validated clip without
+re-encoding. A one-second GOP option bounds keyframe spacing so segment cuts
+land cleanly. The `ReplayRecorder` runs the whole pipeline on a background
+thread with frame pacing that holds a constant output rate on static content,
+accumulates system and microphone audio on the same timeline, and freezes the
+recent history to a multi-track clip from any thread without interrupting
+capture. `naddle-replay-live-doctor` wires the existing global hotkeys to it:
+pressing a shortcut saves the last N seconds as a video-plus-audio clip while
+recording continues. Asynchronous background finalization of on-disk segments
+and per-clip storage caps remain.
 
 Exit condition: repeatedly saving overlapping clips does not interrupt capture
 or corrupt earlier clips.
