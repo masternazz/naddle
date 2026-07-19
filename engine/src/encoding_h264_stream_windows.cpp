@@ -168,7 +168,7 @@ class EventWaiter final : public IMFAsyncCallback {
   wchar_t* allocated = nullptr;
   UINT32 length = 0;
   if (FAILED(activation.GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &allocated, &length))) {
-    return "Unnamed hardware H.264 encoder";
+    return "Unnamed H.264 encoder";
   }
   const std::string result = wide_to_utf8(std::wstring_view(allocated, length));
   CoTaskMemFree(allocated);
@@ -312,6 +312,12 @@ class EventWaiter final : public IMFAsyncCallback {
 }  // namespace
 
 std::string validate_h264_stream_encoder_options(const H264StreamEncoderOptions& options) {
+  if (options.preference != StreamEncoderPreference::PreferHardware &&
+      options.preference != StreamEncoderPreference::RequireHardware &&
+      options.preference != StreamEncoderPreference::RequireSoftware) {
+    return "The stream encoder preference must be prefer-hardware, require-hardware, or "
+           "require-software.";
+  }
   if (options.device == nullptr) {
     return "The stream encoder requires the D3D11 device that owns the input textures.";
   }
@@ -348,6 +354,48 @@ std::string_view to_string(const StreamEncoderState state) noexcept {
       return "failed";
   }
   return "unknown";
+}
+
+std::string_view to_string(const StreamEncoderPreference preference) noexcept {
+  switch (preference) {
+    case StreamEncoderPreference::PreferHardware:
+      return "prefer-hardware";
+    case StreamEncoderPreference::RequireHardware:
+      return "require-hardware";
+    case StreamEncoderPreference::RequireSoftware:
+      return "require-software";
+  }
+  return "unknown";
+}
+
+bool pack_nv12_planes(const std::span<const std::byte> mapped, const std::size_t row_pitch,
+                      const std::uint32_t width, const std::uint32_t height,
+                      const std::span<std::byte> packed) noexcept {
+  if (width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 || row_pitch < width) {
+    return false;
+  }
+  const std::size_t luma_rows = height;
+  const std::size_t chroma_rows = height / 2U;
+  const std::size_t total_rows = luma_rows + chroma_rows;
+  // The final chroma row only needs width bytes; earlier rows must span the full pitch.
+  if (mapped.size() < row_pitch * (total_rows - 1) + width) {
+    return false;
+  }
+  if (packed.size() != static_cast<std::size_t>(width) * total_rows) {
+    return false;
+  }
+  std::byte* destination = packed.data();
+  const std::byte* luma = mapped.data();
+  for (std::size_t row = 0; row < luma_rows; ++row) {
+    std::copy_n(luma + row * row_pitch, width, destination);
+    destination += width;
+  }
+  const std::byte* chroma = mapped.data() + row_pitch * luma_rows;
+  for (std::size_t row = 0; row < chroma_rows; ++row) {
+    std::copy_n(chroma + row * row_pitch, width, destination);
+    destination += width;
+  }
+  return true;
 }
 
 class H264StreamEncoder::Impl final {
@@ -392,11 +440,21 @@ class H264StreamEncoder::Impl final {
     if (!create_video_processor_objects()) {
       return false;
     }
-    if (!create_device_manager()) {
+
+    if (options_.preference == StreamEncoderPreference::RequireSoftware) {
+      if (!activate_software_encoder()) {
+        return false;
+      }
+    } else if (create_device_manager() && activate_hardware_encoder(adapter_luid)) {
+      hardware_ = true;
+    } else if (options_.preference == StreamEncoderPreference::RequireHardware) {
       return false;
-    }
-    if (!activate_encoder(adapter_luid)) {
-      return false;
+    } else {
+      const std::string hardware_failure = last_error_;
+      if (!activate_software_encoder()) {
+        return fail("Hardware encoding is unavailable (" + hardware_failure +
+                    ") and the software fallback failed: " + last_error_);
+      }
     }
 
     state_ = StreamEncoderState::Running;
@@ -424,38 +482,27 @@ class H264StreamEncoder::Impl final {
       sample_ticks = *last_sample_ticks_ + 1;
     }
 
-    ComPtr<IMFMediaBuffer> buffer;
-    HRESULT result =
-        MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), nv12.Get(), 0, FALSE, &buffer);
     ComPtr<IMFSample> sample;
-    if (SUCCEEDED(result)) {
-      result = MFCreateSample(&sample);
-    }
-    if (SUCCEEDED(result)) {
-      result = sample->AddBuffer(buffer.Get());
-    }
-    if (SUCCEEDED(result)) {
-      result = sample->SetSampleTime(sample_ticks);
-    }
-    if (SUCCEEDED(result)) {
-      result = sample->SetSampleDuration(ticks_per_second / options_.frames_per_second);
-    }
-    if (SUCCEEDED(result) && submitted_frames_ == 0) {
-      result = sample->SetUINT32(MFSampleExtension_Discontinuity, TRUE);
-    }
-    if (FAILED(result)) {
-      return fail("Wrapping the NV12 frame in a Media Foundation sample failed: " +
-                  hresult_text(result));
-    }
-
-    if (pending_input_requests_ == 0 && !pump(true, false)) {
-      return false;
-    }
-    --pending_input_requests_;
-    result = transform_->ProcessInput(input_stream_, sample.Get(), 0);
-    if (FAILED(result)) {
-      return fail("Submitting an NV12 frame to the hardware encoder failed: " +
-                  hresult_text(result));
+    if (hardware_) {
+      if (!create_gpu_sample(*nv12.Get(), sample_ticks, sample)) {
+        return false;
+      }
+      if (pending_input_requests_ == 0 && !pump(true, false)) {
+        return false;
+      }
+      --pending_input_requests_;
+      const HRESULT result = transform_->ProcessInput(input_stream_, sample.Get(), 0);
+      if (FAILED(result)) {
+        return fail("Submitting an NV12 frame to the hardware encoder failed: " +
+                    hresult_text(result));
+      }
+    } else {
+      if (!create_system_memory_sample(*nv12.Get(), sample_ticks, sample)) {
+        return false;
+      }
+      if (!submit_software_sample(*sample.Get())) {
+        return false;
+      }
     }
     last_sample_ticks_ = sample_ticks;
     ++submitted_frames_;
@@ -473,7 +520,11 @@ class H264StreamEncoder::Impl final {
     if (FAILED(result)) {
       return fail("Starting the encoder drain failed: " + hresult_text(result));
     }
-    if (!pump(false, true)) {
+    if (hardware_) {
+      if (!pump(false, true)) {
+        return false;
+      }
+    } else if (!collect_software_output()) {
       return false;
     }
     static_cast<void>(transform_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0));
@@ -498,6 +549,7 @@ class H264StreamEncoder::Impl final {
     }
     events_.Reset();
     device_manager_.Reset();
+    staging_texture_.Reset();
     processor_.Reset();
     processor_enumerator_.Reset();
     video_context_.Reset();
@@ -519,6 +571,7 @@ class H264StreamEncoder::Impl final {
         .submitted_frames = submitted_frames_,
         .output_access_units = output_access_units_,
         .encoded_bytes = encoded_bytes_,
+        .hardware = hardware_,
         .encoder_name = encoder_name_,
         .adapter_name = adapter_name_,
     };
@@ -582,7 +635,7 @@ class H264StreamEncoder::Impl final {
     return true;
   }
 
-  [[nodiscard]] bool activate_encoder(const LUID adapter_luid) {
+  [[nodiscard]] bool activate_hardware_encoder(const LUID adapter_luid) {
     ComPtr<IMFAttributes> attributes;
     HRESULT result = MFCreateAttributes(&attributes, 1);
     if (SUCCEEDED(result)) {
@@ -609,11 +662,36 @@ class H264StreamEncoder::Impl final {
       return fail("No hardware H.264 Media Foundation encoder exists on adapter " + adapter_name_ +
                   ".");
     }
+    return select_activation(activations, activation_count, true);
+  }
 
+  [[nodiscard]] bool activate_software_encoder() {
+    MFT_REGISTER_TYPE_INFO input_type{MFMediaType_Video, MFVideoFormat_NV12};
+    MFT_REGISTER_TYPE_INFO output_type{MFMediaType_Video, MFVideoFormat_H264};
+    IMFActivate** activations = nullptr;
+    UINT32 activation_count = 0;
+    const HRESULT result = MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER,
+                                    MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                                    &input_type, &output_type, nullptr, &activations,
+                                    &activation_count);
+    if (FAILED(result)) {
+      return fail("Software H.264 MFT enumeration failed: " + hresult_text(result));
+    }
+    if (activation_count == 0) {
+      CoTaskMemFree(activations);
+      return fail("No software H.264 Media Foundation encoder exists on this system.");
+    }
+    return select_activation(activations, activation_count, false);
+  }
+
+  // Takes ownership of the activation array and its references, keeping the first activation that
+  // accepts the session.
+  [[nodiscard]] bool select_activation(IMFActivate** activations, const UINT32 activation_count,
+                                       const bool hardware) {
     std::string first_failure;
     for (UINT32 index = 0; index < activation_count; ++index) {
       std::string attempt_error;
-      if (try_activation(*activations[index], attempt_error)) {
+      if (try_activation(*activations[index], hardware, attempt_error)) {
         encoder_name_ = activation_name(*activations[index]);
         activation_.Attach(activations[index]);
         for (UINT32 remaining = index + 1; remaining < activation_count; ++remaining) {
@@ -628,11 +706,12 @@ class H264StreamEncoder::Impl final {
       activations[index]->Release();
     }
     CoTaskMemFree(activations);
-    return fail("Every hardware H.264 encoder rejected the session. First failure: " +
-                first_failure);
+    return fail(std::string("Every ") + (hardware ? "hardware" : "software") +
+                " H.264 encoder rejected the session. First failure: " + first_failure);
   }
 
-  [[nodiscard]] bool try_activation(IMFActivate& activation, std::string& error) {
+  [[nodiscard]] bool try_activation(IMFActivate& activation, const bool hardware,
+                                    std::string& error) {
     ComPtr<IMFTransform> transform;
     HRESULT result = activation.ActivateObject(IID_PPV_ARGS(&transform));
     if (FAILED(result)) {
@@ -650,27 +729,31 @@ class H264StreamEncoder::Impl final {
       return false;
     };
 
-    ComPtr<IMFAttributes> transform_attributes;
-    result = transform->GetAttributes(&transform_attributes);
-    if (SUCCEEDED(result)) {
-      result = transform_attributes->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
-    }
-    if (FAILED(result)) {
-      return reject("the MFT could not be unlocked: " + hresult_text(result));
-    }
+    if (hardware) {
+      ComPtr<IMFAttributes> transform_attributes;
+      result = transform->GetAttributes(&transform_attributes);
+      if (SUCCEEDED(result)) {
+        result = transform_attributes->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
+      }
+      if (FAILED(result)) {
+        return reject("the MFT could not be unlocked: " + hresult_text(result));
+      }
 
-    result = transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,
-                                       reinterpret_cast<ULONG_PTR>(device_manager_.Get()));
-    if (FAILED(result)) {
-      return reject("the MFT rejected the DXGI device manager: " + hresult_text(result));
+      result = transform->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER,
+                                         reinterpret_cast<ULONG_PTR>(device_manager_.Get()));
+      if (FAILED(result)) {
+        return reject("the MFT rejected the DXGI device manager: " + hresult_text(result));
+      }
     }
     result = configure_transform(*transform.Get(), options_);
     if (FAILED(result)) {
       return reject("the MFT rejected the H.264/NV12 configuration: " + hresult_text(result));
     }
-    result = transform->QueryInterface(IID_PPV_ARGS(&events_));
-    if (FAILED(result)) {
-      return reject("the MFT is not asynchronous: " + hresult_text(result));
+    if (hardware) {
+      result = transform->QueryInterface(IID_PPV_ARGS(&events_));
+      if (FAILED(result)) {
+        return reject("the MFT is not asynchronous: " + hresult_text(result));
+      }
     }
 
     input_stream_ = 0;
@@ -801,6 +884,147 @@ class H264StreamEncoder::Impl final {
     return true;
   }
 
+  [[nodiscard]] HRESULT wrap_buffer_in_sample(IMFMediaBuffer& buffer, const LONGLONG sample_ticks,
+                                              ComPtr<IMFSample>& sample) const {
+    HRESULT result = MFCreateSample(&sample);
+    if (SUCCEEDED(result)) {
+      result = sample->AddBuffer(&buffer);
+    }
+    if (SUCCEEDED(result)) {
+      result = sample->SetSampleTime(sample_ticks);
+    }
+    if (SUCCEEDED(result)) {
+      result = sample->SetSampleDuration(ticks_per_second / options_.frames_per_second);
+    }
+    if (SUCCEEDED(result) && submitted_frames_ == 0) {
+      result = sample->SetUINT32(MFSampleExtension_Discontinuity, TRUE);
+    }
+    return result;
+  }
+
+  [[nodiscard]] bool create_gpu_sample(ID3D11Texture2D& nv12, const LONGLONG sample_ticks,
+                                       ComPtr<IMFSample>& sample) {
+    ComPtr<IMFMediaBuffer> buffer;
+    HRESULT result = MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), &nv12, 0, FALSE, &buffer);
+    if (SUCCEEDED(result)) {
+      result = wrap_buffer_in_sample(*buffer.Get(), sample_ticks, sample);
+    }
+    if (FAILED(result)) {
+      return fail("Wrapping the NV12 frame in a Media Foundation sample failed: " +
+                  hresult_text(result));
+    }
+    return true;
+  }
+
+  [[nodiscard]] bool ensure_staging_texture() {
+    if (staging_texture_ != nullptr) {
+      return true;
+    }
+    D3D11_TEXTURE2D_DESC description{};
+    description.Width = options_.width;
+    description.Height = options_.height;
+    description.MipLevels = 1;
+    description.ArraySize = 1;
+    description.Format = DXGI_FORMAT_NV12;
+    description.SampleDesc.Count = 1;
+    description.Usage = D3D11_USAGE_STAGING;
+    description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    const HRESULT result =
+        options_.device->CreateTexture2D(&description, nullptr, &staging_texture_);
+    if (FAILED(result)) {
+      return fail("Creating the NV12 staging readback texture failed: " + hresult_text(result));
+    }
+    return true;
+  }
+
+  // Reads the converted NV12 frame back to the CPU through the staging texture and packs its
+  // pitched planes into a tightly packed system-memory Media Foundation buffer.
+  [[nodiscard]] bool create_system_memory_sample(ID3D11Texture2D& nv12,
+                                                 const LONGLONG sample_ticks,
+                                                 ComPtr<IMFSample>& sample) {
+    if (!ensure_staging_texture()) {
+      return false;
+    }
+    ComPtr<ID3D11DeviceContext> context;
+    options_.device->GetImmediateContext(&context);
+    context->CopyResource(staging_texture_.Get(), &nv12);
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    HRESULT result = context->Map(staging_texture_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+    if (FAILED(result)) {
+      return fail("Mapping the NV12 staging texture failed: " + hresult_text(result));
+    }
+
+    const std::size_t packed_size =
+        static_cast<std::size_t>(options_.width) * options_.height * 3U / 2U;
+    ComPtr<IMFMediaBuffer> buffer;
+    result = MFCreateMemoryBuffer(static_cast<DWORD>(packed_size), &buffer);
+    BYTE* destination = nullptr;
+    if (SUCCEEDED(result)) {
+      result = buffer->Lock(&destination, nullptr, nullptr);
+    }
+    if (FAILED(result)) {
+      context->Unmap(staging_texture_.Get(), 0);
+      return fail("Preparing a system-memory NV12 buffer failed: " + hresult_text(result));
+    }
+
+    const std::size_t mapped_size = static_cast<std::size_t>(mapped.RowPitch) *
+                                    (static_cast<std::size_t>(options_.height) +
+                                     options_.height / 2U);
+    const bool packed = pack_nv12_planes(
+        std::span<const std::byte>(static_cast<const std::byte*>(mapped.pData), mapped_size),
+        mapped.RowPitch, options_.width, options_.height,
+        std::span<std::byte>(reinterpret_cast<std::byte*>(destination), packed_size));
+    static_cast<void>(buffer->Unlock());
+    context->Unmap(staging_texture_.Get(), 0);
+    if (!packed) {
+      return fail("Packing the mapped NV12 planes into a system-memory buffer failed.");
+    }
+
+    result = buffer->SetCurrentLength(static_cast<DWORD>(packed_size));
+    if (SUCCEEDED(result)) {
+      result = wrap_buffer_in_sample(*buffer.Get(), sample_ticks, sample);
+    }
+    if (FAILED(result)) {
+      return fail("Wrapping the NV12 frame in a Media Foundation sample failed: " +
+                  hresult_text(result));
+    }
+    return true;
+  }
+
+  // Synchronous ProcessInput for the software MFT. When the transform is holding output it can
+  // refuse input with MF_E_NOTACCEPTING; collecting pending output unblocks it.
+  [[nodiscard]] bool submit_software_sample(IMFSample& sample) {
+    HRESULT result = transform_->ProcessInput(input_stream_, &sample, 0);
+    if (result == MF_E_NOTACCEPTING) {
+      if (!collect_software_output()) {
+        return false;
+      }
+      result = transform_->ProcessInput(input_stream_, &sample, 0);
+    }
+    if (FAILED(result)) {
+      return fail("Submitting an NV12 frame to the software encoder failed: " +
+                  hresult_text(result));
+    }
+    return collect_software_output();
+  }
+
+  // Pulls synchronous encoder output until the transform asks for more input. After a drain
+  // command this collects every remaining access unit.
+  [[nodiscard]] bool collect_software_output() {
+    constexpr std::uint64_t maximum_outputs = 4096;
+    for (std::uint64_t output_index = 0; output_index < maximum_outputs; ++output_index) {
+      bool wants_more_input = false;
+      if (!collect_output(wants_more_input)) {
+        return false;
+      }
+      if (wants_more_input) {
+        return true;
+      }
+    }
+    return fail("The software encoder output loop exceeded its bounded budget.");
+  }
+
   // Pumps transform events. With until_need_input, returns once an input slot is available; with
   // until_drain_complete, returns once the drain finishes. Output is collected along the way.
   [[nodiscard]] bool pump(const bool until_need_input, const bool until_drain_complete) {
@@ -839,7 +1063,8 @@ class H264StreamEncoder::Impl final {
           return true;
         }
       } else if (event_type == METransformHaveOutput) {
-        if (!collect_output()) {
+        bool wants_more_input = false;
+        if (!collect_output(wants_more_input)) {
           return false;
         }
       } else if (event_type == METransformDrainComplete) {
@@ -854,7 +1079,10 @@ class H264StreamEncoder::Impl final {
     return fail("The encoder event pump exceeded its bounded event budget.");
   }
 
-  [[nodiscard]] bool collect_output() {
+  // Retrieves at most one encoded sample. Sets wants_more_input when the transform reports
+  // MF_E_TRANSFORM_NEED_MORE_INPUT; output-type renegotiation and produced samples leave it false.
+  [[nodiscard]] bool collect_output(bool& wants_more_input) {
+    wants_more_input = false;
     ComPtr<IMFSample> caller_sample;
     if ((output_info_.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) == 0) {
       HRESULT result = MFCreateSample(&caller_sample);
@@ -898,10 +1126,11 @@ class H264StreamEncoder::Impl final {
       return true;
     }
     if (result == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+      wants_more_input = true;
       return true;
     }
     if (FAILED(result)) {
-      return fail("Retrieving asynchronous H.264 output failed: " + hresult_text(result));
+      return fail("Retrieving encoded H.264 output failed: " + hresult_text(result));
     }
 
     IMFSample* sample = provided != nullptr ? provided.Get() : caller_sample.Get();
@@ -985,8 +1214,10 @@ class H264StreamEncoder::Impl final {
   ComPtr<ID3D11VideoContext> video_context_;
   ComPtr<ID3D11VideoProcessorEnumerator> processor_enumerator_;
   ComPtr<ID3D11VideoProcessor> processor_;
+  ComPtr<ID3D11Texture2D> staging_texture_;
   std::uint32_t processor_input_width_{};
   std::uint32_t processor_input_height_{};
+  bool hardware_{};
 
   DWORD input_stream_{};
   DWORD output_stream_{};

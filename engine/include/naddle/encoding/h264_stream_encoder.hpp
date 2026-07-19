@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <d3d11.h>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,15 @@ enum class StreamEncoderState : std::uint8_t {
   Failed,
 };
 
+enum class StreamEncoderPreference : std::uint8_t {
+  // Try adapter-matched hardware encoders first and fall back to a software MFT automatically.
+  PreferHardware,
+  // Fail start() when no hardware encoder accepts the session.
+  RequireHardware,
+  // Skip hardware enumeration entirely and use a synchronous software MFT.
+  RequireSoftware,
+};
+
 struct H264StreamEncoderOptions {
   // Output dimensions. Must be even; BGRA input frames are scaled/converted to this size.
   std::uint32_t width{};
@@ -30,6 +40,7 @@ struct H264StreamEncoderOptions {
   // processor both run on this device; it must have been created with video support.
   Microsoft::WRL::ComPtr<ID3D11Device> device;
   std::chrono::milliseconds event_timeout{10'000};
+  StreamEncoderPreference preference{StreamEncoderPreference::PreferHardware};
 };
 
 // One complete Annex-B access unit. The first unit is always a keyframe carrying SPS/PPS and is
@@ -46,6 +57,8 @@ struct StreamEncoderStats {
   std::uint64_t submitted_frames{};
   std::uint64_t output_access_units{};
   std::uint64_t encoded_bytes{};
+  // True once start() succeeds on a hardware encoder; false for the software fallback.
+  bool hardware{};
   std::string encoder_name;
   std::string adapter_name;
 };
@@ -53,10 +66,22 @@ struct StreamEncoderStats {
 [[nodiscard]] std::string validate_h264_stream_encoder_options(
     const H264StreamEncoderOptions& options);
 [[nodiscard]] std::string_view to_string(StreamEncoderState state) noexcept;
+[[nodiscard]] std::string_view to_string(StreamEncoderPreference preference) noexcept;
 
-// Streaming session over an adapter-matched asynchronous hardware H.264 MFT. Frames are converted
-// BGRA to NV12 on the caller's device without CPU readback. Timestamps are rebased so the first
-// submitted frame encodes at zero. Not thread-safe; drive it from a single thread.
+// Packs a mapped NV12 staging texture into tightly packed NV12 planes. The mapped memory holds
+// height luma rows followed by height / 2 interleaved chroma rows, each padded to row_pitch bytes,
+// with the chroma plane starting at row_pitch * height. The packed destination must hold exactly
+// width * height * 3 / 2 bytes. Returns false when dimensions or span sizes are inconsistent.
+[[nodiscard]] bool pack_nv12_planes(std::span<const std::byte> mapped, std::size_t row_pitch,
+                                    std::uint32_t width, std::uint32_t height,
+                                    std::span<std::byte> packed) noexcept;
+
+// Streaming session over an adapter-matched asynchronous hardware H.264 MFT, with an automatic
+// fallback to a synchronous software MFT when no hardware encoder accepts the session. Frames are
+// converted BGRA to NV12 on the caller's device; the software path additionally reads the NV12
+// frame back through a staging texture into system memory. Both paths produce identical output
+// semantics: Annex-B access units, a keyframe carrying SPS/PPS first, timestamps rebased so the
+// first submitted frame encodes at zero. Not thread-safe; drive it from a single thread.
 class H264StreamEncoder final {
  public:
   explicit H264StreamEncoder(H264StreamEncoderOptions options);

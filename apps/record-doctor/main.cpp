@@ -23,6 +23,8 @@ using namespace std::chrono_literals;
 struct DoctorArguments {
   std::chrono::seconds duration{5};
   std::filesystem::path output_path;
+  naddle::encoding::StreamEncoderPreference preference{
+      naddle::encoding::StreamEncoderPreference::PreferHardware};
 };
 
 // An audio source that started successfully, its muxer track configuration, and the packets it has
@@ -85,6 +87,8 @@ struct PreparedAudioTrack {
       parsed.duration = std::chrono::seconds{std::atoi(arguments[++index])};
     } else if (argument == "--output" && index + 1 < argument_count) {
       parsed.output_path = arguments[++index];
+    } else if (argument == "--software") {
+      parsed.preference = naddle::encoding::StreamEncoderPreference::RequireSoftware;
     }
   }
   if (parsed.duration <= 0s || parsed.duration > 300s) {
@@ -149,6 +153,7 @@ int main(const int argument_count, const char* const* arguments) {
       .frames_per_second = 60,
       .bitrate = 12'000'000,
       .device = source.device(),
+      .preference = doctor.preference,
   });
   if (!encoder.start()) {
     std::cerr << "The stream encoder failed to start: " << encoder.last_error() << '\n';
@@ -157,7 +162,8 @@ int main(const int argument_count, const char* const* arguments) {
   }
   {
     const auto stats = encoder.stats();
-    std::cout << "encoder: " << stats.encoder_name << " on " << stats.adapter_name << '\n';
+    std::cout << "encoder: " << stats.encoder_name << " on " << stats.adapter_name << " ("
+              << (stats.hardware ? "hardware" : "software") << ")\n";
   }
 
   // The video epoch is the first encoded frame's capture timestamp; the encoder rebases video to it,
