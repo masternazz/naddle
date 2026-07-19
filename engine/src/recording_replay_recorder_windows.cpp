@@ -1,7 +1,11 @@
+#include <Windows.h>
+#include <tlhelp32.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <mutex>
 #include <naddle/audio/pcm_capture.hpp>
 #include <naddle/capture/frame_source.hpp>
@@ -25,6 +29,39 @@ using namespace std::chrono_literals;
 constexpr media::TrackId mix_track_id = 2;
 constexpr media::TrackId system_track_id = 3;
 constexpr media::TrackId microphone_track_id = 4;
+constexpr media::TrackId voice_track_id = 5;
+
+// Finds the newest running process whose executable name matches, so voice-chat audio can be routed
+// to its own track. Returns zero when the application is not running.
+[[nodiscard]] std::uint32_t find_process_id(const std::string& executable_name) {
+  if (executable_name.empty()) {
+    return 0;
+  }
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    return 0;
+  }
+  // Compare as wide strings so no narrowing conversion is needed for the process name.
+  const int required = MultiByteToWideChar(CP_UTF8, 0, executable_name.data(),
+                                           static_cast<int>(executable_name.size()), nullptr, 0);
+  std::wstring wanted(static_cast<std::size_t>(std::max(required, 0)), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, executable_name.data(),
+                      static_cast<int>(executable_name.size()), wanted.data(), required);
+
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  std::uint32_t found = 0;
+  if (Process32FirstW(snapshot, &entry) != FALSE) {
+    do {
+      if (_wcsicmp(entry.szExeFile, wanted.c_str()) == 0) {
+        found = entry.th32ProcessID;
+        break;
+      }
+    } while (Process32NextW(snapshot, &entry) != FALSE);
+  }
+  CloseHandle(snapshot);
+  return found;
+}
 
 [[nodiscard]] std::uint32_t even_floor(const std::uint32_t value) {
   return value - value % 2U;
@@ -235,10 +272,35 @@ class ReplayRecorder::Impl final {
   }
 
   void start_audio() {
+    // When a voice-chat app is running, capture it on its own track and exclude it from the system
+    // track so game audio and voice never bleed into each other.
+    const std::uint32_t voice_process = find_process_id(options_.voice_chat_process);
+
     if (options_.capture_system_audio) {
-      audio_rings_.push_back(std::make_unique<AudioTrackRing>(
-          naddle::audio::PcmCaptureConfig{.mode = naddle::audio::PcmCaptureMode::render_loopback}));
+      naddle::audio::PcmCaptureConfig system_config{
+          .mode = naddle::audio::PcmCaptureMode::render_loopback};
+      if (voice_process != 0) {
+        system_config.mode = naddle::audio::PcmCaptureMode::process_exclude;
+        system_config.target_process_id = voice_process;
+      }
+      audio_rings_.push_back(std::make_unique<AudioTrackRing>(system_config));
       configure_ring(*audio_rings_.back(), system_track_id, "System");
+      // Application Loopback can be unavailable; fall back to plain endpoint loopback.
+      if (!audio_rings_.back()->started && voice_process != 0) {
+        audio_rings_.pop_back();
+        audio_rings_.push_back(std::make_unique<AudioTrackRing>(naddle::audio::PcmCaptureConfig{
+            .mode = naddle::audio::PcmCaptureMode::render_loopback}));
+        configure_ring(*audio_rings_.back(), system_track_id, "System");
+      }
+    }
+    if (voice_process != 0) {
+      audio_rings_.push_back(std::make_unique<AudioTrackRing>(naddle::audio::PcmCaptureConfig{
+          .mode = naddle::audio::PcmCaptureMode::process_include,
+          .target_process_id = voice_process}));
+      configure_ring(*audio_rings_.back(), voice_track_id, "Voice Chat");
+      if (!audio_rings_.back()->started) {
+        audio_rings_.pop_back();
+      }
     }
     if (options_.capture_microphone) {
       audio_rings_.push_back(std::make_unique<AudioTrackRing>(
@@ -250,6 +312,8 @@ class ReplayRecorder::Impl final {
   void configure_ring(AudioTrackRing& ring, const media::TrackId track_id, const std::string& name) {
     const auto result = ring.session.start();
     if (!result.started) {
+      std::scoped_lock lock(mutex_);
+      last_error_ = "Audio track '" + name + "' did not start: " + result.error;
       return;
     }
     ring.started = true;

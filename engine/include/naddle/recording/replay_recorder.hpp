@@ -7,6 +7,7 @@
 #include <naddle/encoding/h264_stream_encoder.hpp>
 #include <naddle/media/replay_segments.hpp>
 #include <string>
+#include <vector>
 
 namespace naddle::recording {
 
@@ -16,6 +17,9 @@ struct ReplayRecorderOptions {
   std::uint32_t bitrate{12'000'000};
   bool capture_system_audio{true};
   bool capture_microphone{true};
+  // Executable name of a voice-chat app, for example "Discord.exe". When it is running, its audio
+  // is captured as its own track and excluded from the system track so the two stay separable.
+  std::string voice_chat_process;
   encoding::StreamEncoderPreference encoder_preference{
       encoding::StreamEncoderPreference::PreferHardware};
 };

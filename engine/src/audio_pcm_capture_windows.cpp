@@ -1,8 +1,10 @@
 #include <Windows.h>
 #include <audioclient.h>
+#include <audioclientactivationparams.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 
 #include <condition_variable>
 #include <cstring>
@@ -170,6 +172,76 @@ using UniqueWaveFormat = std::unique_ptr<WAVEFORMATEX, CoTaskMemFormatDeleter>;
   }
   return std::chrono::nanoseconds(static_cast<std::int64_t>(value * 100));
 }
+
+[[nodiscard]] bool is_process_mode(const PcmCaptureMode mode) {
+  return mode == PcmCaptureMode::process_include || mode == PcmCaptureMode::process_exclude;
+}
+
+// Application Loopback does not expose a mix format, so the caller states the format it wants. This
+// matches the export format, which keeps the mixdown path conversion-free for process tracks.
+[[nodiscard]] WAVEFORMATEX process_loopback_format() {
+  WAVEFORMATEX format{};
+  format.wFormatTag = WAVE_FORMAT_PCM;
+  format.nChannels = 2;
+  format.nSamplesPerSec = 48'000;
+  format.wBitsPerSample = 16;
+  format.nBlockAlign = static_cast<WORD>(format.nChannels * format.wBitsPerSample / 8);
+  format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
+  format.cbSize = 0;
+  return format;
+}
+
+// Receives the result of ActivateAudioInterfaceAsync, which completes on a system thread.
+class ActivateCompletion final
+    : public Microsoft::WRL::RuntimeClass<
+          Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+          Microsoft::WRL::FtmBase, IActivateAudioInterfaceCompletionHandler> {
+ public:
+  ActivateCompletion() : completed_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+  ~ActivateCompletion() override {
+    if (completed_ != nullptr) {
+      CloseHandle(completed_);
+    }
+  }
+
+  [[nodiscard]] HANDLE event() const {
+    return completed_;
+  }
+
+  HRESULT STDMETHODCALLTYPE
+  ActivateCompleted(IActivateAudioInterfaceAsyncOperation* operation) override {
+    HRESULT activation_result = E_UNEXPECTED;
+    ComPtr<IUnknown> activated;
+    HRESULT result = operation->GetActivateResult(&activation_result, &activated);
+    if (SUCCEEDED(result)) {
+      result = activation_result;
+    }
+    {
+      std::lock_guard lock(mutex_);
+      result_ = result;
+      activated_ = std::move(activated);
+    }
+    SetEvent(completed_);
+    return S_OK;
+  }
+
+  [[nodiscard]] HRESULT audio_client(ComPtr<IAudioClient>& client) const {
+    std::lock_guard lock(mutex_);
+    if (FAILED(result_)) {
+      return result_;
+    }
+    if (!activated_) {
+      return E_UNEXPECTED;
+    }
+    return activated_.As(&client);
+  }
+
+ private:
+  HANDLE completed_{};
+  mutable std::mutex mutex_;
+  HRESULT result_{E_PENDING};
+  ComPtr<IUnknown> activated_;
+};
 
 [[nodiscard]] bool device_was_invalidated(const HRESULT result) {
   return result == AUDCLNT_E_DEVICE_INVALIDATED || result == AUDCLNT_E_RESOURCES_INVALIDATED ||
@@ -372,6 +444,51 @@ class PcmCaptureSession::Impl final {
     }
   }
 
+  // Activates Application Loopback for the configured process tree and returns its audio client.
+  [[nodiscard]] ComPtr<IAudioClient> activate_process_loopback(std::string& error) const {
+    ComPtr<IAudioClient> client;
+    if (config_.target_process_id == 0) {
+      error = "Process audio capture requires a target process ID.";
+      return client;
+    }
+    const auto completion = Microsoft::WRL::Make<ActivateCompletion>();
+    if (!completion || completion->event() == nullptr) {
+      error = "Could not create the Application Loopback completion event.";
+      return client;
+    }
+
+    AUDIOCLIENT_ACTIVATION_PARAMS activation{};
+    activation.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    activation.ProcessLoopbackParams.TargetProcessId = config_.target_process_id;
+    activation.ProcessLoopbackParams.ProcessLoopbackMode =
+        config_.mode == PcmCaptureMode::process_include
+            ? PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+            : PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
+    PROPVARIANT parameters{};
+    parameters.vt = VT_BLOB;
+    parameters.blob.cbSize = sizeof(activation);
+    parameters.blob.pBlobData = reinterpret_cast<BYTE*>(&activation);
+
+    ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+    HRESULT result =
+        ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
+                                    &parameters, completion.Get(), &operation);
+    if (FAILED(result)) {
+      error = "Starting Application Loopback activation failed (" + format_hresult(result) + ").";
+      return client;
+    }
+    if (WaitForSingleObject(completion->event(), 5'000) != WAIT_OBJECT_0) {
+      error = "Application Loopback activation timed out.";
+      return client;
+    }
+    result = completion->audio_client(client);
+    if (FAILED(result)) {
+      error = "Application Loopback activation failed (" + format_hresult(result) + ").";
+      client.Reset();
+    }
+    return client;
+  }
+
   void capture_main() {
     ComApartment apartment;
     if (!apartment.available()) {
@@ -379,57 +496,82 @@ class PcmCaptureSession::Impl final {
       return;
     }
 
-    ComPtr<IMMDeviceEnumerator> enumerator;
-    HRESULT result = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                      IID_PPV_ARGS(&enumerator));
-    if (FAILED(result)) {
-      fail_before_start("Could not create the Windows audio enumerator (" + format_hresult(result) +
-                        ").");
-      return;
-    }
-
-    std::string selection_error;
-    ComPtr<IMMDevice> device = select_device(enumerator.Get(), selection_error);
-    if (!device) {
-      fail_before_start(selection_error);
-      return;
-    }
-
     ComPtr<IAudioClient> client;
-    result = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client);
-    if (FAILED(result)) {
-      fail_before_start("Could not activate WASAPI for this endpoint (" + format_hresult(result) +
-                        ").");
-      return;
+    UniqueWaveFormat format;
+    WAVEFORMATEX process_format{};
+    HRESULT result = S_OK;
+
+    if (is_process_mode(config_.mode)) {
+      std::string activation_error;
+      client = activate_process_loopback(activation_error);
+      if (!client) {
+        fail_before_start(activation_error);
+        return;
+      }
+      process_format = process_loopback_format();
+    } else {
+      ComPtr<IMMDeviceEnumerator> enumerator;
+      result = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(&enumerator));
+      if (FAILED(result)) {
+        fail_before_start("Could not create the Windows audio enumerator (" +
+                          format_hresult(result) + ").");
+        return;
+      }
+
+      std::string selection_error;
+      ComPtr<IMMDevice> device = select_device(enumerator.Get(), selection_error);
+      if (!device) {
+        fail_before_start(selection_error);
+        return;
+      }
+
+      result = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client);
+      if (FAILED(result)) {
+        fail_before_start("Could not activate WASAPI for this endpoint (" + format_hresult(result) +
+                          ").");
+        return;
+      }
+
+      WAVEFORMATEX* allocated_format = nullptr;
+      result = client->GetMixFormat(&allocated_format);
+      format.reset(allocated_format);
+      if (FAILED(result) || format == nullptr) {
+        fail_before_start("Could not read the endpoint mix format (" + format_hresult(result) +
+                          ").");
+        return;
+      }
     }
 
-    WAVEFORMATEX* allocated_format = nullptr;
-    result = client->GetMixFormat(&allocated_format);
-    UniqueWaveFormat format(allocated_format);
-    if (FAILED(result) || format == nullptr) {
-      fail_before_start("Could not read the endpoint mix format (" + format_hresult(result) + ").");
-      return;
-    }
-    const MixFormat public_format = convert_mix_format(*format);
+    // Application Loopback has no mix format, so the requested format describes the stream.
+    const WAVEFORMATEX* active_format = format != nullptr ? format.get() : &process_format;
+    const MixFormat public_format = convert_mix_format(*active_format);
     const std::optional<media::PcmSampleFormat> sample_format = sample_format_for(public_format);
     if (!sample_format) {
       fail_before_start("The endpoint mix format is not a supported PCM sample format.");
       return;
     }
-    const std::size_t frame_bytes = format->nBlockAlign;
+    const std::size_t frame_bytes = active_format->nBlockAlign;
     if (frame_bytes !=
         media::pcm_bytes_per_sample(*sample_format) * public_format.channel_count) {
       fail_before_start("The endpoint block alignment contradicts its declared sample format.");
       return;
     }
 
-    DWORD stream_flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST;
-    if (config_.mode == PcmCaptureMode::render_loopback) {
+    // The Application Loopback virtual device accepts only the loopback and event flags; NOPERSIST
+    // is an endpoint-session concept and is rejected there.
+    DWORD stream_flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+    if (is_process_mode(config_.mode)) {
       stream_flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+    } else {
+      stream_flags |= AUDCLNT_STREAMFLAGS_NOPERSIST;
+      if (config_.mode == PcmCaptureMode::render_loopback) {
+        stream_flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+      }
     }
     constexpr REFERENCE_TIME requested_buffer_duration = 10'000'000;
     result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, stream_flags, requested_buffer_duration,
-                                0, format.get(), nullptr);
+                                0, active_format, nullptr);
     if (FAILED(result)) {
       fail_before_start("Could not initialize shared WASAPI capture (" + format_hresult(result) +
                         ").");

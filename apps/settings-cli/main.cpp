@@ -67,6 +67,10 @@ void print_settings(const naddle::AppSettings& settings) {
             << "video.encoder       " << encoder_name(settings.video.encoder) << '\n'
             << "audio.system        " << (settings.audio.game_track ? "on" : "off") << '\n'
             << "audio.microphone    " << (settings.audio.microphone_track ? "on" : "off") << '\n'
+            << "audio.voice_process " << (settings.audio.voice_chat_process.empty()
+                                              ? "(none)"
+                                              : settings.audio.voice_chat_process)
+            << '\n'
             << "replay.segment_secs " << settings.replay.segment_duration_seconds << '\n'
             << "replay.max_clip_secs ";
   std::uint32_t maximum = 0;
@@ -109,6 +113,11 @@ void print_settings(const naddle::AppSettings& settings) {
       return true;
     }
     error = "audio.microphone expects on or off";
+  } else if (key == "audio.voice_process") {
+    // Routing a voice-chat app to its own track also excludes it from the system track.
+    settings.audio.voice_chat_process = value == "none" ? std::string{} : std::string(value);
+    settings.audio.voice_chat_track = !settings.audio.voice_chat_process.empty();
+    return true;
   } else if (key == "replay.segment_secs") {
     if (const auto parsed = parse_uint(value)) {
       settings.replay.segment_duration_seconds = *parsed;
@@ -128,7 +137,8 @@ void print_usage() {
             << "  naddle-settings set <key> <value> [<key> <value> ...]\n"
             << "  naddle-settings reset\n\n"
             << "keys: video.fps, video.bitrate, video.encoder, audio.system,\n"
-            << "      audio.microphone, replay.segment_secs\n";
+            << "      audio.microphone, audio.voice_process, replay.segment_secs\n\n"
+            << "audio.voice_process takes an executable name such as Discord.exe, or none.\n";
 }
 
 }  // namespace

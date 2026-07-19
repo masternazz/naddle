@@ -98,6 +98,8 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
       .bitrate = std::max<std::uint32_t>(settings.video.bitrate_bits_per_second, 1'000'000),
       .capture_system_audio = settings.audio.game_track || settings.audio.compatibility_mix,
       .capture_microphone = settings.audio.microphone_track,
+      .voice_chat_process =
+          settings.audio.voice_chat_track ? settings.audio.voice_chat_process : std::string{},
       .encoder_preference = preference,
   };
 }

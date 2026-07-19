@@ -15,6 +15,11 @@ namespace naddle::audio {
 enum class PcmCaptureMode {
   render_loopback,
   microphone,
+  // Application Loopback: capture only the target process tree's render audio.
+  process_include,
+  // Application Loopback: capture everything except the target process tree, so a voice-chat app
+  // can be excluded from the game track and captured separately.
+  process_exclude,
 };
 
 struct PcmCaptureConfig {
@@ -22,6 +27,8 @@ struct PcmCaptureConfig {
   // Empty selects the current default endpoint for default_role.
   std::optional<std::string> endpoint_id;
   EndpointRole default_role{EndpointRole::multimedia};
+  // Root process for the process_include and process_exclude modes.
+  std::uint32_t target_process_id{};
   // Captured PCM stays buffered until take_packets drains it. Packets beyond this limit are
   // dropped whole and counted instead of growing memory without bound.
   std::size_t maximum_buffered_bytes{512ULL * 1024ULL * 1024ULL};
