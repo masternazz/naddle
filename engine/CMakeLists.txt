@@ -31,6 +31,7 @@ add_library(
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
     src/recorder_coordinator.cpp
+    src/runtime_command_dispatcher.cpp
     src/settings.cpp
     src/service_named_pipe_windows.cpp
     src/service_protocol.cpp
