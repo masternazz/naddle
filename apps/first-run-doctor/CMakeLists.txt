@@ -1,0 +1,5 @@
+add_executable(naddle_first_run_doctor main.cpp)
+target_compile_features(naddle_first_run_doctor PRIVATE cxx_std_20)
+target_link_libraries(naddle_first_run_doctor PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_first_run_doctor)
+set_target_properties(naddle_first_run_doctor PROPERTIES OUTPUT_NAME "naddle-first-run-doctor")
