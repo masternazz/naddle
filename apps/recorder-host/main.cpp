@@ -386,6 +386,63 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   return EXIT_SUCCESS;
 }
 
+constexpr wchar_t autostart_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t autostart_value[] = L"Naddle Recorder";
+
+[[nodiscard]] std::wstring host_executable_path() {
+  std::wstring path(MAX_PATH, L'\0');
+  const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  path.resize(length);
+  return path;
+}
+
+// Registers the host to launch hidden at user login via the per-user Run key. This never touches
+// machine-wide keys and never requests elevation.
+[[nodiscard]] int install_autostart() {
+  const std::wstring command = L"\"" + host_executable_path() + L"\" --background";
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, autostart_key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key,
+                      nullptr) != ERROR_SUCCESS) {
+    std::cerr << "Could not open the per-user startup key.\n";
+    return EXIT_FAILURE;
+  }
+  const auto bytes = static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t));
+  const LSTATUS result = RegSetValueExW(key, autostart_value, 0, REG_SZ,
+                                        reinterpret_cast<const BYTE*>(command.c_str()), bytes);
+  RegCloseKey(key);
+  if (result != ERROR_SUCCESS) {
+    std::cerr << "Could not write the startup entry.\n";
+    return EXIT_FAILURE;
+  }
+  std::cout << "Naddle will start automatically at login. Run --uninstall to remove it.\n";
+  return EXIT_SUCCESS;
+}
+
+[[nodiscard]] int uninstall_autostart() {
+  const LSTATUS result = RegDeleteKeyValueW(HKEY_CURRENT_USER, autostart_key, autostart_value);
+  if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND) {
+    std::cerr << "Could not remove the startup entry.\n";
+    return EXIT_FAILURE;
+  }
+  std::cout << "Naddle will no longer start automatically at login.\n";
+  return EXIT_SUCCESS;
+}
+
+[[nodiscard]] int autostart_status() {
+  DWORD type = 0;
+  DWORD size = 0;
+  const LSTATUS query = RegGetValueW(HKEY_CURRENT_USER, autostart_key, autostart_value,
+                                     RRF_RT_REG_SZ, &type, nullptr, &size);
+  std::cout << "auto-start at login: " << (query == ERROR_SUCCESS ? "enabled" : "disabled") << '\n';
+  return EXIT_SUCCESS;
+}
+
+void hide_console_window() {
+  if (const HWND console = GetConsoleWindow(); console != nullptr) {
+    ShowWindow(console, SW_HIDE);
+  }
+}
+
 std::atomic_bool g_interrupted{false};
 
 BOOL WINAPI console_handler(const DWORD signal) {
@@ -400,6 +457,7 @@ BOOL WINAPI console_handler(const DWORD signal) {
 
 int main(const int argument_count, const char* const* arguments) {
   bool self_test = false;
+  bool background = false;
   int run_seconds = 0;
   for (int index = 1; index < argument_count; ++index) {
     const std::string_view argument = arguments[index];
@@ -407,7 +465,18 @@ int main(const int argument_count, const char* const* arguments) {
       self_test = true;
     } else if (argument == "--seconds" && index + 1 < argument_count) {
       run_seconds = std::atoi(arguments[++index]);
+    } else if (argument == "--background") {
+      background = true;
+    } else if (argument == "--install") {
+      return install_autostart();
+    } else if (argument == "--uninstall") {
+      return uninstall_autostart();
+    } else if (argument == "--autostart-status") {
+      return autostart_status();
     }
+  }
+  if (background) {
+    hide_console_window();
   }
 
   RecorderHost host;
