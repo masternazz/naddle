@@ -1,0 +1,5 @@
+add_executable(naddle_ipc_doctor main.cpp)
+set_target_properties(naddle_ipc_doctor PROPERTIES OUTPUT_NAME "naddle-ipc-doctor")
+target_compile_features(naddle_ipc_doctor PRIVATE cxx_std_20)
+target_link_libraries(naddle_ipc_doctor PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_ipc_doctor)

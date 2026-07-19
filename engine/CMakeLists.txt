@@ -15,8 +15,15 @@ add_library(
     src/capture_source_rules.cpp
     src/capture_sources_windows.cpp
     src/diagnostics.cpp
+    src/encoding_mf_windows.cpp
+    src/encoding_selection.cpp
+    src/input_hotkey_manager_windows.cpp
+    src/input_hotkey_rules.cpp
     src/replay_buffer.cpp
+    src/replay_manifest_store_windows.cpp
     src/settings.cpp
+    src/service_named_pipe_windows.cpp
+    src/service_protocol.cpp
 )
 
 add_library(Naddle::Engine ALIAS naddle_engine)
@@ -42,6 +49,7 @@ target_compile_definitions(
 target_link_libraries(
   naddle_engine
   PRIVATE
+    advapi32
     dxgi
     d3d11
     dwmapi
@@ -50,6 +58,7 @@ target_link_libraries(
     mfuuid
     ole32
     propsys
+    user32
     windowsapp
 )
 
