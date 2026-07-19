@@ -1,5 +1,7 @@
 # Naddle
 
+[![Windows build](https://github.com/masternazz/naddle/actions/workflows/windows-build.yml/badge.svg)](https://github.com/masternazz/naddle/actions/workflows/windows-build.yml)
+
 Naddle is a Windows-first instant replay and game-clipping application. Its
 goal is to combine a simple Medal-style workflow with configurable capture,
 GPU-vendor independence, and editable multi-track audio.
@@ -91,6 +93,9 @@ implementation sequence.
 Development happens on short feature branches through pull requests. Run
 `./scripts/build.ps1 -Configuration Release` before requesting review. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and privacy requirements.
+
+Current work is tracked in [GitHub Issues](https://github.com/masternazz/naddle/issues)
+and grouped by the M0-M3 milestones.
 
 ## Supported platform
 
