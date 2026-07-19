@@ -2,6 +2,10 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <charconv>
@@ -13,6 +17,7 @@
 #include <optional>
 #include <naddle/media/clip_editor.hpp>
 #include <naddle/media/matroska_validator.hpp>
+#include <naddle/media/mp4_export.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -125,6 +130,37 @@ int trim_clip(const std::filesystem::path& directory, const std::string_view nam
   return EXIT_SUCCESS;
 }
 
+int export_clip(const std::filesystem::path& directory, const std::string_view name,
+                const std::optional<std::string_view> output_name) {
+  const auto input = resolve_clip(directory, name);
+  std::error_code error;
+  if (!std::filesystem::exists(input, error)) {
+    std::cerr << "clip not found: " << input.string() << '\n';
+    return EXIT_FAILURE;
+  }
+  std::filesystem::path output;
+  if (output_name.has_value()) {
+    output = std::filesystem::path(*output_name);
+    if (!output.is_absolute()) {
+      output = directory / output;
+    }
+  } else {
+    output = input;
+    output.replace_extension(".mp4");
+  }
+  std::filesystem::remove(output, error);
+
+  const auto result = naddle::media::export_clip_to_mp4(input, output);
+  if (!result.succeeded) {
+    std::cerr << "export failed: " << result.detail << '\n';
+    return EXIT_FAILURE;
+  }
+  std::cout << "exported " << result.duration.count() / 1'000'000LL << " ms "
+            << (result.has_audio ? "with AAC audio" : "(video only)") << " -> "
+            << output.filename().string() << '\n';
+  return EXIT_SUCCESS;
+}
+
 int delete_clip(const std::filesystem::path& directory, const std::string_view name) {
   const auto input = resolve_clip(directory, name);
   std::error_code error;
@@ -144,10 +180,64 @@ int delete_clip(const std::filesystem::path& directory, const std::string_view n
   return EXIT_SUCCESS;
 }
 
+// Opens a media file with the Media Foundation source reader and reports the decodable video and
+// audio formats, proving the container is genuinely playable rather than merely well-formed.
+int probe_clip(const std::filesystem::path& directory, const std::string_view name) {
+  using Microsoft::WRL::ComPtr;
+  const auto input = resolve_clip(directory, name);
+  std::error_code error;
+  if (!std::filesystem::exists(input, error)) {
+    std::cerr << "clip not found: " << input.string() << '\n';
+    return EXIT_FAILURE;
+  }
+  if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) || FAILED(MFStartup(MF_VERSION))) {
+    std::cerr << "Media Foundation is unavailable.\n";
+    return EXIT_FAILURE;
+  }
+  int status = EXIT_FAILURE;
+  {
+    ComPtr<IMFSourceReader> reader;
+    if (FAILED(MFCreateSourceReaderFromURL(input.wstring().c_str(), nullptr, &reader))) {
+      std::cerr << "the file could not be opened as a media source.\n";
+    } else {
+      std::cout << "probe " << input.filename().string() << ":\n";
+      const auto describe = [&](const DWORD stream, const char* label) {
+        ComPtr<IMFMediaType> type;
+        if (FAILED(reader->GetNativeMediaType(stream, 0, &type))) {
+          return;
+        }
+        GUID subtype{};
+        type->GetGUID(MF_MT_SUBTYPE, &subtype);
+        if (subtype == MFVideoFormat_H264) {
+          std::uint64_t size = 0;
+          type->GetUINT64(MF_MT_FRAME_SIZE, &size);
+          std::cout << "  video: H.264 " << static_cast<std::uint32_t>(size >> 32) << 'x'
+                    << static_cast<std::uint32_t>(size & 0xFFFFFFFF) << '\n';
+          status = EXIT_SUCCESS;
+        } else if (subtype == MFAudioFormat_AAC) {
+          std::uint32_t rate = 0;
+          std::uint32_t channels = 0;
+          type->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
+          type->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channels);
+          std::cout << "  audio: AAC " << rate << " Hz, " << channels << " ch\n";
+        } else {
+          std::cout << "  " << label << ": present\n";
+        }
+      };
+      describe(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), "video");
+      describe(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), "audio");
+    }
+  }
+  MFShutdown();
+  CoUninitialize();
+  return status;
+}
+
 void print_usage() {
   std::cout << "Naddle clip library\n"
             << "  naddle-library list\n"
             << "  naddle-library trim <clip> <start-seconds> <end-seconds> [<output>]\n"
+            << "  naddle-library export <clip> [<output.mp4>]\n"
             << "  naddle-library delete <clip>\n";
 }
 
@@ -166,6 +256,14 @@ int main(const int argument_count, const char* const* arguments) {
   }
   if (command == "delete" && argument_count >= 3) {
     return delete_clip(directory, arguments[2]);
+  }
+  if (command == "export" && argument_count >= 3) {
+    const std::optional<std::string_view> output =
+        argument_count >= 4 ? std::optional<std::string_view>{arguments[3]} : std::nullopt;
+    return export_clip(directory, arguments[2], output);
+  }
+  if (command == "probe" && argument_count >= 3) {
+    return probe_clip(directory, arguments[2]);
   }
   if (command == "trim" && argument_count >= 5) {
     const auto in_seconds = parse_seconds(arguments[3]);

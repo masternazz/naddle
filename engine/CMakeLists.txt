@@ -45,7 +45,10 @@ add_library(
     src/media_matroska_muxer_windows.cpp
     src/media_matroska_reader.cpp
     src/media_matroska_validator.cpp
+    src/media_mp4_export_windows.cpp
+    src/media_mp4_writer.cpp
     src/media_packet.cpp
+    src/media_pcm_convert.cpp
     src/media_replay_segments.cpp
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
@@ -91,6 +94,7 @@ target_link_libraries(
     mfplat
     mmdevapi
     mfuuid
+    wmcodecdspuuid
     ole32
     propsys
     user32
