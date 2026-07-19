@@ -14,6 +14,9 @@ add_library(
     src/capture_frame_probe_windows.cpp
     src/capture_source_rules.cpp
     src/capture_sources_windows.cpp
+    src/config_configuration_codec.cpp
+    src/config_configuration_store_windows.cpp
+    src/config_profiles_windows.cpp
     src/diagnostics.cpp
     src/encoding_mf_windows.cpp
     src/encoding_selection.cpp
@@ -21,6 +24,7 @@ add_library(
     src/input_hotkey_rules.cpp
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
+    src/recorder_coordinator.cpp
     src/settings.cpp
     src/service_named_pipe_windows.cpp
     src/service_protocol.cpp
