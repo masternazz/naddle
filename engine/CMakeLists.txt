@@ -9,6 +9,7 @@ add_library(
   STATIC
     src/audio_capture_windows.cpp
     src/audio_endpoints_windows.cpp
+    src/audio_pcm_capture_windows.cpp
     src/audio_process_capture_windows.cpp
     src/audio_process_routing.cpp
     src/audio_timing.cpp
@@ -38,6 +39,7 @@ add_library(
     src/library_store_catalog.cpp
     src/library_store_codec.cpp
     src/library_store_windows.cpp
+    src/media_audio_muxing.cpp
     src/media_h264.cpp
     src/media_matroska_muxer_windows.cpp
     src/media_matroska_validator.cpp

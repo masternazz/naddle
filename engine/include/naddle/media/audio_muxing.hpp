@@ -1,0 +1,39 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <naddle/media/packet.hpp>
+#include <vector>
+
+namespace naddle::media {
+
+// One captured audio buffer before it is rebased onto the recording timeline. The timestamp is in
+// the same monotonic QPC-derived domain as Windows Graphics Capture frame times.
+struct RawAudioPacket {
+  std::chrono::nanoseconds capture_timestamp{};
+  std::uint32_t frame_count{};
+  std::vector<std::byte> samples;
+};
+
+struct AudioRebaseResult {
+  std::vector<EncodedPacket> packets;
+  // Buffers that began before the video epoch and cannot legally precede the first video packet.
+  std::uint64_t dropped_before_epoch{};
+};
+
+// Rebases one track's captured buffers against the video epoch (the first video frame's capture
+// timestamp) so audio and video share a zero origin. Buffers beginning before the epoch are dropped
+// because the muxer forbids audio ahead of the initial H.264 keyframe. Each packet's duration is
+// derived from its frame count and sample rate with the exact rounding the muxer validates, so the
+// result is accepted without a duration mismatch. Empty or zero-frame buffers are skipped.
+[[nodiscard]] AudioRebaseResult rebase_audio_track(TrackId track_id, std::uint32_t sample_rate,
+                                                   std::vector<RawAudioPacket> raw,
+                                                   std::chrono::nanoseconds video_epoch);
+
+// Stable-orders packets from every track into one muxer-ready stream: ascending timestamp, ties
+// broken by ascending track id so the video keyframe at timestamp zero always leads. Relative order
+// within a track is preserved.
+[[nodiscard]] std::vector<EncodedPacket> order_packets_for_muxer(std::vector<EncodedPacket> packets);
+
+}  // namespace naddle::media
