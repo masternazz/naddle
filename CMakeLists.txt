@@ -27,6 +27,7 @@ add_subdirectory(apps/doctor)
 add_subdirectory(apps/encode-doctor)
 add_subdirectory(apps/hotkey-doctor)
 add_subdirectory(apps/ipc-doctor)
+add_subdirectory(apps/library-doctor)
 add_subdirectory(apps/recorder-doctor)
 
 if(NADDLE_BUILD_TESTS)

@@ -22,6 +22,9 @@ add_library(
     src/encoding_selection.cpp
     src/input_hotkey_manager_windows.cpp
     src/input_hotkey_rules.cpp
+    src/library_model.cpp
+    src/library_query.cpp
+    src/library_reconciliation.cpp
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
     src/recorder_coordinator.cpp
