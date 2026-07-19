@@ -82,6 +82,16 @@ or corrupt earlier clips.
 - Add per-game profiles and automatic foreground-game selection.
 - Keep the recording service independent from the UI process.
 
+Current status: in progress. `naddle-recorder-host` is the background service:
+it runs the named-pipe server, drives the tested recorder coordinator and
+runtime dispatcher, and implements the coordinator's ports against the real
+ReplayRecorder so start, stop, and save commands capture and freeze clips.
+Global replay hotkeys are handled in-process and save clips to the user's
+Videos\Naddle folder. The existing `naddle-desktop` tray UI connects to the
+host over the pipe and its Start, Stop, and Save controls drive real capture;
+a `--self-test` mode exercises the full pipe-to-clip path headlessly. A
+first-run hardware test, live settings UI, and per-game profiles remain.
+
 Exit condition: a new user can install, configure, and save a first clip without
 editing configuration files.
 

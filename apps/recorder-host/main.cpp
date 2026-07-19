@@ -1,0 +1,388 @@
+#include <Windows.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <filesystem>
+#include <iostream>
+#include <mutex>
+#include <naddle/config/settings.hpp>
+#include <naddle/input/hotkey.hpp>
+#include <naddle/input/hotkey_manager.hpp>
+#include <naddle/recorder/coordinator.hpp>
+#include <naddle/recording/replay_recorder.hpp>
+#include <naddle/runtime/command_dispatcher.hpp>
+#include <naddle/service/ipc.hpp>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using namespace std::chrono_literals;
+
+// Supplies one fixed configuration so the coordinator has a pipeline to start. The desktop UI never
+// sends settings, so the host applies this revision itself at startup.
+class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
+ public:
+  [[nodiscard]] std::optional<naddle::runtime::ResolvedSettings> load(
+      const std::uint64_t /*revision*/) override {
+    naddle::AppSettings settings;
+    settings.capture_mode = naddle::CaptureMode::display;
+    settings.capture_target_id = "primary-display";
+    settings.video.width = 1920;
+    settings.video.height = 1080;
+    settings.video.frames_per_second = 60;
+    settings.video.encoder = naddle::EncoderPreference::automatic;
+    return naddle::runtime::ResolvedSettings{
+        .settings = std::move(settings),
+        .change = naddle::recorder::SettingsChange::RestartRequired,
+    };
+  }
+};
+
+[[nodiscard]] std::filesystem::path clips_directory() {
+  std::filesystem::path directory;
+  wchar_t* profile = nullptr;
+  std::size_t length = 0;
+  if (_wdupenv_s(&profile, &length, L"USERPROFILE") == 0 && profile != nullptr) {
+    directory = std::filesystem::path(profile) / L"Videos" / L"Naddle";
+    free(profile);
+  }
+  if (directory.empty()) {
+    directory = std::filesystem::temp_directory_path() / "Naddle";
+  }
+  std::error_code error;
+  std::filesystem::create_directories(directory, error);
+  return directory;
+}
+
+// Binds the recorder coordinator to the real capture pipeline. Coordinator port callbacks arrive on
+// the serialized dispatch thread and must return promptly, so slow work (starting capture, freezing
+// a clip) is handed to a worker thread that reports completion back into the coordinator.
+class RecorderHost final : public naddle::recorder::RecorderPorts {
+ public:
+  RecorderHost()
+      : coordinator_(*this),
+        dispatcher_(coordinator_, settings_source_),
+        recorder_({.segment_config = {.target_segment_duration = 2s, .retention = 30s}}),
+        clips_directory_(clips_directory()) {}
+
+  [[nodiscard]] bool start() {
+    worker_ = std::thread([this] { worker_loop(); });
+
+    if (!server_.start([this](const naddle::service::Message& request) {
+          std::scoped_lock lock(state_mutex_);
+          return dispatcher_.dispatch(request);
+        })) {
+      std::cerr << "The recorder pipe server failed to start: " << server_.last_error() << '\n';
+      shutdown_worker();
+      return false;
+    }
+
+    // Configure the pipeline so the UI's Start button has something to start.
+    {
+      std::scoped_lock lock(state_mutex_);
+      static_cast<void>(dispatcher_.dispatch(naddle::service::make_apply_settings(next_id(), 1)));
+    }
+
+    hotkeys_ = std::make_unique<naddle::input::HotkeyManager>(naddle::input::HotkeyManagerOptions{
+        .bindings = naddle::input::default_replay_hotkeys()});
+    hotkeys_running_ = hotkeys_->start();
+    if (hotkeys_running_) {
+      hotkey_thread_ = std::thread([this] { hotkey_loop(); });
+    }
+    return true;
+  }
+
+  void stop() {
+    if (stopping_.exchange(true)) {
+      return;
+    }
+    if (hotkeys_running_) {
+      hotkeys_->stop();
+      if (hotkey_thread_.joinable()) {
+        hotkey_thread_.join();
+      }
+    }
+    server_.stop();
+    shutdown_worker();
+    recorder_.stop();
+  }
+
+  [[nodiscard]] std::filesystem::path clips_directory_path() const { return clips_directory_; }
+
+  [[nodiscard]] naddle::runtime::SanitizedRuntimeStatus status() {
+    std::scoped_lock lock(state_mutex_);
+    return dispatcher_.sanitized_status();
+  }
+
+  // RecorderPorts: these run under state_mutex_ on the dispatch thread and only enqueue work.
+  void start_pipeline(const naddle::recorder::RecorderConfiguration& configuration) noexcept override {
+    enqueue({.kind = ActionKind::start, .configuration = configuration});
+  }
+  void stop_pipeline() noexcept override { enqueue({.kind = ActionKind::stop}); }
+  void apply_live_settings(
+      const naddle::recorder::RecorderConfiguration& /*configuration*/) noexcept override {}
+  void finalize_clip(const naddle::recorder::FinalizationJob& job) noexcept override {
+    enqueue({.kind = ActionKind::finalize, .job = job});
+  }
+  void retry_subsystem(naddle::recorder::RecorderSubsystem, std::uint32_t,
+                       const naddle::recorder::RecorderConfiguration& configuration) noexcept override {
+    enqueue({.kind = ActionKind::start, .configuration = configuration});
+  }
+
+ private:
+  enum class ActionKind { start, stop, finalize };
+  struct Action {
+    ActionKind kind{};
+    naddle::recorder::FinalizationJob job{};
+    naddle::recorder::RecorderConfiguration configuration{};
+  };
+
+  [[nodiscard]] std::uint64_t next_id() { return next_request_id_++; }
+
+  void enqueue(Action action) {
+    {
+      std::scoped_lock lock(worker_mutex_);
+      actions_.push_back(std::move(action));
+    }
+    worker_signal_.notify_one();
+  }
+
+  void shutdown_worker() {
+    {
+      std::scoped_lock lock(worker_mutex_);
+      worker_done_ = true;
+    }
+    worker_signal_.notify_one();
+    if (worker_.joinable()) {
+      worker_.join();
+    }
+  }
+
+  [[nodiscard]] naddle::recorder::ActivePipelineSummary summary_for(
+      const naddle::recorder::RecorderConfiguration& configuration) {
+    naddle::recorder::ActivePipelineSummary summary{
+        .settings_revision = configuration.revision,
+        .target = configuration.target,
+        .audio = configuration.audio,
+        .encoder = configuration.encoder,
+    };
+    const auto stats = recorder_.stats();
+    summary.encoder.name = stats.encoder_name;
+    summary.encoder.width = stats.width;
+    summary.encoder.height = stats.height;
+    summary.encoder.frames_per_second = 60;
+    summary.encoder.hardware = stats.hardware_encoder;
+    summary.audio.tracks.clear();
+    for (std::size_t index = 0; index < stats.audio_track_count; ++index) {
+      summary.audio.tracks.emplace_back(index == 0 ? "system" : "microphone");
+    }
+    return summary;
+  }
+
+  void run_start(const naddle::recorder::RecorderConfiguration& configuration) {
+    const bool ok = recorder_.start();
+    std::scoped_lock lock(state_mutex_);
+    if (ok) {
+      const auto stats = recorder_.stats();
+      std::cout << "pipeline started: " << stats.width << 'x' << stats.height << " on "
+                << stats.encoder_name << " (" << (stats.hardware_encoder ? "hardware" : "software")
+                << "), " << stats.audio_track_count << " audio track(s)\n";
+      static_cast<void>(coordinator_.pipeline_started(summary_for(configuration)));
+    } else {
+      std::cout << "pipeline failed: " << recorder_.last_error() << '\n';
+      static_cast<void>(coordinator_.report_fault(naddle::recorder::RecorderSubsystem::Capture,
+                                                  false, "Capture failed to start",
+                                                  recorder_.last_error()));
+    }
+  }
+
+  void run_stop() {
+    recorder_.stop();
+    std::scoped_lock lock(state_mutex_);
+    std::cout << "pipeline stopped\n";
+    static_cast<void>(coordinator_.pipeline_stopped());
+  }
+
+  void run_finalize(const naddle::recorder::FinalizationJob& job) {
+    const auto path = clips_directory_ / ("naddle-clip-" + std::to_string(job.id) + ".mkv");
+    const auto result =
+        recorder_.freeze_last(std::chrono::seconds{job.duration_seconds}, path);
+    std::scoped_lock lock(state_mutex_);
+    if (result.succeeded) {
+      std::cout << "clip saved: " << path.filename().string() << "  ("
+                << result.clip_duration.count() / 1'000'000LL << " ms)\n";
+    } else {
+      std::cout << "clip save failed: " << result.detail << '\n';
+    }
+    static_cast<void>(
+        coordinator_.finalization_completed(job.id, result.succeeded, result.detail));
+  }
+
+  void worker_loop() {
+    while (true) {
+      Action action;
+      {
+        std::unique_lock lock(worker_mutex_);
+        worker_signal_.wait(lock, [this] { return worker_done_ || !actions_.empty(); });
+        if (worker_done_ && actions_.empty()) {
+          return;
+        }
+        action = std::move(actions_.front());
+        actions_.pop_front();
+      }
+      switch (action.kind) {
+        case ActionKind::start:
+          run_start(action.configuration);
+          break;
+        case ActionKind::stop:
+          run_stop();
+          break;
+        case ActionKind::finalize:
+          run_finalize(action.job);
+          break;
+      }
+    }
+  }
+
+  void hotkey_loop() {
+    while (!stopping_.load()) {
+      const auto event = hotkeys_->wait_pop(100ms);
+      if (event.has_value()) {
+        std::scoped_lock lock(state_mutex_);
+        const auto result = dispatcher_.dispatch_hotkey(*event);
+        std::cout << "hotkey " << naddle::input::format_hotkey(event->chord) << ": "
+                  << (result.accepted ? "save requested" : "ignored") << '\n';
+      }
+    }
+  }
+
+  HostSettingsSource settings_source_;
+  naddle::recorder::RecorderCoordinator coordinator_;
+  naddle::runtime::RecorderRuntimeDispatcher dispatcher_;
+  naddle::recording::ReplayRecorder recorder_;
+  naddle::service::RecorderPipeServer server_;
+  std::unique_ptr<naddle::input::HotkeyManager> hotkeys_;
+  std::filesystem::path clips_directory_;
+
+  std::mutex state_mutex_;
+  std::uint64_t next_request_id_{1};
+
+  std::thread worker_;
+  std::thread hotkey_thread_;
+  std::mutex worker_mutex_;
+  std::condition_variable worker_signal_;
+  std::deque<Action> actions_;
+  bool worker_done_{};
+  bool hotkeys_running_{};
+  std::atomic_bool stopping_{};
+};
+
+// Drives the host through the same message sequence the desktop UI uses, against the real recorder,
+// so the full pipe-to-clip path can be verified without the GUI.
+[[nodiscard]] int run_self_test(RecorderHost& host) {
+  const naddle::service::RecorderPipeClient client;
+  std::uint64_t request_id = 100;
+  const auto send = [&](const naddle::service::Message& message) {
+    return client.request(message, 2'000ms);
+  };
+
+  std::cout << "self-test: starting buffering\n";
+  if (send(naddle::service::make_start_buffering(request_id++)).error !=
+      naddle::service::IpcError::none) {
+    std::cerr << "self-test: start request failed\n";
+    return EXIT_FAILURE;
+  }
+  std::this_thread::sleep_for(5s);  // Let the rolling buffer fill.
+
+  std::cout << "self-test: saving a 4-second clip\n";
+  if (send(naddle::service::make_save_clip(request_id++, 4'000)).error !=
+      naddle::service::IpcError::none) {
+    std::cerr << "self-test: save request failed\n";
+    return EXIT_FAILURE;
+  }
+
+  bool clip_seen = false;
+  for (int attempt = 0; attempt < 40 && !clip_seen; ++attempt) {
+    std::this_thread::sleep_for(250ms);
+    std::error_code error;
+    for (const auto& entry :
+         std::filesystem::directory_iterator(host.clips_directory_path(), error)) {
+      if (entry.is_regular_file(error) && entry.path().extension() == ".mkv" &&
+          entry.file_size(error) > 100'000) {
+        clip_seen = true;
+        break;
+      }
+    }
+  }
+
+  const auto status = host.status();
+  std::cout << "self-test: saved_clip_count=" << status.saved_clip_count
+            << " failed=" << status.failed_clip_count << '\n';
+  static_cast<void>(send(naddle::service::make_stop_buffering(request_id++)));
+
+  if (!clip_seen || status.saved_clip_count == 0) {
+    std::cerr << "self-test: no clip was produced\n";
+    return EXIT_FAILURE;
+  }
+  std::cout << "self-test: a clip was saved through the full pipe pipeline. PASS\n";
+  return EXIT_SUCCESS;
+}
+
+std::atomic_bool g_interrupted{false};
+
+BOOL WINAPI console_handler(const DWORD signal) {
+  if (signal == CTRL_C_EVENT || signal == CTRL_CLOSE_EVENT) {
+    g_interrupted.store(true);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+}  // namespace
+
+int main(const int argument_count, const char* const* arguments) {
+  bool self_test = false;
+  int run_seconds = 0;
+  for (int index = 1; index < argument_count; ++index) {
+    const std::string_view argument = arguments[index];
+    if (argument == "--self-test") {
+      self_test = true;
+    } else if (argument == "--seconds" && index + 1 < argument_count) {
+      run_seconds = std::atoi(arguments[++index]);
+    }
+  }
+
+  RecorderHost host;
+  std::cout << "Naddle recorder host\nclips: " << host.clips_directory_path().string() << '\n';
+  if (!host.start()) {
+    return EXIT_FAILURE;
+  }
+  std::cout << "listening on the recorder pipe; the Naddle desktop app can now connect.\n";
+
+  int exit_code = EXIT_SUCCESS;
+  if (self_test) {
+    exit_code = run_self_test(host);
+  } else {
+    SetConsoleCtrlHandler(console_handler, TRUE);
+    const auto deadline = run_seconds > 0
+                              ? std::optional{std::chrono::steady_clock::now() +
+                                              std::chrono::seconds{run_seconds}}
+                              : std::nullopt;
+    while (!g_interrupted.load()) {
+      std::this_thread::sleep_for(200ms);
+      if (deadline.has_value() && std::chrono::steady_clock::now() >= *deadline) {
+        break;
+      }
+    }
+  }
+
+  std::cout << "shutting down\n";
+  host.stop();
+  return exit_code;
+}
