@@ -1,6 +1,6 @@
-# ClipForge
+# Naddle
 
-ClipForge is a Windows-first instant replay and game-clipping application. Its
+Naddle is a Windows-first instant replay and game-clipping application. Its
 goal is to combine a simple Medal-style workflow with configurable capture,
 GPU-vendor independence, and editable multi-track audio.
 
@@ -16,7 +16,7 @@ GPU-vendor independence, and editable multi-track audio.
 - Store clips locally and work without an account or internet connection.
 - Continue recording while a saved clip is finalized in the background.
 
-"Any GPU, resolution, or FPS" means ClipForge will expose custom settings,
+"Any GPU, resolution, or FPS" means Naddle will expose custom settings,
 detect the machine's capabilities, and fall back safely. Physical encoder,
 memory, disk, and game-performance limits still apply.
 

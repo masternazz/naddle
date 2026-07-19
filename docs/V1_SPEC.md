@@ -1,8 +1,8 @@
-# ClipForge v1 specification
+# Naddle v1 specification
 
 ## Primary workflow
 
-1. ClipForge starts with Windows and remains in the notification area.
+1. Naddle starts with Windows and remains in the notification area.
 2. It detects the active game and selects the matching capture profile.
 3. Video and enabled audio sources continuously enter a rolling local buffer.
 4. A global hotkey saves the configured amount of recent footage.
