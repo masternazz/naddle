@@ -23,6 +23,12 @@ Windows, GPU, encoder, display, and audio-device capabilities.
 - Fall back cleanly when hardware encoding is unavailable.
 - Write a playable local test recording.
 
+Current status: the end-to-end pipeline is proven. The WGC frame source, the
+BGRA-to-NV12 video processor, the asynchronous hardware H.264 stream encoder,
+and the Matroska segment muxer produce a validated 4K60 recording through
+`naddle-record-doctor`. Software fallback and the long-duration soak test
+remain.
+
 Exit condition: a 30-minute 1080p60 test recording has stable frame pacing and
 remains synchronized on the initial development machine.
 

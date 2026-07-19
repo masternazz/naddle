@@ -1,0 +1,5 @@
+add_executable(naddle_record_doctor main.cpp)
+set_target_properties(naddle_record_doctor PROPERTIES OUTPUT_NAME "naddle-record-doctor")
+target_compile_features(naddle_record_doctor PRIVATE cxx_std_20)
+target_link_libraries(naddle_record_doctor PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_record_doctor)

@@ -103,6 +103,10 @@ class FrameSource final {
   [[nodiscard]] FrameSourceStats stats() const;
   [[nodiscard]] std::string last_error() const;
 
+  // The D3D11 device that owns delivered GpuFrame textures, or null before a successful start.
+  // Consumers such as encoders must operate on this device to read the textures.
+  [[nodiscard]] Microsoft::WRL::ComPtr<ID3D11Device> device() const;
+
  private:
   class Impl;
   std::unique_ptr<Impl> impl_;

@@ -392,6 +392,11 @@ class FrameSource::Impl final {
   [[nodiscard]] FrameSourceStats stats() const { return queue_.stats(); }
   [[nodiscard]] std::string last_error() const { return queue_.last_error(); }
 
+  [[nodiscard]] ComPtr<ID3D11Device> device() const {
+    std::scoped_lock lock(callback_mutex_);
+    return device_;
+  }
+
  private:
   void signal_startup(const bool succeeded) {
     {
@@ -432,7 +437,10 @@ class FrameSource::Impl final {
       }
 
       DeviceBundle bundle = create_device(*adapter);
-      device_ = std::move(bundle.device);
+      {
+        std::scoped_lock device_lock(callback_mutex_);
+        device_ = std::move(bundle.device);
+      }
       context_ = std::move(bundle.context);
       winrt_device_ = std::move(bundle.winrt_device);
       item_ = create_capture_item(*target);
@@ -592,7 +600,7 @@ class FrameSource::Impl final {
   bool startup_complete_{};
   bool startup_succeeded_{};
 
-  std::mutex callback_mutex_;
+  mutable std::mutex callback_mutex_;
   ComPtr<ID3D11Device> device_;
   ComPtr<ID3D11DeviceContext> context_;
   IDirect3DDevice winrt_device_{nullptr};
@@ -632,6 +640,10 @@ FrameSourceStats FrameSource::stats() const {
 
 std::string FrameSource::last_error() const {
   return impl_->last_error();
+}
+
+ComPtr<ID3D11Device> FrameSource::device() const {
+  return impl_->device();
 }
 
 }  // namespace naddle::capture
