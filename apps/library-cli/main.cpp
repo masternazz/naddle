@@ -14,7 +14,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <optional>
+#include <naddle/library/catalog.hpp>
+#include <naddle/library/catalog_store.hpp>
 #include <naddle/media/clip_editor.hpp>
 #include <naddle/media/matroska_validator.hpp>
 #include <naddle/media/mp4_export.hpp>
@@ -24,17 +27,26 @@
 
 namespace {
 
-[[nodiscard]] std::filesystem::path clips_directory() {
+[[nodiscard]] std::filesystem::path naddle_directory() {
   std::filesystem::path directory;
   wchar_t* profile = nullptr;
   std::size_t length = 0;
   if (_wdupenv_s(&profile, &length, L"USERPROFILE") == 0 && profile != nullptr) {
-    directory = std::filesystem::path(profile) / L"Videos" / L"Naddle" / L"clips";
+    directory = std::filesystem::path(profile) / L"Videos" / L"Naddle";
     free(profile);
   }
   if (directory.empty()) {
-    directory = std::filesystem::temp_directory_path() / "Naddle" / "clips";
+    directory = std::filesystem::temp_directory_path() / "Naddle";
   }
+  return directory;
+}
+
+[[nodiscard]] std::filesystem::path catalog_path() {
+  return naddle_directory() / "catalog.naddle";
+}
+
+[[nodiscard]] std::filesystem::path clips_directory() {
+  const std::filesystem::path directory = naddle_directory() / "clips";
   std::error_code error;
   std::filesystem::create_directories(directory, error);
   return directory;
@@ -79,22 +91,40 @@ int list_clips(const std::filesystem::path& directory) {
   }
   std::ranges::sort(clips);
 
+  // The catalog carries the game, timestamps, and tags that a directory listing cannot show.
+  const naddle::library::CatalogStore store(catalog_path());
+  std::map<std::string, naddle::library::ClipRecord> catalogued;
+  if (const auto loaded = store.load_or_create(); loaded.snapshot.has_value()) {
+    for (const naddle::library::ClipRecord& record : loaded.snapshot->clips) {
+      catalogued.emplace(record.media_path.filename().string(), record);
+    }
+  }
+
   std::cout << "clips in " << directory.string() << "\n\n";
   if (clips.empty()) {
     std::cout << "  (none yet - save a clip from the recorder first)\n";
     return EXIT_SUCCESS;
   }
-  std::cout << "  name                                   length     size    tracks\n";
+  std::cout << "  name                                 game                        length     size"
+               "   tracks\n";
   for (const std::filesystem::path& clip : clips) {
     const auto report = naddle::media::validate_matroska_segment(clip);
     const auto size_mb = static_cast<double>(std::filesystem::file_size(clip, error)) / 1'048'576.0;
-    char line[256];
-    std::snprintf(line, sizeof(line), "  %-38.38s %6llu ms  %6.1f MB  %zuV+%zuA%s",
-                  clip.filename().string().c_str(),
+    const auto record = catalogued.find(clip.filename().string());
+    const std::string game =
+        record == catalogued.end() ? std::string("-") : record->second.game_name;
+    const std::string favorite =
+        record != catalogued.end() && record->second.favorite ? " *" : "";
+    char line[320];
+    std::snprintf(line, sizeof(line), "  %-36.36s %-26.26s %6llu ms %6.1f MB  %zuV+%zuA%s%s",
+                  clip.filename().string().c_str(), game.c_str(),
                   static_cast<unsigned long long>(report.duration_ns / 1'000'000ULL), size_mb,
                   report.video_track_count, report.audio_track_count,
-                  report.valid ? "" : "  (unreadable)");
+                  report.valid ? "" : "  (unreadable)", favorite.c_str());
     std::cout << line << '\n';
+  }
+  if (catalogued.empty()) {
+    std::cout << "\n  (no catalog yet - clips saved by the recorder are catalogued automatically)\n";
   }
   return EXIT_SUCCESS;
 }

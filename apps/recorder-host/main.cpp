@@ -15,6 +15,8 @@
 #include <naddle/config/settings.hpp>
 #include <naddle/input/hotkey.hpp>
 #include <naddle/input/hotkey_manager.hpp>
+#include <naddle/library/catalog.hpp>
+#include <naddle/library/catalog_store.hpp>
 #include <naddle/recorder/coordinator.hpp>
 #include <naddle/recording/replay_recorder.hpp>
 #include <naddle/runtime/command_dispatcher.hpp>
@@ -111,6 +113,29 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
   return directory;
 }
 
+[[nodiscard]] std::filesystem::path catalog_path() {
+  return naddle_directory() / "catalog.naddle";
+}
+
+// Clip identifiers are canonical UUIDs, which the catalog validates strictly.
+[[nodiscard]] std::optional<naddle::library::ClipId> make_clip_id() {
+  GUID guid{};
+  if (FAILED(CoCreateGuid(&guid))) {
+    return std::nullopt;
+  }
+  char text[37]{};
+  std::snprintf(text, sizeof(text), "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                static_cast<unsigned long>(guid.Data1), guid.Data2, guid.Data3, guid.Data4[0],
+                guid.Data4[1], guid.Data4[2], guid.Data4[3], guid.Data4[4], guid.Data4[5],
+                guid.Data4[6], guid.Data4[7]);
+  return naddle::library::ClipId::parse(text);
+}
+
+[[nodiscard]] naddle::library::Timestamp now_timestamp() {
+  return std::chrono::time_point_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now());
+}
+
 // Binds the recorder coordinator to the real capture pipeline. Coordinator port callbacks arrive on
 // the serialized dispatch thread and must return promptly, so slow work (starting capture, freezing
 // a clip) is handed to a worker thread that reports completion back into the coordinator.
@@ -125,6 +150,10 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         clips_directory_(clips_directory()) {}
 
   [[nodiscard]] bool start() {
+    // Restore any previously catalogued clips so new saves append rather than replace.
+    if (const auto loaded = catalog_store_.load_or_create(); loaded.snapshot.has_value()) {
+      static_cast<void>(catalog_.restore(*loaded.snapshot));
+    }
     worker_ = std::thread([this] { worker_loop(); });
 
     if (!server_.start([this](const naddle::service::Message& request) {
@@ -285,10 +314,24 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     return sanitized + "-" + std::to_string(job.id);
   }
 
+  // Job ids restart with each host run, so an existing name gets a numeric suffix rather than
+  // colliding; the muxer refuses to overwrite an existing clip.
+  [[nodiscard]] std::filesystem::path unique_clip_path(const std::string& basename) const {
+    std::error_code error;
+    auto path = clips_directory_ / (basename + ".mkv");
+    for (int attempt = 2; std::filesystem::exists(path, error) && attempt < 1'000; ++attempt) {
+      path = clips_directory_ / (basename + "-" + std::to_string(attempt) + ".mkv");
+    }
+    return path;
+  }
+
   void run_finalize(const naddle::recorder::FinalizationJob& job) {
-    const auto path = clips_directory_ / (clip_basename(job) + ".mkv");
+    const auto path = unique_clip_path(clip_basename(job));
     const auto result =
         recorder_.freeze_last(std::chrono::seconds{job.duration_seconds}, path);
+    if (result.succeeded) {
+      catalog_saved_clip(path, result.clip_duration);
+    }
     std::scoped_lock lock(state_mutex_);
     if (result.succeeded) {
       std::cout << "clip saved: " << path.filename().string() << "  ("
@@ -298,6 +341,58 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     }
     static_cast<void>(
         coordinator_.finalization_completed(job.id, result.succeeded, result.detail));
+  }
+
+  // Records a saved clip in the persistent catalog so the library has real metadata -- game, title,
+  // duration, size, and timestamps -- rather than only what a directory listing can show. A clip
+  // that fails to catalog is still a valid saved clip, so failures here are reported, not fatal.
+  void catalog_saved_clip(const std::filesystem::path& path,
+                          const std::chrono::nanoseconds duration) {
+    const auto id = make_clip_id();
+    if (!id.has_value()) {
+      return;
+    }
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error) {
+      return;
+    }
+    const auto stats = recorder_.stats();
+    const std::string game =
+        stats.active_application.empty() ? std::string("Unknown") : stats.active_application;
+    const auto stamp = now_timestamp();
+
+    naddle::library::ClipRecord record{
+        .id = *id,
+        .title = path.stem().string(),
+        .media_path = path,
+        .media_size_bytes = size,
+        .duration = std::chrono::duration_cast<std::chrono::milliseconds>(duration),
+        .game_id = game,
+        .game_name = game,
+        .captured_at = stamp,
+        .saved_at = stamp,
+        .last_modified_at = stamp,
+        // Revision one with the full range is the canonical "saved but never edited" state.
+        .edits = {.revision = 1,
+                  .trim_in = std::chrono::milliseconds::zero(),
+                  .trim_out = std::chrono::duration_cast<std::chrono::milliseconds>(duration)},
+    };
+
+    std::scoped_lock lock(catalog_mutex_);
+    const auto mutation = catalog_.upsert(std::move(record));
+    if (!mutation.committed()) {
+      std::cout << "clip not catalogued: " << mutation.detail;
+      for (const naddle::library::ValidationIssue& issue : mutation.validation_issues) {
+        std::cout << " [" << issue.field << ": " << issue.message << "]";
+      }
+      std::cout << '\n';
+      return;
+    }
+    const auto saved = catalog_store_.save(catalog_.snapshot());
+    if (!saved.saved) {
+      std::cout << "catalog not saved: " << saved.detail << '\n';
+    }
   }
 
   void worker_loop() {
@@ -346,6 +441,10 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   naddle::service::RecorderPipeServer server_;
   std::unique_ptr<naddle::input::HotkeyManager> hotkeys_;
   std::filesystem::path clips_directory_;
+
+  naddle::library::ClipCatalog catalog_;
+  naddle::library::CatalogStore catalog_store_{catalog_path()};
+  std::mutex catalog_mutex_;
 
   std::mutex state_mutex_;
   std::uint64_t next_request_id_{1};
