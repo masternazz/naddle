@@ -33,6 +33,9 @@ struct ReplayRecorderStats {
   std::size_t audio_track_count{};
   std::string encoder_name;
   bool hardware_encoder{};
+  // Executable name of the most recent foreground application, used to label saved clips. Empty
+  // when nothing recordable has been in the foreground.
+  std::string active_application;
 };
 
 // A continuously running instant-replay pipeline: a background thread captures the primary display,

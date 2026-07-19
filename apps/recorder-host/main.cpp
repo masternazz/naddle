@@ -262,8 +262,31 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     static_cast<void>(coordinator_.pipeline_stopped());
   }
 
+  // Clips are named for the application that was in the foreground, so the library reads like a
+  // list of sessions rather than numbered files.
+  [[nodiscard]] std::string clip_basename(const naddle::recorder::FinalizationJob& job) const {
+    std::string label = recorder_.stats().active_application;
+    std::string sanitized;
+    for (const char character : label) {
+      const bool safe = (character >= 'a' && character <= 'z') ||
+                        (character >= 'A' && character <= 'Z') ||
+                        (character >= '0' && character <= '9') || character == '-' ||
+                        character == '_' || character == ' ';
+      if (safe) {
+        sanitized.push_back(character);
+      }
+    }
+    while (!sanitized.empty() && sanitized.back() == ' ') {
+      sanitized.pop_back();
+    }
+    if (sanitized.empty()) {
+      sanitized = "naddle-clip";
+    }
+    return sanitized + "-" + std::to_string(job.id);
+  }
+
   void run_finalize(const naddle::recorder::FinalizationJob& job) {
-    const auto path = clips_directory_ / ("naddle-clip-" + std::to_string(job.id) + ".mkv");
+    const auto path = clips_directory_ / (clip_basename(job) + ".mkv");
     const auto result =
         recorder_.freeze_last(std::chrono::seconds{job.duration_seconds}, path);
     std::scoped_lock lock(state_mutex_);

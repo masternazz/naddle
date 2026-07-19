@@ -10,6 +10,7 @@
 #include <naddle/audio/pcm_capture.hpp>
 #include <naddle/capture/frame_source.hpp>
 #include <naddle/capture/source_enumerator.hpp>
+#include <naddle/game/foreground.hpp>
 #include <naddle/media/audio_muxing.hpp>
 #include <naddle/media/matroska_validator.hpp>
 #include <naddle/media/pcm_convert.hpp>
@@ -209,6 +210,7 @@ class ReplayRecorder::Impl final {
     stats.retained_segments = segmenter_.snapshot().size();
     stats.encoder_name = encoder_name_;
     stats.hardware_encoder = hardware_encoder_;
+    stats.active_application = active_application_;
     for (const auto& ring : audio_rings_) {
       if (ring->started) {
         ++stats.audio_track_count;
@@ -357,6 +359,7 @@ class ReplayRecorder::Impl final {
     }
     auto next_emit = std::chrono::nanoseconds{first_ts} + frame_duration_;
     auto last_audio_drain = std::chrono::steady_clock::now();
+    auto last_foreground_poll = last_audio_drain - 1s;
     // Bound how many frames a single stalled iteration may catch up, so a hitch cannot burst.
     const std::uint32_t max_catch_up = std::max<std::uint32_t>(options_.frames_per_second / 4U, 2U);
 
@@ -384,6 +387,10 @@ class ReplayRecorder::Impl final {
         last_audio_drain = steady_now;
         drain_audio();
       }
+      if (steady_now - last_foreground_poll >= 1s) {
+        last_foreground_poll = steady_now;
+        poll_foreground_application();
+      }
     }
 
     if (encoder_->drain()) {
@@ -392,6 +399,21 @@ class ReplayRecorder::Impl final {
     }
     drain_audio();
     teardown();
+  }
+
+  // Records which application is in the foreground so saved clips can be labelled with it. The
+  // inspection already skips Naddle's own windows, shell surfaces, and system processes.
+  void poll_foreground_application() {
+    const auto inspection = naddle::game::inspect_foreground_application();
+    if (!inspection.application.has_value()) {
+      return;
+    }
+    std::string name = inspection.application->executable_path.stem().string();
+    if (name.empty()) {
+      return;
+    }
+    std::scoped_lock lock(mutex_);
+    active_application_ = std::move(name);
   }
 
   void drain_audio() {
@@ -555,6 +577,7 @@ class ReplayRecorder::Impl final {
   std::uint64_t encoded_frames_{};
   std::string encoder_name_;
   bool hardware_encoder_{};
+  std::string active_application_;
   std::string last_error_;
 };
 
