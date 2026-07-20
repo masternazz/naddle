@@ -130,12 +130,20 @@ Uninstall
 ---------
 Run uninstall.cmd. Your clips and settings are left in place.
 
+Your data
+---------
+Naddle has no networking and transmits nothing. Clips, settings, and logs all
+stay in Videos\Naddle under your own account. See PRIVACY.md for detail.
+Run naddle-recorder-host.exe --no-log to turn off local diagnostic logs.
+
 Note on code signing
 --------------------
 These binaries are not code-signed, so Windows SmartScreen will warn the first
 time you run them. Choose More info then Run anyway, or sign the package with
 your own certificate before distributing it.
 "@ | Set-Content (Join-Path $stage 'README.txt') -Encoding utf8
+
+Copy-Item (Join-Path $repositoryRoot 'docs\PRIVACY.md') -Destination $stage
 
 $archive = Join-Path $packageRoot "Naddle-$version.zip"
 if (Test-Path $archive) { Remove-Item $archive -Force }

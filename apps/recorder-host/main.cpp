@@ -9,11 +9,14 @@
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <naddle/config/configuration_store.hpp>
 #include <naddle/config/profiles.hpp>
 #include <naddle/config/settings.hpp>
+#include <naddle/core/diagnostics.hpp>
+#include <naddle/core/version.hpp>
 #include <naddle/game/foreground.hpp>
 #include <naddle/input/hotkey.hpp>
 #include <naddle/input/hotkey_manager.hpp>
@@ -166,6 +169,62 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
   return naddle_directory() / "catalog.naddle";
 }
 
+[[nodiscard]] std::filesystem::path logs_directory() {
+  const auto directory = naddle_directory() / "logs";
+  std::error_code error;
+  std::filesystem::create_directories(directory, error);
+  return directory;
+}
+
+// Presence of this file while the host is not running means the previous session ended without a
+// clean shutdown.
+[[nodiscard]] std::filesystem::path session_marker_path() {
+  return naddle_directory() / "session.lock";
+}
+
+// Diagnostics are written locally and never leave the machine, but they still must not grow without
+// bound, so only the newest few runs are kept.
+void prune_old_logs(const std::size_t keep) {
+  std::vector<std::filesystem::path> logs;
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(logs_directory(), error)) {
+    if (entry.is_regular_file(error) && entry.path().extension() == ".log") {
+      logs.push_back(entry.path());
+    }
+  }
+  if (logs.size() <= keep) {
+    return;
+  }
+  std::ranges::sort(logs);  // Names are timestamped, so lexical order is chronological.
+  for (std::size_t index = 0; index + keep < logs.size(); ++index) {
+    std::filesystem::remove(logs[index], error);
+  }
+}
+
+// A clip that was being muxed when the process died leaves a .partial file behind. These can never
+// be completed, so recovery removes them rather than leaving unusable files in the library.
+[[nodiscard]] std::size_t sweep_partial_clips() {
+  std::size_t removed = 0;
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(clips_directory(), error)) {
+    if (entry.is_regular_file(error) && entry.path().extension() == ".partial") {
+      if (std::filesystem::remove(entry.path(), error)) {
+        ++removed;
+      }
+    }
+  }
+  return removed;
+}
+
+[[nodiscard]] std::string timestamped_log_name() {
+  const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  std::tm parts{};
+  localtime_s(&parts, &now);
+  char text[32]{};
+  std::strftime(text, sizeof(text), "naddle-%Y%m%d-%H%M%S.log", &parts);
+  return text;
+}
+
 // Clip identifiers are canonical UUIDs, which the catalog validates strictly.
 [[nodiscard]] std::optional<naddle::library::ClipId> make_clip_id() {
   GUID guid{};
@@ -197,7 +256,13 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         dispatcher_(coordinator_, settings_source_),
         clips_directory_(clips_directory()) {}
 
+  // Diagnostics are local-only, but they remain the user's choice to keep.
+  void disable_logging() { logging_enabled_ = false; }
+
   [[nodiscard]] bool start() {
+    start_diagnostics();
+    recover_from_unclean_shutdown();
+
     // Restore any previously catalogued clips so new saves append rather than replace.
     if (const auto loaded = catalog_store_.load_or_create(); loaded.snapshot.has_value()) {
       static_cast<void>(catalog_.restore(*loaded.snapshot));
@@ -243,6 +308,8 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     if (recorder_ != nullptr) {
       recorder_->stop();
     }
+    log(naddle::LogLevel::info, "Recorder host stopped cleanly");
+    clear_session_marker();
   }
 
   [[nodiscard]] std::filesystem::path clips_directory_path() const { return clips_directory_; }
@@ -421,6 +488,52 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         coordinator_.finalization_completed(job.id, result.succeeded, result.detail));
   }
 
+  // Opens this run's local log. Diagnostics stay on disk under the user's own folder; Naddle links
+  // no networking libraries and has no code that could transmit them.
+  void start_diagnostics() {
+    if (!logging_enabled_) {
+      return;
+    }
+    prune_old_logs(10);
+    log_file_.open(logs_directory() / timestamped_log_name(), std::ios::out | std::ios::trunc);
+    if (!log_file_) {
+      return;
+    }
+    logger_.add_sink(std::make_shared<naddle::StreamLogSink>(log_file_));
+    log(naddle::LogLevel::info, "Recorder host starting",
+        {{"version", std::string(naddle::version)}});
+  }
+
+  void log(const naddle::LogLevel level, std::string message,
+           std::vector<naddle::LogField> fields = {}) {
+    if (logging_enabled_) {
+      logger_.write(level, naddle::Subsystem::core, std::move(message), std::move(fields));
+    }
+  }
+
+  // A marker file is written while the host runs and removed on a clean exit. Finding one at
+  // startup means the last session died, so anything it left half-written is cleaned up.
+  void recover_from_unclean_shutdown() {
+    std::error_code error;
+    if (std::filesystem::exists(session_marker_path(), error)) {
+      const std::size_t removed = sweep_partial_clips();
+      std::cout << "recovered from an unclean shutdown";
+      if (removed != 0) {
+        std::cout << "; discarded " << removed << " incomplete clip file(s)";
+      }
+      std::cout << '\n';
+      log(naddle::LogLevel::warning, "Recovered from an unclean shutdown",
+          {{"discarded_partials", std::to_string(removed)}});
+    }
+    std::ofstream marker(session_marker_path(), std::ios::out | std::ios::trunc);
+    marker << GetCurrentProcessId();
+  }
+
+  void clear_session_marker() {
+    std::error_code error;
+    std::filesystem::remove(session_marker_path(), error);
+  }
+
   // Records a saved clip in the persistent catalog so the library has real metadata -- game, title,
   // duration, size, and timestamps -- rather than only what a directory listing can show. A clip
   // that fails to catalog is still a valid saved clip, so failures here are reported, not fatal.
@@ -524,6 +637,10 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   naddle::library::ClipCatalog catalog_;
   naddle::library::CatalogStore catalog_store_{catalog_path()};
   std::mutex catalog_mutex_;
+
+  bool logging_enabled_{true};
+  std::ofstream log_file_;
+  naddle::Logger logger_;
 
   std::mutex state_mutex_;
   std::uint64_t next_request_id_{1};
@@ -661,6 +778,7 @@ BOOL WINAPI console_handler(const DWORD signal) {
 int main(const int argument_count, const char* const* arguments) {
   bool self_test = false;
   bool background = false;
+  bool logging = true;
   int run_seconds = 0;
   for (int index = 1; index < argument_count; ++index) {
     const std::string_view argument = arguments[index];
@@ -668,6 +786,8 @@ int main(const int argument_count, const char* const* arguments) {
       self_test = true;
     } else if (argument == "--seconds" && index + 1 < argument_count) {
       run_seconds = std::atoi(arguments[++index]);
+    } else if (argument == "--no-log") {
+      logging = false;
     } else if (argument == "--background") {
       background = true;
     } else if (argument == "--install") {
@@ -683,8 +803,16 @@ int main(const int argument_count, const char* const* arguments) {
   }
 
   RecorderHost host;
+  if (!logging) {
+    host.disable_logging();
+  }
   std::cout << "Naddle recorder host\nconfig: " << configuration_path().string()
             << "\nclips: " << host.clips_directory_path().string() << '\n';
+  if (logging) {
+    std::cout << "logs: " << logs_directory().string()
+              << "\n      Diagnostics stay on this machine. Naddle links no networking libraries\n"
+                 "      and has no code that can transmit anything. Use --no-log to disable.\n";
+  }
   if (!host.start()) {
     return EXIT_FAILURE;
   }
