@@ -219,7 +219,8 @@ std::string_view to_string(const Mp4ExportError error) noexcept {
 }
 
 Mp4ExportResult export_clip_to_mp4(const std::filesystem::path& input,
-                                   const std::filesystem::path& output) {
+                                   const std::filesystem::path& output,
+                                   const Mp4ExportOptions& options) {
   const auto contents = read_matroska_file(input);
   if (!contents.ok) {
     return fail(Mp4ExportError::read_failed, contents.error);
@@ -262,21 +263,68 @@ Mp4ExportResult export_clip_to_mp4(const std::filesystem::path& input,
                              .sync = video_blocks[index]->keyframe});
   }
 
-  // Audio: gather the first usable PCM track, convert to 48 kHz stereo, and encode to AAC.
+  // Audio: without adjustments the clip's existing compatibility mix is exported as-is. With
+  // adjustments the isolated tracks are remixed so mutes and gains take effect.
   std::optional<Mp4AudioTrack> audio;
-  const auto audio_track = std::ranges::find_if(contents.tracks, [](const ReaderTrack& track) {
-    return track.type == 2;
-  });
-  if (audio_track != contents.tracks.end()) {
-    if (const auto format = pcm_format_of(*audio_track); format.has_value()) {
-      std::vector<std::byte> pcm;
-      for (const ReaderBlock& block : contents.blocks) {
-        if (block.track_number == audio_track->number) {
-          pcm.insert(pcm.end(), block.payload.begin(), block.payload.end());
+  {
+    std::vector<MixSource> sources;
+    const bool remix = !options.audio_mix.empty();
+    for (const ReaderTrack& track : contents.tracks) {
+      if (track.type != 2) {
+        continue;
+      }
+      const auto format = pcm_format_of(track);
+      if (!format.has_value()) {
+        continue;
+      }
+      // The pre-built mix would double-count the isolated sources, so remixing skips it.
+      const bool is_compatibility_mix = track.name == "Mix";
+      if (remix == is_compatibility_mix) {
+        continue;
+      }
+
+      double gain = 1.0;
+      if (remix) {
+        const auto adjustment =
+            std::ranges::find_if(options.audio_mix, [&](const AudioTrackMix& entry) {
+              return entry.track_name == track.name;
+            });
+        if (adjustment != options.audio_mix.end()) {
+          gain = adjustment->muted ? 0.0 : gain_from_decibels(adjustment->gain_db);
         }
       }
-      const auto converted = convert_pcm_to_export_format(pcm, *format, audio_track->sample_rate,
-                                                          audio_track->channel_count);
+
+      std::vector<std::byte> pcm;
+      std::chrono::nanoseconds offset{};
+      bool first_block = true;
+      for (const ReaderBlock& block : contents.blocks) {
+        if (block.track_number != track.number) {
+          continue;
+        }
+        if (first_block) {
+          offset = block.timestamp;
+          first_block = false;
+        }
+        pcm.insert(pcm.end(), block.payload.begin(), block.payload.end());
+      }
+      if (pcm.empty()) {
+        continue;
+      }
+      sources.push_back(MixSource{
+          .samples = convert_pcm_to_export_format(pcm, *format, track.sample_rate,
+                                                  track.channel_count),
+          .offset = offset,
+          .gain = gain,
+      });
+      if (!remix) {
+        break;  // The compatibility mix alone is the whole track.
+      }
+    }
+
+    if (!sources.empty()) {
+      const auto converted = sources.size() == 1 && sources.front().gain == 1.0
+                                 ? sources.front().samples
+                                 : mix_export_audio(sources);
       if (!converted.empty()) {
         MediaFoundation media_foundation;
         AacEncoder encoder;

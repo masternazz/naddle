@@ -161,8 +161,32 @@ int trim_clip(const std::filesystem::path& directory, const std::string_view nam
   return EXIT_SUCCESS;
 }
 
+// Parses "Name=mute" or "Name=-6" into an export mix adjustment.
+[[nodiscard]] std::optional<naddle::media::AudioTrackMix> parse_track_mix(
+    const std::string_view text) {
+  const auto separator = text.find('=');
+  if (separator == std::string_view::npos || separator == 0) {
+    return std::nullopt;
+  }
+  naddle::media::AudioTrackMix mix;
+  mix.track_name = std::string(text.substr(0, separator));
+  const auto value = text.substr(separator + 1);
+  if (value == "mute" || value == "off") {
+    mix.muted = true;
+    return mix;
+  }
+  double decibels = 0;
+  const auto result = std::from_chars(value.data(), value.data() + value.size(), decibels);
+  if (result.ec != std::errc{} || result.ptr != value.data() + value.size()) {
+    return std::nullopt;
+  }
+  mix.gain_db = decibels;
+  return mix;
+}
+
 int export_clip(const std::filesystem::path& directory, const std::string_view name,
-                const std::optional<std::string_view> output_name) {
+                const std::optional<std::string_view> output_name,
+                const naddle::media::Mp4ExportOptions& options) {
   const auto input = resolve_clip(directory, name);
   std::error_code error;
   if (!std::filesystem::exists(input, error)) {
@@ -181,7 +205,7 @@ int export_clip(const std::filesystem::path& directory, const std::string_view n
   }
   std::filesystem::remove(output, error);
 
-  const auto result = naddle::media::export_clip_to_mp4(input, output);
+  const auto result = naddle::media::export_clip_to_mp4(input, output, options);
   if (!result.succeeded) {
     std::cerr << "export failed: " << result.detail << '\n';
     return EXIT_FAILURE;
@@ -287,7 +311,7 @@ void print_usage() {
   std::cout << "Naddle clip library\n"
             << "  naddle-library list\n"
             << "  naddle-library trim <clip> <start-seconds> <end-seconds> [<output>]\n"
-            << "  naddle-library export <clip> [<output.mp4>]\n"
+            << "  naddle-library export <clip> [<output.mp4>] [--track <name>=mute|<db>]...\n"
             << "  naddle-library thumbnail <clip>\n"
             << "  naddle-library play <clip>\n"
             << "  naddle-library delete <clip>\n";
@@ -310,9 +334,22 @@ int main(const int argument_count, const char* const* arguments) {
     return delete_clip(directory, arguments[2]);
   }
   if (command == "export" && argument_count >= 3) {
-    const std::optional<std::string_view> output =
-        argument_count >= 4 ? std::optional<std::string_view>{arguments[3]} : std::nullopt;
-    return export_clip(directory, arguments[2], output);
+    std::optional<std::string_view> output;
+    naddle::media::Mp4ExportOptions options;
+    for (int index = 3; index < argument_count; ++index) {
+      const std::string_view argument = arguments[index];
+      if (argument == "--track" && index + 1 < argument_count) {
+        const auto mix = parse_track_mix(arguments[++index]);
+        if (!mix.has_value()) {
+          std::cerr << "--track expects <name>=mute or <name>=<decibels>, e.g. Microphone=-6\n";
+          return EXIT_FAILURE;
+        }
+        options.audio_mix.push_back(*mix);
+      } else if (!output.has_value()) {
+        output = argument;
+      }
+    }
+    return export_clip(directory, arguments[2], output, options);
   }
   if (command == "probe" && argument_count >= 3) {
     return probe_clip(directory, arguments[2]);

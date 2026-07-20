@@ -160,6 +160,31 @@ void test_mix_sums_sources_and_respects_offsets() {
   expect(mixed.back() == 2'000, "after the first source ends only the second contributes");
 }
 
+void test_gain_conversion_from_decibels() {
+  const double unity = naddle::media::gain_from_decibels(0.0);
+  const double halved = naddle::media::gain_from_decibels(-6.0);
+  const double doubled = naddle::media::gain_from_decibels(6.0);
+  expect(unity > 0.999 && unity < 1.001, "0 dB is unity gain");
+  expect(halved > 0.49 && halved < 0.51, "-6 dB roughly halves amplitude");
+  expect(doubled > 1.98 && doubled < 2.01, "+6 dB roughly doubles amplitude");
+}
+
+void test_mix_applies_per_source_gain() {
+  naddle::media::MixSource full{.samples = std::vector<std::int16_t>(100, 1'000), .gain = 1.0};
+  naddle::media::MixSource half{.samples = std::vector<std::int16_t>(100, 1'000), .gain = 0.5};
+  naddle::media::MixSource muted{.samples = std::vector<std::int16_t>(100, 1'000), .gain = 0.0};
+
+  const auto attenuated = naddle::media::mix_export_audio({half});
+  expect(!attenuated.empty() && attenuated[0] == 500, "a half-gain source is attenuated");
+
+  const auto silenced = naddle::media::mix_export_audio({muted});
+  expect(!silenced.empty() && silenced[0] == 0, "a muted source contributes nothing");
+
+  const auto combined = naddle::media::mix_export_audio({full, muted});
+  expect(!combined.empty() && combined[0] == 1'000,
+         "muting one source leaves the other untouched");
+}
+
 void test_mix_clamps_instead_of_wrapping() {
   naddle::media::MixSource loud{.samples = std::vector<std::int16_t>(100, 30'000)};
   naddle::media::MixSource louder{.samples = std::vector<std::int16_t>(100, 30'000)};
@@ -190,6 +215,8 @@ void test_packetize_produces_muxer_ready_packets() {
 
 int main() {
   test_mix_sums_sources_and_respects_offsets();
+  test_gain_conversion_from_decibels();
+  test_mix_applies_per_source_gain();
   test_mix_clamps_instead_of_wrapping();
   test_packetize_produces_muxer_ready_packets();
   test_video_only_mp4_structure();

@@ -116,6 +116,10 @@ std::vector<std::int16_t> convert_pcm_to_export_format(const std::vector<std::by
   return output;
 }
 
+double gain_from_decibels(const double decibels) {
+  return std::pow(10.0, decibels / 20.0);
+}
+
 std::vector<std::int16_t> mix_export_audio(const std::vector<MixSource>& sources) {
   // Every source is already 48 kHz stereo, so an offset in nanoseconds maps to a whole number of
   // interleaved samples.
@@ -135,9 +139,13 @@ std::vector<std::int16_t> mix_export_audio(const std::vector<MixSource>& sources
   }
   std::vector<std::int32_t> accumulator(total, 0);
   for (const MixSource& source : sources) {
+    if (source.gain == 0.0) {
+      continue;  // Muted sources contribute nothing.
+    }
     const std::size_t base = offset_samples(source.offset);
     for (std::size_t index = 0; index < source.samples.size(); ++index) {
-      accumulator[base + index] += source.samples[index];
+      accumulator[base + index] +=
+          static_cast<std::int32_t>(source.samples[index] * source.gain);
     }
   }
 

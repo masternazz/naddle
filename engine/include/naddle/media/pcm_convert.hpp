@@ -25,7 +25,12 @@ inline constexpr std::uint16_t export_channel_count = 2;
 struct MixSource {
   std::vector<std::int16_t> samples;
   std::chrono::nanoseconds offset{};
+  // Linear gain applied while mixing. 1.0 leaves the source unchanged; 0.0 mutes it.
+  double gain{1.0};
 };
+
+// Converts a decibel adjustment into the linear gain the mixer applies.
+[[nodiscard]] double gain_from_decibels(double decibels);
 
 // Sums every source into one interleaved 16-bit stereo 48 kHz buffer beginning at the clip's zero
 // point, padding each source by its offset and clamping on overflow. This is the combined track that

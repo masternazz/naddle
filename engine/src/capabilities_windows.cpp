@@ -6,6 +6,7 @@
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <iomanip>
 #include <naddle/system/capabilities.hpp>
@@ -138,11 +139,19 @@ void scan_encoder_type(SystemCapabilities& capabilities, const GUID& subtype,
       CoTaskMemFree(allocated_name);
     }
 
-    capabilities.video_encoders.push_back(VideoEncoder{
-        .name = std::move(name),
-        .codec = std::string(codec),
-        .hardware = true,
-    });
+    // The same encoder is often registered more than once, for example per adapter or as both a
+    // synchronous and asynchronous transform. Report each name once per codec.
+    const bool already_listed =
+        std::ranges::any_of(capabilities.video_encoders, [&](const VideoEncoder& existing) {
+          return existing.codec == codec && existing.name == name;
+        });
+    if (!already_listed) {
+      capabilities.video_encoders.push_back(VideoEncoder{
+          .name = std::move(name),
+          .codec = std::string(codec),
+          .hardware = true,
+      });
+    }
 
     activations[index]->Release();
   }
