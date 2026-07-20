@@ -1,4 +1,5 @@
 #include "panels.hpp"
+#include "theme.hpp"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -141,12 +142,23 @@ HWND make_label(const HWND parent, const wchar_t* text, const int x, const int y
 
 HWND make_control(const HWND parent, const wchar_t* klass, const wchar_t* text, const DWORD style,
                   const int x, const int y, const int width, const int height, const int id) {
+  // Push buttons are owner-drawn so they can follow a dark theme; checkboxes keep their native
+  // glyph and are coloured through WM_CTLCOLORSTATIC instead. The button type lives in the low
+  // nibble as a value, not as independent flags, so it must be compared rather than masked.
+  DWORD effective = style;
+  if (klass == std::wstring_view(L"BUTTON")) {
+    const DWORD type = style & BS_TYPEMASK;
+    if (type == BS_PUSHBUTTON || type == BS_DEFPUSHBUTTON) {
+      effective = (style & ~static_cast<DWORD>(BS_TYPEMASK)) | BS_OWNERDRAW;
+    }
+  }
   const HWND control = CreateWindowExW(
       klass == std::wstring_view(L"EDIT") ? WS_EX_CLIENTEDGE : 0, klass, text,
-      WS_CHILD | WS_VISIBLE | style, scaled(parent, x), scaled(parent, y), scaled(parent, width),
+      WS_CHILD | WS_VISIBLE | effective, scaled(parent, x), scaled(parent, y), scaled(parent, width),
       scaled(parent, height), parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
       GetModuleHandleW(nullptr), nullptr);
   SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+  apply_control_theme(control);
   return control;
 }
 
@@ -344,6 +356,20 @@ LRESULT CALLBACK settings_procedure(const HWND window, const UINT message, const
         save_settings_from_controls(window);
       }
       return 0;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLORBTN:
+      if (const HBRUSH brush = handle_control_colour(message, wparam); brush != nullptr) {
+        return reinterpret_cast<LRESULT>(brush);
+      }
+      return DefWindowProcW(window, message, wparam, lparam);
+    case WM_DRAWITEM:
+      if (const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lparam); item != nullptr) {
+        draw_themed_button(*item);
+      }
+      return TRUE;
     case WM_CLOSE:
       DestroyWindow(window);
       return 0;
@@ -700,6 +726,20 @@ LRESULT CALLBACK library_procedure(const HWND window, const UINT message, const 
         }
       }
       return 0;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLORBTN:
+      if (const HBRUSH brush = handle_control_colour(message, wparam); brush != nullptr) {
+        return reinterpret_cast<LRESULT>(brush);
+      }
+      return DefWindowProcW(window, message, wparam, lparam);
+    case WM_DRAWITEM:
+      if (const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lparam); item != nullptr) {
+        draw_themed_button(*item);
+      }
+      return TRUE;
     case WM_CLOSE:
       DestroyWindow(window);
       return 0;
@@ -720,7 +760,7 @@ void register_class_once(const wchar_t* name, const WNDPROC procedure, const HIN
                   .lpfnWndProc = procedure,
                   .hInstance = instance,
                   .hCursor = LoadCursorW(nullptr, IDC_ARROW),
-                  .hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1),
+                  .hbrBackground = window_brush(),
                   .lpszClassName = name};
   RegisterClassExW(&window_class);
 }
@@ -738,6 +778,7 @@ void show_singleton(HWND& handle, const wchar_t* class_name, const wchar_t* titl
                            CW_USEDEFAULT, CW_USEDEFAULT, width, height, nullptr, nullptr, instance,
                            nullptr);
   if (handle != nullptr) {
+    apply_window_theme(handle);
     ShowWindow(handle, SW_SHOWNORMAL);
     SetForegroundWindow(handle);
   }

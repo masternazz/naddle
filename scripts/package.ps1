@@ -102,8 +102,9 @@ needed.
 
 Using it
 --------
-The tray app shows recording status. Its Tools menu has Settings and a Clip
-Library where you can preview, play, trim, export, and delete clips.
+The tray app shows recording status and follows your Windows light or dark
+theme. Its Settings and Clip Library buttons open windows where you can change
+settings and preview, play, trim, export, and delete clips.
 
 Global hotkeys:
   Ctrl+Shift+F8    save the last 30 seconds

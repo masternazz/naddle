@@ -1,5 +1,5 @@
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  add_executable(naddle_desktop WIN32 main.cpp panels.cpp)
+  add_executable(naddle_desktop WIN32 main.cpp panels.cpp theme.cpp)
   set_target_properties(naddle_desktop PROPERTIES OUTPUT_NAME "naddle-desktop")
   target_compile_features(naddle_desktop PRIVATE cxx_std_20)
   target_compile_definitions(
@@ -8,7 +8,7 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   )
   target_link_libraries(
     naddle_desktop
-    PRIVATE Naddle::Engine advapi32 comdlg32 dwmapi gdi32 ole32 shell32 user32 windowscodecs
+    PRIVATE Naddle::Engine advapi32 comdlg32 dwmapi gdi32 ole32 shell32 user32 uxtheme windowscodecs
   )
   naddle_set_warnings(naddle_desktop)
   return()
