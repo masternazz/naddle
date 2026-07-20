@@ -26,8 +26,15 @@ Windows, GPU, encoder, display, and audio-device capabilities.
 Current status: the end-to-end pipeline is proven. The WGC frame source, the
 BGRA-to-NV12 video processor, the asynchronous hardware H.264 stream encoder,
 and the Matroska segment muxer produce a validated 4K60 recording through
-`naddle-record-doctor`. Software fallback and the long-duration soak test
-remain.
+`naddle-record-doctor`, with a software encoder fallback. A thirty-minute 4K60
+soak encoded 108,010 frames at an average of 60.0056 frames per second and saved
+nine clips with no failures, holding memory bounded throughout; that run is what
+exposed the segment-queue leak since fixed in the replay recorder. The pipeline
+has been verified on NVIDIA and, through a tester's compatibility report, on AMD.
+
+The exit condition below is met for frame pacing and stability. Synchronization
+over a full thirty minutes has not been measured directly, only that every saved
+clip validated.
 
 Exit condition: a 30-minute 1080p60 test recording has stable frame pacing and
 remains synchronized on the initial development machine.
