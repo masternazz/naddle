@@ -8,7 +8,7 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   )
   target_link_libraries(
     naddle_desktop
-    PRIVATE Naddle::Engine advapi32 comdlg32 dwmapi gdi32 shell32 user32
+    PRIVATE Naddle::Engine advapi32 comdlg32 dwmapi gdi32 ole32 shell32 user32 windowscodecs
   )
   naddle_set_warnings(naddle_desktop)
   return()

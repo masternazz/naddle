@@ -1,6 +1,9 @@
 #include "panels.hpp"
 
+#include <objbase.h>
 #include <shellapi.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -10,6 +13,7 @@
 #include <naddle/media/clip_editor.hpp>
 #include <naddle/media/matroska_validator.hpp>
 #include <naddle/media/mp4_export.hpp>
+#include <naddle/media/thumbnail.hpp>
 #include <string>
 #include <vector>
 
@@ -30,6 +34,8 @@ constexpr int id_open_folder = 2011;
 constexpr int id_export = 2012;
 constexpr int id_trim = 2013;
 constexpr int id_delete = 2014;
+constexpr int id_play = 2015;
+constexpr int id_preview = 2016;
 constexpr int id_status = 2020;
 
 HWND g_settings_window = nullptr;
@@ -288,6 +294,99 @@ void trim_selected(const HWND window) {
   refresh_library(window);
 }
 
+HBITMAP g_preview_bitmap = nullptr;
+
+// Loads a JPEG into a device-independent bitmap the preview control can display.
+[[nodiscard]] HBITMAP load_preview_bitmap(const std::filesystem::path& path) {
+  Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&factory)))) {
+    return nullptr;
+  }
+  Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+  if (FAILED(factory->CreateDecoderFromFilename(path.wstring().c_str(), nullptr, GENERIC_READ,
+                                                WICDecodeMetadataCacheOnLoad, &decoder))) {
+    return nullptr;
+  }
+  Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+  Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+  if (FAILED(decoder->GetFrame(0, &frame)) || FAILED(factory->CreateFormatConverter(&converter)) ||
+      FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+                                   WICBitmapDitherTypeNone, nullptr, 0.0,
+                                   WICBitmapPaletteTypeCustom))) {
+    return nullptr;
+  }
+  UINT width = 0;
+  UINT height = 0;
+  if (FAILED(converter->GetSize(&width, &height)) || width == 0 || height == 0) {
+    return nullptr;
+  }
+
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = static_cast<LONG>(width);
+  info.bmiHeader.biHeight = -static_cast<LONG>(height);  // Top-down.
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+  void* pixels = nullptr;
+  const HBITMAP bitmap =
+      CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+  if (bitmap == nullptr || pixels == nullptr) {
+    return nullptr;
+  }
+  if (FAILED(converter->CopyPixels(nullptr, width * 4, width * height * 4,
+                                   static_cast<BYTE*>(pixels)))) {
+    DeleteObject(bitmap);
+    return nullptr;
+  }
+  return bitmap;
+}
+
+// Shows the selected clip's thumbnail, generating it on demand when it does not exist yet.
+void update_preview(const HWND window) {
+  std::filesystem::path clip;
+  const auto index = SendMessageW(GetDlgItem(window, id_list), LB_GETCURSEL, 0, 0);
+  if (index == LB_ERR || static_cast<std::size_t>(index) >= g_library_clips.size()) {
+    return;
+  }
+  clip = g_library_clips[static_cast<std::size_t>(index)];
+
+  auto image = clip;
+  image.replace_extension(L".jpg");
+  std::error_code error;
+  if (!std::filesystem::exists(image, error)) {
+    const auto result = media::extract_thumbnail({.input = clip, .output = image});
+    if (!result.succeeded) {
+      SetWindowTextW(GetDlgItem(window, id_status), L"No preview available for this clip.");
+      return;
+    }
+  }
+  const HBITMAP bitmap = load_preview_bitmap(image);
+  if (bitmap == nullptr) {
+    return;
+  }
+  const HWND preview = GetDlgItem(window, id_preview);
+  const auto previous = reinterpret_cast<HBITMAP>(
+      SendMessageW(preview, STM_SETIMAGE, IMAGE_BITMAP, reinterpret_cast<LPARAM>(bitmap)));
+  if (previous != nullptr) {
+    DeleteObject(previous);
+  }
+  if (g_preview_bitmap != nullptr && g_preview_bitmap != previous) {
+    // The control owns the displayed bitmap; drop our stale reference.
+    g_preview_bitmap = nullptr;
+  }
+  g_preview_bitmap = bitmap;
+}
+
+void play_selected(const HWND window) {
+  std::filesystem::path clip;
+  if (!selected_clip(window, clip)) {
+    return;
+  }
+  ShellExecuteW(window, L"open", clip.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 void delete_selected(const HWND window) {
   std::filesystem::path clip;
   if (!selected_clip(window, clip)) {
@@ -303,14 +402,17 @@ void delete_selected(const HWND window) {
 }
 
 void build_library_controls(const HWND window) {
-  make_control(window, L"LISTBOX", L"", LBS_NOTIFY | WS_VSCROLL | WS_BORDER, 16, 16, 520, 300,
+  make_control(window, L"LISTBOX", L"", LBS_NOTIFY | WS_VSCROLL | WS_BORDER, 16, 16, 420, 300,
                id_list);
-  make_control(window, L"BUTTON", L"Refresh", BS_PUSHBUTTON, 552, 16, 120, 30, id_refresh);
-  make_control(window, L"BUTTON", L"Open Folder", BS_PUSHBUTTON, 552, 54, 120, 30, id_open_folder);
-  make_control(window, L"BUTTON", L"Export MP4", BS_PUSHBUTTON, 552, 92, 120, 30, id_export);
-  make_control(window, L"BUTTON", L"Trim Half", BS_PUSHBUTTON, 552, 130, 120, 30, id_trim);
-  make_control(window, L"BUTTON", L"Delete", BS_PUSHBUTTON, 552, 168, 120, 30, id_delete);
-  make_control(window, L"STATIC", L"", SS_LEFTNOWORDWRAP, 16, 324, 656, 22, id_status);
+  make_control(window, L"STATIC", L"", SS_BITMAP | SS_CENTERIMAGE | WS_BORDER, 448, 16, 240, 140,
+               id_preview);
+  make_control(window, L"BUTTON", L"Play", BS_PUSHBUTTON, 448, 166, 116, 30, id_play);
+  make_control(window, L"BUTTON", L"Export MP4", BS_PUSHBUTTON, 572, 166, 116, 30, id_export);
+  make_control(window, L"BUTTON", L"Trim Half", BS_PUSHBUTTON, 448, 204, 116, 30, id_trim);
+  make_control(window, L"BUTTON", L"Delete", BS_PUSHBUTTON, 572, 204, 116, 30, id_delete);
+  make_control(window, L"BUTTON", L"Refresh", BS_PUSHBUTTON, 448, 242, 116, 30, id_refresh);
+  make_control(window, L"BUTTON", L"Open Folder", BS_PUSHBUTTON, 572, 242, 116, 30, id_open_folder);
+  make_control(window, L"STATIC", L"", SS_LEFTNOWORDWRAP, 16, 324, 672, 22, id_status);
   refresh_library(window);
 }
 
@@ -321,8 +423,20 @@ LRESULT CALLBACK library_procedure(const HWND window, const UINT message, const 
       build_library_controls(window);
       return 0;
     case WM_COMMAND:
+      // Selecting a clip updates the preview; double-clicking plays it.
+      if (LOWORD(wparam) == id_list && HIWORD(wparam) == LBN_SELCHANGE) {
+        update_preview(window);
+        return 0;
+      }
+      if (LOWORD(wparam) == id_list && HIWORD(wparam) == LBN_DBLCLK) {
+        play_selected(window);
+        return 0;
+      }
       if (HIWORD(wparam) == BN_CLICKED) {
         switch (LOWORD(wparam)) {
+          case id_play:
+            play_selected(window);
+            break;
           case id_refresh:
             refresh_library(window);
             break;
