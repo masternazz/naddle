@@ -1,0 +1,5 @@
+add_executable(naddle_report_cli main.cpp)
+set_target_properties(naddle_report_cli PROPERTIES OUTPUT_NAME "naddle-report")
+target_compile_features(naddle_report_cli PRIVATE cxx_std_20)
+target_link_libraries(naddle_report_cli PRIVATE Naddle::Engine advapi32)
+naddle_set_warnings(naddle_report_cli)
