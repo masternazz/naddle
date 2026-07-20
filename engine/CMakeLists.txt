@@ -49,6 +49,7 @@ add_library(
     src/media_mp4_writer.cpp
     src/media_packet.cpp
     src/media_pcm_convert.cpp
+    src/media_thumbnail_windows.cpp
     src/media_replay_segments.cpp
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
@@ -99,6 +100,7 @@ target_link_libraries(
     propsys
     user32
     windowsapp
+    windowscodecs
 )
 
 naddle_set_warnings(naddle_engine)

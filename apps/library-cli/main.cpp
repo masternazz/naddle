@@ -21,6 +21,7 @@
 #include <naddle/media/clip_editor.hpp>
 #include <naddle/media/matroska_validator.hpp>
 #include <naddle/media/mp4_export.hpp>
+#include <naddle/media/thumbnail.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -191,6 +192,25 @@ int export_clip(const std::filesystem::path& directory, const std::string_view n
   return EXIT_SUCCESS;
 }
 
+int thumbnail_clip(const std::filesystem::path& directory, const std::string_view name) {
+  const auto input = resolve_clip(directory, name);
+  std::error_code error;
+  if (!std::filesystem::exists(input, error)) {
+    std::cerr << "clip not found: " << input.string() << '\n';
+    return EXIT_FAILURE;
+  }
+  auto output = input;
+  output.replace_extension(".jpg");
+  const auto result = naddle::media::extract_thumbnail({.input = input, .output = output});
+  if (!result.succeeded) {
+    std::cerr << "thumbnail failed: " << result.detail << '\n';
+    return EXIT_FAILURE;
+  }
+  std::cout << "thumbnail " << result.width << 'x' << result.height << " -> "
+            << output.filename().string() << '\n';
+  return EXIT_SUCCESS;
+}
+
 int delete_clip(const std::filesystem::path& directory, const std::string_view name) {
   const auto input = resolve_clip(directory, name);
   std::error_code error;
@@ -268,6 +288,8 @@ void print_usage() {
             << "  naddle-library list\n"
             << "  naddle-library trim <clip> <start-seconds> <end-seconds> [<output>]\n"
             << "  naddle-library export <clip> [<output.mp4>]\n"
+            << "  naddle-library thumbnail <clip>\n"
+            << "  naddle-library play <clip>\n"
             << "  naddle-library delete <clip>\n";
 }
 
@@ -294,6 +316,20 @@ int main(const int argument_count, const char* const* arguments) {
   }
   if (command == "probe" && argument_count >= 3) {
     return probe_clip(directory, arguments[2]);
+  }
+  if (command == "thumbnail" && argument_count >= 3) {
+    return thumbnail_clip(directory, arguments[2]);
+  }
+  if (command == "play" && argument_count >= 3) {
+    const auto clip = resolve_clip(directory, arguments[2]);
+    std::error_code error;
+    if (!std::filesystem::exists(clip, error)) {
+      std::cerr << "clip not found: " << clip.string() << '\n';
+      return EXIT_FAILURE;
+    }
+    ShellExecuteW(nullptr, L"open", clip.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    std::cout << "opened " << clip.filename().string() << " in the default player\n";
+    return EXIT_SUCCESS;
   }
   if (command == "trim" && argument_count >= 5) {
     const auto in_seconds = parse_seconds(arguments[3]);
