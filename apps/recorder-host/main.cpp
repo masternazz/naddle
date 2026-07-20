@@ -18,6 +18,7 @@
 #include <naddle/core/diagnostics.hpp>
 #include <naddle/core/version.hpp>
 #include <naddle/game/foreground.hpp>
+#include <naddle/game/profile_switch_policy.hpp>
 #include <naddle/input/hotkey.hpp>
 #include <naddle/input/hotkey_manager.hpp>
 #include <naddle/library/catalog.hpp>
@@ -290,6 +291,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     if (hotkeys_running_) {
       hotkey_thread_ = std::thread([this] { hotkey_loop(); });
     }
+    profile_thread_ = std::thread([this] { profile_watch_loop(); });
     return true;
   }
 
@@ -302,6 +304,9 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       if (hotkey_thread_.joinable()) {
         hotkey_thread_.join();
       }
+    }
+    if (profile_thread_.joinable()) {
+      profile_thread_.join();
     }
     server_.stop();
     shutdown_worker();
@@ -612,6 +617,62 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     }
   }
 
+  // Watches the foreground application and restarts capture when a different profile should apply,
+  // so alt-tabbing into a game picks up that game's settings without the user restarting anything.
+  // Switching is debounced, and the policy defers while a clip is being finalized.
+  void profile_watch_loop() {
+    naddle::game::ForegroundDebouncer debouncer(std::chrono::seconds{2});
+    while (!stopping_.load()) {
+      std::this_thread::sleep_for(500ms);
+      const auto now = std::chrono::steady_clock::now();
+      const auto inspection = naddle::game::inspect_foreground_application();
+      debouncer.observe(inspection.application, now);
+      const auto ready = debouncer.take_ready(now);
+      if (!ready.has_value()) {
+        continue;
+      }
+
+      // Only switch while the pipeline is actually running; otherwise the next start picks it up.
+      bool running = false;
+      {
+        std::scoped_lock lock(state_mutex_);
+        running = coordinator_.status().state == naddle::recorder::RecorderState::Buffering;
+      }
+      if (!running) {
+        continue;
+      }
+
+      const auto decision = naddle::game::decide_profile_switch({
+          .fallback_settings = configuration_.settings,
+          .profiles = configuration_.profiles,
+          .foreground_executable = ready->executable_path,
+          .applied = applied_profile_,
+          .now = now,
+      });
+      if (decision.action != naddle::game::ProfileSwitchAction::apply_profile &&
+          decision.action != naddle::game::ProfileSwitchAction::apply_fallback) {
+        continue;
+      }
+
+      const std::string label =
+          decision.profile_index.has_value()
+              ? configuration_.profiles[*decision.profile_index].name
+              : std::string("default settings");
+      std::cout << "switching to " << label << " for "
+                << ready->executable_path.filename().string() << "\n";
+      log(naddle::LogLevel::info, "Switching capture profile",
+          {{"profile", label}, {"executable", ready->executable_path.filename().string()}});
+
+      applied_profile_ = {.initialized = true, .profile_index = decision.profile_index};
+      // A restart is how capture settings change; the coordinator sequences stop then start.
+      {
+        std::scoped_lock lock(state_mutex_);
+        static_cast<void>(dispatcher_.dispatch(naddle::service::make_stop_buffering(next_id())));
+        static_cast<void>(dispatcher_.dispatch(naddle::service::make_start_buffering(next_id())));
+      }
+    }
+  }
+
   void hotkey_loop() {
     while (!stopping_.load()) {
       const auto event = hotkeys_->wait_pop(100ms);
@@ -647,6 +708,8 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
 
   std::thread worker_;
   std::thread hotkey_thread_;
+  std::thread profile_thread_;
+  naddle::game::AppliedProfileState applied_profile_;
   std::mutex worker_mutex_;
   std::condition_variable worker_signal_;
   std::deque<Action> actions_;

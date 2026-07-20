@@ -6,6 +6,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -18,7 +19,9 @@
 #include <naddle/media/matroska_validator.hpp>
 #include <naddle/media/mp4_export.hpp>
 #include <naddle/media/thumbnail.hpp>
+#include <naddle/system/capabilities.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace naddle::desktop {
@@ -44,6 +47,12 @@ constexpr int id_play = 2015;
 constexpr int id_preview = 2016;
 constexpr int id_trim_in = 2017;
 constexpr int id_trim_out = 2018;
+constexpr int id_system_on = 2030;
+constexpr int id_system_gain = 2031;
+constexpr int id_microphone_on = 2032;
+constexpr int id_microphone_gain = 2033;
+constexpr int id_voice_on = 2034;
+constexpr int id_voice_gain = 2035;
 constexpr int id_status = 2020;
 
 HWND g_settings_window = nullptr;
@@ -283,9 +292,27 @@ void build_settings_controls(const HWND window) {
   make_label(window, L"Encoder", label_x, y, label_width);
   const HWND encoder = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
                                     field_x, y, field_width, 200, id_encoder);
-  for (const wchar_t* name : {L"Automatic", L"NVIDIA", L"AMD", L"Intel", L"CPU (software)"}) {
-    SendMessageW(encoder, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+  // Vendor entries are annotated with whether this machine actually has that hardware, so a choice
+  // that would silently fall back at record time is visible before it is made.
+  const auto capabilities = scan_system_capabilities();
+  const auto vendor_present = [&capabilities](const std::string_view vendor) {
+    return std::ranges::any_of(capabilities.graphics_adapters, [&](const GraphicsAdapter& adapter) {
+      std::string name = adapter.vendor;
+      std::ranges::transform(name, name.begin(), [](const unsigned char character) {
+        return static_cast<char>(std::tolower(character));
+      });
+      return name.find(vendor) != std::string::npos;
+    });
+  };
+  const std::pair<const wchar_t*, std::string_view> vendors[] = {
+      {L"NVIDIA", "nvidia"}, {L"AMD", "amd"}, {L"Intel", "intel"}};
+  SendMessageW(encoder, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Automatic (recommended)"));
+  for (const auto& [label, key] : vendors) {
+    std::wstring entry = label;
+    entry += vendor_present(key) ? L"" : L"  (not on this PC)";
+    SendMessageW(encoder, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(entry.c_str()));
   }
+  SendMessageW(encoder, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"CPU (software)"));
   y += row_height + 6;
 
   make_control(window, L"BUTTON", L"Capture system audio", BS_AUTOCHECKBOX, label_x, y, 400, 24,
@@ -386,15 +413,45 @@ void set_status(const HWND window, const std::wstring& text) {
   SetWindowTextW(GetDlgItem(window, id_status), text.c_str());
 }
 
+// Builds the export mix from the track checkboxes and gain fields. Leaving everything at its
+// default exports the clip's existing compatibility mix untouched.
+[[nodiscard]] std::vector<media::AudioTrackMix> requested_track_mix(const HWND window) {
+  std::vector<media::AudioTrackMix> mix;
+  const std::pair<const char*, std::pair<int, int>> tracks[] = {
+      {"System", {id_system_on, id_system_gain}},
+      {"Microphone", {id_microphone_on, id_microphone_gain}},
+      {"Voice Chat", {id_voice_on, id_voice_gain}},
+  };
+  for (const auto& [name, controls] : tracks) {
+    const bool enabled =
+        SendMessageW(GetDlgItem(window, controls.first), BM_GETCHECK, 0, 0) == BST_CHECKED;
+    double gain = 0.0;
+    const std::wstring text = read_text(GetDlgItem(window, controls.second));
+    if (!text.empty()) {
+      wchar_t* end = nullptr;
+      const double parsed = std::wcstod(text.c_str(), &end);
+      if (end != text.c_str()) {
+        gain = parsed;
+      }
+    }
+    if (!enabled || gain != 0.0) {
+      mix.push_back({.track_name = name, .muted = !enabled, .gain_db = gain});
+    }
+  }
+  return mix;
+}
+
 void export_selected(const HWND window) {
   std::filesystem::path clip;
   if (!selected_clip(window, clip)) {
     return;
   }
-  set_status(window, L"Exporting to MP4...");
+  const auto mix = requested_track_mix(window);
+  set_status(window, mix.empty() ? L"Exporting to MP4..."
+                                 : L"Exporting to MP4 with adjusted audio...");
   auto output = clip;
   output.replace_extension(L".mp4");
-  const auto result = media::export_clip_to_mp4(clip, output);
+  const auto result = media::export_clip_to_mp4(clip, output, {.audio_mix = mix});
   set_status(window, result.succeeded
                          ? L"Exported " + output.filename().wstring()
                          : L"Export failed: " + widen(result.detail));
@@ -575,7 +632,24 @@ void build_library_controls(const HWND window) {
   make_label(window, L"seconds; blank end means to the end", 492, y, 260);
   y += 30;
   make_control(window, L"BUTTON", L"Trim to New Clip", BS_PUSHBUTTON, 492, y, 260, 30, id_trim);
-  y += 30;
+  y += 42;
+
+  // Per-track audio for export: untick to mute a source, or set a decibel adjustment.
+  make_label(window, L"Export audio     dB", 492, y, 260);
+  y += 26;
+  const std::pair<const wchar_t*, std::pair<int, int>> tracks[] = {
+      {L"System", {id_system_on, id_system_gain}},
+      {L"Microphone", {id_microphone_on, id_microphone_gain}},
+      {L"Voice Chat", {id_voice_on, id_voice_gain}},
+  };
+  for (const auto& [label, controls] : tracks) {
+    const HWND check = make_control(window, L"BUTTON", label, BS_AUTOCHECKBOX, 492, y, 180, 24,
+                                    controls.first);
+    SendMessageW(check, BM_SETCHECK, BST_CHECKED, 0);
+    make_control(window, L"EDIT", L"0", 0, 682, y, 70, 24, controls.second);
+    y += 28;
+  }
+  y += 6;
 
   // The status line sits below whichever column is taller, so it never overlaps the controls.
   const int status_y = std::max(y, 16 + 320) + 16;
