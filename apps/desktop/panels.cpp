@@ -8,8 +8,12 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <naddle/config/configuration_store.hpp>
 #include <naddle/config/settings.hpp>
+#include <naddle/library/catalog.hpp>
+#include <naddle/library/catalog_store.hpp>
 #include <naddle/media/clip_editor.hpp>
 #include <naddle/media/matroska_validator.hpp>
 #include <naddle/media/mp4_export.hpp>
@@ -26,6 +30,8 @@ constexpr int id_encoder = 1003;
 constexpr int id_system_audio = 1004;
 constexpr int id_microphone = 1005;
 constexpr int id_segment = 1006;
+constexpr int id_resolution = 1007;
+constexpr int id_voice_process = 1008;
 constexpr int id_save = 1010;
 
 constexpr int id_list = 2001;
@@ -36,6 +42,8 @@ constexpr int id_trim = 2013;
 constexpr int id_delete = 2014;
 constexpr int id_play = 2015;
 constexpr int id_preview = 2016;
+constexpr int id_trim_in = 2017;
+constexpr int id_trim_out = 2018;
 constexpr int id_status = 2020;
 
 HWND g_settings_window = nullptr;
@@ -79,6 +87,18 @@ HFONT g_font = nullptr;
   return output;
 }
 
+[[nodiscard]] std::string narrow(const std::wstring& text) {
+  if (text.empty()) {
+    return {};
+  }
+  const int required = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                           nullptr, 0, nullptr, nullptr);
+  std::string output(static_cast<std::size_t>(std::max(required, 0)), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), output.data(),
+                      required, nullptr, nullptr);
+  return output;
+}
+
 [[nodiscard]] std::wstring read_text(const HWND control) {
   const int length = GetWindowTextLengthW(control);
   std::wstring text(static_cast<std::size_t>(std::max(length, 0)), L'\0');
@@ -86,17 +106,26 @@ HFONT g_font = nullptr;
   return text;
 }
 
-void ensure_font() {
-  if (g_font == nullptr) {
-    g_font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                         DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+// All panel coordinates are written in 96-DPI units and scaled to the window's actual DPI. Without
+// this the panels laid out at fixed pixel sizes and clipped their own controls on scaled displays.
+[[nodiscard]] int scaled(const HWND window, const int value) {
+  return MulDiv(value, static_cast<int>(GetDpiForWindow(window)), 96);
+}
+
+void ensure_font(const HWND window) {
+  if (g_font != nullptr) {
+    DeleteObject(g_font);
   }
+  g_font = CreateFontW(-scaled(window, 12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                       DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 }
 
 HWND make_label(const HWND parent, const wchar_t* text, const int x, const int y, const int width) {
-  const HWND control = CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE, x, y, width, 22,
-                                       parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+  const HWND control = CreateWindowExW(
+      0, L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, scaled(parent, x),
+      scaled(parent, y), scaled(parent, width), scaled(parent, 24), parent, nullptr,
+      GetModuleHandleW(nullptr), nullptr);
   SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
   return control;
 }
@@ -105,10 +134,20 @@ HWND make_control(const HWND parent, const wchar_t* klass, const wchar_t* text, 
                   const int x, const int y, const int width, const int height, const int id) {
   const HWND control = CreateWindowExW(
       klass == std::wstring_view(L"EDIT") ? WS_EX_CLIENTEDGE : 0, klass, text,
-      WS_CHILD | WS_VISIBLE | style, x, y, width, height, parent,
-      reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+      WS_CHILD | WS_VISIBLE | style, scaled(parent, x), scaled(parent, y), scaled(parent, width),
+      scaled(parent, height), parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+      GetModuleHandleW(nullptr), nullptr);
   SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
   return control;
+}
+
+// Sizes a panel so its scaled content fits, accounting for the frame at the window's DPI.
+void size_panel_to_content(const HWND window, const int content_width, const int content_height) {
+  RECT rect{0, 0, scaled(window, content_width), scaled(window, content_height)};
+  AdjustWindowRectExForDpi(&rect, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0,
+                           GetDpiForWindow(window));
+  SetWindowPos(window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
+               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // ---- Settings window ---------------------------------------------------------------------------
@@ -131,6 +170,20 @@ void load_settings_into_controls(const HWND window) {
                settings.audio.game_track ? BST_CHECKED : BST_UNCHECKED, 0);
   SendMessageW(GetDlgItem(window, id_microphone), BM_SETCHECK,
                settings.audio.microphone_track ? BST_CHECKED : BST_UNCHECKED, 0);
+
+  // The resolution list is a ceiling; an unrecognised custom size falls back to the native entry.
+  int resolution_index = 0;
+  if (settings.video.width == 1920 && settings.video.height == 1080) {
+    resolution_index = 1;
+  } else if (settings.video.width == 2560 && settings.video.height == 1440) {
+    resolution_index = 2;
+  } else if (settings.video.width == 3840 && settings.video.height == 2160) {
+    resolution_index = 3;
+  }
+  SendMessageW(GetDlgItem(window, id_resolution), CB_SETCURSEL,
+               static_cast<WPARAM>(resolution_index), 0);
+  SetWindowTextW(GetDlgItem(window, id_voice_process),
+                 widen(settings.audio.voice_chat_process).c_str());
 }
 
 void save_settings_from_controls(const HWND window) {
@@ -158,6 +211,30 @@ void save_settings_from_controls(const HWND window) {
   document.settings.audio.microphone_track =
       SendMessageW(GetDlgItem(window, id_microphone), BM_GETCHECK, 0, 0) == BST_CHECKED;
 
+  switch (SendMessageW(GetDlgItem(window, id_resolution), CB_GETCURSEL, 0, 0)) {
+    case 1:
+      document.settings.video.width = 1920;
+      document.settings.video.height = 1080;
+      break;
+    case 2:
+      document.settings.video.width = 2560;
+      document.settings.video.height = 1440;
+      break;
+    case 3:
+      document.settings.video.width = 3840;
+      document.settings.video.height = 2160;
+      break;
+    default:
+      document.settings.video.width = 0;  // Native.
+      document.settings.video.height = 0;
+      break;
+  }
+
+  document.settings.audio.voice_chat_process =
+      narrow(read_text(GetDlgItem(window, id_voice_process)));
+  document.settings.audio.voice_chat_track =
+      !document.settings.audio.voice_chat_process.empty();
+
   const auto issues = config::validate_configuration(document);
   if (has_validation_errors(issues)) {
     MessageBoxW(window, L"Those values are not valid. Please check the fields and try again.",
@@ -175,23 +252,57 @@ void save_settings_from_controls(const HWND window) {
 }
 
 void build_settings_controls(const HWND window) {
-  make_label(window, L"Frames per second", 20, 20, 180);
-  make_control(window, L"EDIT", L"", ES_NUMBER, 210, 18, 120, 26, id_fps);
-  make_label(window, L"Bitrate (Mbps)", 20, 56, 180);
-  make_control(window, L"EDIT", L"", ES_NUMBER, 210, 54, 120, 26, id_bitrate);
-  make_label(window, L"Segment length (s)", 20, 92, 180);
-  make_control(window, L"EDIT", L"", ES_NUMBER, 210, 90, 120, 26, id_segment);
-  make_label(window, L"Encoder", 20, 128, 180);
-  const HWND encoder = make_control(window, L"COMBOBOX", L"",
-                                    CBS_DROPDOWNLIST | WS_VSCROLL, 210, 126, 160, 200, id_encoder);
+  ensure_font(window);
+  constexpr int label_x = 20;
+  constexpr int label_width = 190;
+  constexpr int field_x = 220;
+  constexpr int field_width = 200;
+  constexpr int row_height = 34;
+  int y = 20;
+
+  make_label(window, L"Resolution", label_x, y, label_width);
+  const HWND resolution = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
+                                       field_x, y, field_width, 200, id_resolution);
+  for (const wchar_t* name : {L"Native (no limit)", L"1920 x 1080", L"2560 x 1440", L"3840 x 2160"}) {
+    SendMessageW(resolution, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+  }
+  y += row_height;
+
+  make_label(window, L"Frames per second", label_x, y, label_width);
+  make_control(window, L"EDIT", L"", ES_NUMBER, field_x, y, field_width, 26, id_fps);
+  y += row_height;
+
+  make_label(window, L"Bitrate (Mbps)", label_x, y, label_width);
+  make_control(window, L"EDIT", L"", ES_NUMBER, field_x, y, field_width, 26, id_bitrate);
+  y += row_height;
+
+  make_label(window, L"Segment length (s)", label_x, y, label_width);
+  make_control(window, L"EDIT", L"", ES_NUMBER, field_x, y, field_width, 26, id_segment);
+  y += row_height;
+
+  make_label(window, L"Encoder", label_x, y, label_width);
+  const HWND encoder = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
+                                    field_x, y, field_width, 200, id_encoder);
   for (const wchar_t* name : {L"Automatic", L"NVIDIA", L"AMD", L"Intel", L"CPU (software)"}) {
     SendMessageW(encoder, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
   }
-  make_control(window, L"BUTTON", L"Capture system audio", BS_AUTOCHECKBOX, 20, 166, 320, 24,
+  y += row_height + 6;
+
+  make_control(window, L"BUTTON", L"Capture system audio", BS_AUTOCHECKBOX, label_x, y, 400, 24,
                id_system_audio);
-  make_control(window, L"BUTTON", L"Capture microphone", BS_AUTOCHECKBOX, 20, 194, 320, 24,
+  y += 30;
+  make_control(window, L"BUTTON", L"Capture microphone", BS_AUTOCHECKBOX, label_x, y, 400, 24,
                id_microphone);
-  make_control(window, L"BUTTON", L"Save", BS_DEFPUSHBUTTON, 210, 232, 160, 32, id_save);
+  y += 34;
+
+  make_label(window, L"Voice chat app", label_x, y, label_width);
+  make_control(window, L"EDIT", L"", 0, field_x, y, field_width, 26, id_voice_process);
+  y += 26;
+  make_label(window, L"Captured on its own track, e.g. Discord.exe", label_x, y, 400);
+  y += 34;
+
+  make_control(window, L"BUTTON", L"Save", BS_DEFPUSHBUTTON, field_x, y, field_width, 32, id_save);
+  size_panel_to_content(window, 440, y + 32 + 20);
   load_settings_into_controls(window);
 }
 
@@ -234,12 +345,25 @@ void refresh_library(const HWND window) {
     }
   }
   std::ranges::sort(g_library_clips);
+
+  // The catalog carries the detected game, which the filename alone does not always convey.
+  const library::CatalogStore store(naddle_directory() / "catalog.naddle");
+  std::map<std::wstring, std::wstring> games;
+  if (const auto loaded = store.load_or_create(); loaded.snapshot.has_value()) {
+    for (const library::ClipRecord& record : loaded.snapshot->clips) {
+      games.emplace(record.media_path.filename().wstring(), widen(record.game_name));
+    }
+  }
+
   for (const std::filesystem::path& clip : g_library_clips) {
     const auto report = media::validate_matroska_segment(clip);
     const auto size_mb =
         static_cast<double>(std::filesystem::file_size(clip, error)) / 1'048'576.0;
-    wchar_t line[320];
-    swprintf_s(line, L"%s  -  %llu s, %.1f MB, %zuV+%zuA", clip.filename().wstring().c_str(),
+    const auto game = games.find(clip.filename().wstring());
+    wchar_t line[400];
+    swprintf_s(line, L"%s   %s   %llu s, %.1f MB, %zuV+%zuA",
+               clip.filename().wstring().c_str(),
+               game == games.end() ? L"" : game->second.c_str(),
                static_cast<unsigned long long>(report.duration_ns / 1'000'000'000ULL), size_mb,
                report.video_track_count, report.audio_track_count);
     SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line));
@@ -276,19 +400,43 @@ void export_selected(const HWND window) {
                          : L"Export failed: " + widen(result.detail));
 }
 
+// Reads a seconds value from an edit box, returning nullopt when it is blank or not a number.
+[[nodiscard]] std::optional<double> read_seconds(const HWND window, const int id) {
+  const std::wstring text = read_text(GetDlgItem(window, id));
+  if (text.empty()) {
+    return std::nullopt;
+  }
+  wchar_t* end = nullptr;
+  const double value = std::wcstod(text.c_str(), &end);
+  if (end == text.c_str() || value < 0) {
+    return std::nullopt;
+  }
+  return value;
+}
+
 void trim_selected(const HWND window) {
   std::filesystem::path clip;
   if (!selected_clip(window, clip)) {
     return;
   }
   const auto report = media::validate_matroska_segment(clip);
-  const auto half = std::chrono::nanoseconds{static_cast<std::int64_t>(report.duration_ns) / 2};
+  const auto full = std::chrono::nanoseconds{static_cast<std::int64_t>(report.duration_ns)};
+  const auto seconds_to_ns = [](const double seconds) {
+    return std::chrono::nanoseconds{static_cast<std::int64_t>(seconds * 1'000'000'000.0)};
+  };
+  const auto start = read_seconds(window, id_trim_in).value_or(0.0);
+  const auto end_seconds = read_seconds(window, id_trim_out);
+  const auto trim_out = end_seconds.has_value() ? seconds_to_ns(*end_seconds) : full;
+  if (seconds_to_ns(start) >= trim_out) {
+    set_status(window, L"The trim start must come before the end.");
+    return;
+  }
+
   auto output = clip;
   output.replace_filename(clip.stem().wstring() + L"-trim.mkv");
-  set_status(window, L"Trimming to the second half...");
+  set_status(window, L"Trimming...");
   const auto result = media::trim_clip(
-      {.input = clip, .output = output, .trim_in = half,
-       .trim_out = std::chrono::nanoseconds{static_cast<std::int64_t>(report.duration_ns)}});
+      {.input = clip, .output = output, .trim_in = seconds_to_ns(start), .trim_out = trim_out});
   set_status(window, result.succeeded ? L"Trimmed to " + output.filename().wstring()
                                       : L"Trim failed: " + widen(result.detail));
   refresh_library(window);
@@ -402,17 +550,37 @@ void delete_selected(const HWND window) {
 }
 
 void build_library_controls(const HWND window) {
-  make_control(window, L"LISTBOX", L"", LBS_NOTIFY | WS_VSCROLL | WS_BORDER, 16, 16, 420, 300,
+  ensure_font(window);
+  make_control(window, L"LISTBOX", L"", LBS_NOTIFY | WS_VSCROLL | WS_BORDER, 16, 16, 460, 320,
                id_list);
-  make_control(window, L"STATIC", L"", SS_BITMAP | SS_CENTERIMAGE | WS_BORDER, 448, 16, 240, 140,
+  make_control(window, L"STATIC", L"", SS_BITMAP | SS_CENTERIMAGE | WS_BORDER, 492, 16, 260, 146,
                id_preview);
-  make_control(window, L"BUTTON", L"Play", BS_PUSHBUTTON, 448, 166, 116, 30, id_play);
-  make_control(window, L"BUTTON", L"Export MP4", BS_PUSHBUTTON, 572, 166, 116, 30, id_export);
-  make_control(window, L"BUTTON", L"Trim Half", BS_PUSHBUTTON, 448, 204, 116, 30, id_trim);
-  make_control(window, L"BUTTON", L"Delete", BS_PUSHBUTTON, 572, 204, 116, 30, id_delete);
-  make_control(window, L"BUTTON", L"Refresh", BS_PUSHBUTTON, 448, 242, 116, 30, id_refresh);
-  make_control(window, L"BUTTON", L"Open Folder", BS_PUSHBUTTON, 572, 242, 116, 30, id_open_folder);
-  make_control(window, L"STATIC", L"", SS_LEFTNOWORDWRAP, 16, 324, 672, 22, id_status);
+
+  int y = 172;
+  make_control(window, L"BUTTON", L"Play", BS_PUSHBUTTON, 492, y, 126, 30, id_play);
+  make_control(window, L"BUTTON", L"Export MP4", BS_PUSHBUTTON, 626, y, 126, 30, id_export);
+  y += 36;
+  make_control(window, L"BUTTON", L"Refresh", BS_PUSHBUTTON, 492, y, 126, 30, id_refresh);
+  make_control(window, L"BUTTON", L"Delete", BS_PUSHBUTTON, 626, y, 126, 30, id_delete);
+  y += 36;
+  make_control(window, L"BUTTON", L"Open Folder", BS_PUSHBUTTON, 492, y, 260, 30, id_open_folder);
+  y += 42;
+
+  // Real trim points, rather than the previous hard-coded "keep the second half".
+  make_label(window, L"Trim from", 492, y, 80);
+  make_control(window, L"EDIT", L"0", 0, 576, y, 60, 26, id_trim_in);
+  make_label(window, L"to", 644, y, 24);
+  make_control(window, L"EDIT", L"", 0, 668, y, 60, 26, id_trim_out);
+  y += 32;
+  make_label(window, L"seconds; blank end means to the end", 492, y, 260);
+  y += 30;
+  make_control(window, L"BUTTON", L"Trim to New Clip", BS_PUSHBUTTON, 492, y, 260, 30, id_trim);
+  y += 30;
+
+  // The status line sits below whichever column is taller, so it never overlaps the controls.
+  const int status_y = std::max(y, 16 + 320) + 16;
+  make_control(window, L"STATIC", L"", SS_LEFTNOWORDWRAP, 16, status_y, 736, 24, id_status);
+  size_panel_to_content(window, 768, status_y + 24 + 16);
   refresh_library(window);
 }
 
@@ -486,7 +654,6 @@ void register_class_once(const wchar_t* name, const WNDPROC procedure, const HIN
 void show_singleton(HWND& handle, const wchar_t* class_name, const wchar_t* title,
                     const WNDPROC procedure, const int width, const int height,
                     const HINSTANCE instance) {
-  ensure_font();
   if (handle != nullptr) {
     ShowWindow(handle, SW_SHOWNORMAL);
     SetForegroundWindow(handle);

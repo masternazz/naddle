@@ -94,6 +94,9 @@ struct AppState {
   bool tray_added{};
   bool exiting{};
   bool diagnostic{};
+  // Client size the scaled layout needs; the window is grown to at least this.
+  int required_client_width{};
+  int required_client_height{};
   UINT taskbar_created{};
   naddle::ui::RecorderController controller;
   naddle::ui::DesktopViewModel model = naddle::ui::build_desktop_view_model({});
@@ -134,6 +137,11 @@ void update_font_and_layout(AppState& state) {
   MoveWindow(state.action_buttons[1], margin + wide_button + gap, first_row, wide_button,
              button_height, TRUE);
   const int second_row = first_row + button_height + gap;
+
+  // The window must be sized from the scaled layout. Creating it at a fixed pixel size left the
+  // action buttons below the bottom edge on high-DPI displays, making them unreachable.
+  state.required_client_width = MulDiv(560, static_cast<int>(dpi), 96) + margin * 2;
+  state.required_client_height = second_row + button_height + margin;
   const int clip_button = (content_width - gap * 2) / 3;
   for (int index = 0; index < 3; ++index) {
     MoveWindow(state.action_buttons[static_cast<std::size_t>(index + 2)],
@@ -147,6 +155,32 @@ void update_font_and_layout(AppState& state) {
   apply_font(state.detail_label);
   for (const HWND button : state.action_buttons) {
     apply_font(button);
+  }
+}
+
+// Converts the layout's required client size into a window size, accounting for the frame and the
+// menu bar at the current DPI.
+[[nodiscard]] SIZE required_window_size(const AppState& state) {
+  const UINT dpi = GetDpiForWindow(state.window);
+  RECT rect{0, 0, state.required_client_width, state.required_client_height};
+  AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, TRUE, 0, dpi);
+  return SIZE{rect.right - rect.left, rect.bottom - rect.top};
+}
+
+// Grows the window when the scaled layout needs more room than it currently has. It never shrinks
+// a window the user has enlarged.
+void grow_window_to_fit(const AppState& state) {
+  if (state.required_client_width == 0 || state.required_client_height == 0) {
+    return;
+  }
+  const SIZE needed = required_window_size(state);
+  RECT current{};
+  GetWindowRect(state.window, &current);
+  const int width = std::max<int>(current.right - current.left, needed.cx);
+  const int height = std::max<int>(current.bottom - current.top, needed.cy);
+  if (width != current.right - current.left || height != current.bottom - current.top) {
+    SetWindowPos(state.window, nullptr, 0, 0, width, height,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
   }
 }
 
@@ -321,9 +355,19 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
       SetMenu(window, state->menu_bar);
       apply_window_theme(window);
       update_font_and_layout(*state);
+      grow_window_to_fit(*state);
       update_view(*state);
       return 0;
     }
+    case WM_GETMINMAXINFO:
+      // Stops the window being resized smaller than its controls, which would hide them again.
+      if (state != nullptr && state->required_client_width != 0) {
+        const SIZE needed = required_window_size(*state);
+        auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+        info->ptMinTrackSize.x = needed.cx;
+        info->ptMinTrackSize.y = needed.cy;
+      }
+      return 0;
     case WM_SIZE:
       if (state != nullptr) {
         update_font_and_layout(*state);
@@ -336,6 +380,7 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
                      suggested->right - suggested->left, suggested->bottom - suggested->top,
                      SWP_NOACTIVATE | SWP_NOZORDER);
         update_font_and_layout(*state);
+        grow_window_to_fit(*state);
       }
       return 0;
     case WM_SETTINGCHANGE:
