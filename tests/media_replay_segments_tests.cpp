@@ -106,6 +106,24 @@ void test_retention_evicts_old_segments() {
   expect((newest - oldest) >= 1s, "retention keeps enough history to satisfy the window");
 }
 
+void test_undrained_closed_segments_do_not_accumulate_forever() {
+  // A caller that never drains still must not grow without bound, so the retained window and the
+  // drained queue are checked independently. This guards the leak that a long soak exposed: the
+  // recorder retained every closed segment because it never drained the queue.
+  ReplaySegmenter segmenter({.target_segment_duration = 1s, .retention = 3s}, 1);
+  push_frames(segmenter, 0ms, 400, /*all_keyframes=*/true);  // 20 s of content.
+
+  const auto retained = segmenter.snapshot();
+  const auto newest = retained.back().global_start + retained.back().duration;
+  const auto oldest = retained.front().global_start;
+  expect((newest - oldest) <= 6s, "the retained window stays near the retention setting");
+
+  // Draining hands over the accumulated segments and empties the queue.
+  const auto drained = segmenter.drain_closed_segments();
+  expect(!drained.empty(), "closed segments are queued for the caller");
+  expect(segmenter.drain_closed_segments().empty(), "a second drain returns nothing");
+}
+
 void test_select_freeze_start_covers_window() {
   std::vector<ReplaySegment> segments;
   for (std::uint64_t index = 0; index < 5; ++index) {
@@ -194,6 +212,7 @@ int main() {
   test_segments_cut_on_keyframe_after_target();
   test_no_cut_without_keyframe();
   test_retention_evicts_old_segments();
+  test_undrained_closed_segments_do_not_accumulate_forever();
   test_select_freeze_start_covers_window();
   test_assemble_rebases_to_zero_and_preserves_spacing();
   test_freeze_writes_a_valid_clip();

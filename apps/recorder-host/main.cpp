@@ -12,7 +12,9 @@
 #include <iostream>
 #include <mutex>
 #include <naddle/config/configuration_store.hpp>
+#include <naddle/config/profiles.hpp>
 #include <naddle/config/settings.hpp>
+#include <naddle/game/foreground.hpp>
 #include <naddle/input/hotkey.hpp>
 #include <naddle/input/hotkey_manager.hpp>
 #include <naddle/library/catalog.hpp>
@@ -193,7 +195,6 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         settings_source_(configuration_.settings),
         coordinator_(*this),
         dispatcher_(coordinator_, settings_source_),
-        recorder_(recorder_options(configuration_.settings)),
         clips_directory_(clips_directory()) {}
 
   [[nodiscard]] bool start() {
@@ -239,7 +240,9 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     }
     server_.stop();
     shutdown_worker();
-    recorder_.stop();
+    if (recorder_ != nullptr) {
+      recorder_->stop();
+    }
   }
 
   [[nodiscard]] std::filesystem::path clips_directory_path() const { return clips_directory_; }
@@ -293,6 +296,11 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     }
   }
 
+  // Stats are read from several places, including while the pipeline is stopped.
+  [[nodiscard]] naddle::recording::ReplayRecorderStats recorder_stats() const {
+    return recorder_ != nullptr ? recorder_->stats() : naddle::recording::ReplayRecorderStats{};
+  }
+
   [[nodiscard]] naddle::recorder::ActivePipelineSummary summary_for(
       const naddle::recorder::RecorderConfiguration& configuration) {
     naddle::recorder::ActivePipelineSummary summary{
@@ -301,7 +309,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         .audio = configuration.audio,
         .encoder = configuration.encoder,
     };
-    const auto stats = recorder_.stats();
+    const auto stats = recorder_stats();
     summary.encoder.name = stats.encoder_name;
     summary.encoder.width = stats.width;
     summary.encoder.height = stats.height;
@@ -314,11 +322,30 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     return summary;
   }
 
+  // Chooses the settings for this pipeline: the defaults, or a per-game profile when one matches
+  // the executable currently in the foreground.
+  [[nodiscard]] naddle::AppSettings settings_for_this_run() {
+    const auto inspection = naddle::game::inspect_foreground_application();
+    const std::filesystem::path executable =
+        inspection.application.has_value() ? inspection.application->executable_path
+                                           : std::filesystem::path{};
+    const auto effective = naddle::config::resolve_effective_settings(
+        configuration_.settings, configuration_.profiles, executable);
+    if (effective.profile_index.has_value()) {
+      std::cout << "profile: " << configuration_.profiles[*effective.profile_index].name
+                << " (matched " << executable.filename().string() << ")\n";
+    }
+    return effective.settings;
+  }
+
   void run_start(const naddle::recorder::RecorderConfiguration& configuration) {
-    const bool ok = recorder_.start();
+    // Rebuild the recorder so the matching profile's capture settings take effect.
+    recorder_ = std::make_unique<naddle::recording::ReplayRecorder>(
+        recorder_options(settings_for_this_run()));
+    const bool ok = recorder_->start();
     std::scoped_lock lock(state_mutex_);
     if (ok) {
-      const auto stats = recorder_.stats();
+      const auto stats = recorder_->stats();
       std::cout << "pipeline started: capture " << stats.capture_width << 'x'
                 << stats.capture_height << " -> encode " << stats.width << 'x' << stats.height
                 << " on " << stats.encoder_name << " ("
@@ -326,15 +353,17 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
                 << stats.audio_track_count << " audio track(s)\n";
       static_cast<void>(coordinator_.pipeline_started(summary_for(configuration)));
     } else {
-      std::cout << "pipeline failed: " << recorder_.last_error() << '\n';
+      std::cout << "pipeline failed: " << recorder_->last_error() << '\n';
       static_cast<void>(coordinator_.report_fault(naddle::recorder::RecorderSubsystem::Capture,
                                                   false, "Capture failed to start",
-                                                  recorder_.last_error()));
+                                                  recorder_->last_error()));
     }
   }
 
   void run_stop() {
-    recorder_.stop();
+    if (recorder_ != nullptr) {
+      recorder_->stop();
+    }
     std::scoped_lock lock(state_mutex_);
     std::cout << "pipeline stopped\n";
     static_cast<void>(coordinator_.pipeline_stopped());
@@ -343,7 +372,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   // Clips are named for the application that was in the foreground, so the library reads like a
   // list of sessions rather than numbered files.
   [[nodiscard]] std::string clip_basename(const naddle::recorder::FinalizationJob& job) const {
-    std::string label = recorder_.stats().active_application;
+    std::string label = recorder_stats().active_application;
     std::string sanitized;
     for (const char character : label) {
       const bool safe = (character >= 'a' && character <= 'z') ||
@@ -377,7 +406,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   void run_finalize(const naddle::recorder::FinalizationJob& job) {
     const auto path = unique_clip_path(clip_basename(job));
     const auto result =
-        recorder_.freeze_last(std::chrono::seconds{job.duration_seconds}, path);
+        recorder_->freeze_last(std::chrono::seconds{job.duration_seconds}, path);
     if (result.succeeded) {
       catalog_saved_clip(path, result.clip_duration);
     }
@@ -406,7 +435,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     if (error) {
       return;
     }
-    const auto stats = recorder_.stats();
+    const auto stats = recorder_stats();
     const std::string game =
         stats.active_application.empty() ? std::string("Unknown") : stats.active_application;
     const auto stamp = now_timestamp();
@@ -486,7 +515,8 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   HostSettingsSource settings_source_;
   naddle::recorder::RecorderCoordinator coordinator_;
   naddle::runtime::RecorderRuntimeDispatcher dispatcher_;
-  naddle::recording::ReplayRecorder recorder_;
+  // Rebuilt on every pipeline start so a per-game profile can change capture settings.
+  std::unique_ptr<naddle::recording::ReplayRecorder> recorder_;
   naddle::service::RecorderPipeServer server_;
   std::unique_ptr<naddle::input::HotkeyManager> hotkeys_;
   std::filesystem::path clips_directory_;

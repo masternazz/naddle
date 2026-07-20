@@ -340,6 +340,10 @@ class ReplayRecorder::Impl final {
       static_cast<void>(
           segmenter_.push(unit.timestamp, unit.duration, unit.keyframe, unit.annex_b));
     }
+    // The segmenter queues every closed segment for a caller that wants to flush it to disk. This
+    // recorder serves clips from the retained in-memory window instead, so the queue must be
+    // drained or it grows without bound for as long as recording continues.
+    static_cast<void>(segmenter_.drain_closed_segments());
   }
 
   // Encodes one frame at a paced timestamp and folds any encoder output into the segmenter.
