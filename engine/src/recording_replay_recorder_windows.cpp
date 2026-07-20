@@ -206,6 +206,8 @@ class ReplayRecorder::Impl final {
     stats.running = running_.load();
     stats.width = width_;
     stats.height = height_;
+    stats.capture_width = capture_width_;
+    stats.capture_height = capture_height_;
     stats.encoded_frames = encoded_frames_;
     stats.retained_segments = segmenter_.snapshot().size();
     stats.encoder_name = encoder_name_;
@@ -248,8 +250,13 @@ class ReplayRecorder::Impl final {
     if (!first_frame_.has_value()) {
       return set_error("No frame arrived from Windows Graphics Capture: " + source_->last_error());
     }
-    width_ = even_floor(first_frame_->width);
-    height_ = even_floor(first_frame_->height);
+    capture_width_ = even_floor(first_frame_->width);
+    capture_height_ = even_floor(first_frame_->height);
+    // Capture stays native; the encoder's video processor scales down to the configured ceiling.
+    const auto encode = fit_encode_dimensions(capture_width_, capture_height_,
+                                              options_.maximum_width, options_.maximum_height);
+    width_ = encode.width;
+    height_ = encode.height;
     video_epoch_ = std::chrono::nanoseconds{first_frame_->monotonic_timestamp_nanoseconds};
     return true;
   }
@@ -574,6 +581,8 @@ class ReplayRecorder::Impl final {
   std::chrono::nanoseconds video_epoch_{};
   std::uint32_t width_{};
   std::uint32_t height_{};
+  std::uint32_t capture_width_{};
+  std::uint32_t capture_height_{};
   std::uint64_t encoded_frames_{};
   std::string encoder_name_;
   bool hardware_encoder_{};

@@ -70,6 +70,22 @@ class Report final {
   return text;
 }
 
+// Windows 11 still reports "Windows 10" in ProductName, so the build number decides the name. A
+// diagnostic report that names the wrong OS sends whoever reads it down the wrong path.
+[[nodiscard]] std::string windows_description() {
+  const std::string product = registry_string(L"ProductName");
+  const std::string build_text = registry_string(L"CurrentBuild");
+  const std::string display = registry_string(L"DisplayVersion");
+
+  std::string name = product;
+  const int build = std::atoi(build_text.c_str());
+  if (build >= 22'000 && product.find("Windows 10") != std::string::npos) {
+    name = product;
+    name.replace(name.find("Windows 10"), std::string_view("Windows 10").size(), "Windows 11");
+  }
+  return name + " build " + build_text + " (" + display + ")";
+}
+
 [[nodiscard]] std::filesystem::path report_directory() {
   std::filesystem::path directory;
   wchar_t* profile = nullptr;
@@ -129,7 +145,8 @@ void write_capabilities(Report& report, const naddle::SystemCapabilities& capabi
     return false;
   }
   const auto started = recorder.stats();
-  report << "  capture: " << started.width << 'x' << started.height << '\n'
+  report << "  capture: " << started.capture_width << 'x' << started.capture_height
+         << "  ->  encode: " << started.width << 'x' << started.height << '\n'
          << "  encoder: " << started.encoder_name << " ("
          << (started.hardware_encoder ? "hardware" : "software") << ")\n"
          << "  audio sources: " << started.audio_track_count << '\n';
@@ -191,9 +208,7 @@ int main(const int argument_count, const char* const* arguments) {
   report << "Naddle compatibility report\n"
          << "===========================\n"
          << "Naddle version: " << naddle::version << '\n'
-         << "Windows: " << registry_string(L"ProductName") << " build "
-         << registry_string(L"CurrentBuild") << " (" << registry_string(L"DisplayVersion")
-         << ")\n\n";
+         << "Windows: " << windows_description() << "\n\n";
 
   const auto capabilities = naddle::scan_system_capabilities();
   write_capabilities(report, capabilities);

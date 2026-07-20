@@ -62,6 +62,13 @@ namespace {
 }
 
 void print_settings(const naddle::AppSettings& settings) {
+  std::cout << "video.resolution    ";
+  if (settings.video.width == 0 || settings.video.height == 0) {
+    std::cout << "native (record at the display's own resolution)\n";
+  } else {
+    std::cout << settings.video.width << 'x' << settings.video.height
+              << " (ceiling; capture is scaled down to fit)\n";
+  }
   std::cout << "video.fps           " << settings.video.frames_per_second << '\n'
             << "video.bitrate       " << settings.video.bitrate_bits_per_second << " bps\n"
             << "video.encoder       " << encoder_name(settings.video.encoder) << '\n'
@@ -83,7 +90,25 @@ void print_settings(const naddle::AppSettings& settings) {
 // Applies one key=value assignment. Returns false with a message on an unknown key or bad value.
 [[nodiscard]] bool assign(naddle::AppSettings& settings, const std::string_view key,
                           const std::string_view value, std::string& error) {
-  if (key == "video.fps") {
+  if (key == "video.resolution") {
+    // "native" clears the ceiling; otherwise WIDTHxHEIGHT caps the encoded size.
+    if (value == "native" || value == "0") {
+      settings.video.width = 0;
+      settings.video.height = 0;
+      return true;
+    }
+    const auto separator = value.find('x');
+    if (separator != std::string_view::npos) {
+      const auto width = parse_uint(value.substr(0, separator));
+      const auto height = parse_uint(value.substr(separator + 1));
+      if (width.has_value() && height.has_value() && *width >= 2 && *height >= 2) {
+        settings.video.width = *width;
+        settings.video.height = *height;
+        return true;
+      }
+    }
+    error = "video.resolution expects WIDTHxHEIGHT, for example 1920x1080, or native";
+  } else if (key == "video.fps") {
     if (const auto parsed = parse_uint(value)) {
       settings.video.frames_per_second = *parsed;
       return true;
@@ -136,7 +161,7 @@ void print_usage() {
             << "  naddle-settings show\n"
             << "  naddle-settings set <key> <value> [<key> <value> ...]\n"
             << "  naddle-settings reset\n\n"
-            << "keys: video.fps, video.bitrate, video.encoder, audio.system,\n"
+            << "keys: video.resolution, video.fps, video.bitrate, video.encoder, audio.system,\n"
             << "      audio.microphone, audio.voice_process, replay.segment_secs\n\n"
             << "audio.voice_process takes an executable name such as Discord.exe, or none.\n";
 }

@@ -142,6 +142,9 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
                          .retention = std::chrono::seconds{retention_seconds}},
       .frames_per_second = std::max<std::uint32_t>(settings.video.frames_per_second, 1),
       .bitrate = std::max<std::uint32_t>(settings.video.bitrate_bits_per_second, 1'000'000),
+      // The configured resolution is a ceiling: capture stays native and the encoder scales down.
+      .maximum_width = settings.video.width,
+      .maximum_height = settings.video.height,
       .capture_system_audio = settings.audio.game_track || settings.audio.compatibility_mix,
       .capture_microphone = settings.audio.microphone_track,
       .voice_chat_process =
@@ -316,9 +319,11 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     std::scoped_lock lock(state_mutex_);
     if (ok) {
       const auto stats = recorder_.stats();
-      std::cout << "pipeline started: " << stats.width << 'x' << stats.height << " on "
-                << stats.encoder_name << " (" << (stats.hardware_encoder ? "hardware" : "software")
-                << "), " << stats.audio_track_count << " audio track(s)\n";
+      std::cout << "pipeline started: capture " << stats.capture_width << 'x'
+                << stats.capture_height << " -> encode " << stats.width << 'x' << stats.height
+                << " on " << stats.encoder_name << " ("
+                << (stats.hardware_encoder ? "hardware" : "software") << "), "
+                << stats.audio_track_count << " audio track(s)\n";
       static_cast<void>(coordinator_.pipeline_started(summary_for(configuration)));
     } else {
       std::cout << "pipeline failed: " << recorder_.last_error() << '\n';

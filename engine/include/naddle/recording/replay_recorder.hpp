@@ -11,10 +11,27 @@
 
 namespace naddle::recording {
 
+struct EncodeDimensions {
+  std::uint32_t width{};
+  std::uint32_t height{};
+};
+
+// Fits a captured frame inside a maximum encode size, preserving aspect ratio and never upscaling.
+// A zero maximum means "encode at the captured size". Results are always even, because NV12 requires
+// it. This is what makes a configured or recommended resolution act as a ceiling: a 4K display with
+// a 1080p profile encodes 1080p, while a 1080p display with a 1440p profile stays at 1080p.
+[[nodiscard]] EncodeDimensions fit_encode_dimensions(std::uint32_t source_width,
+                                                     std::uint32_t source_height,
+                                                     std::uint32_t maximum_width,
+                                                     std::uint32_t maximum_height);
+
 struct ReplayRecorderOptions {
   media::ReplaySegmentConfig segment_config{};
   std::uint32_t frames_per_second{60};
   std::uint32_t bitrate{12'000'000};
+  // Encode-size ceiling. Zero on either axis records at the captured resolution.
+  std::uint32_t maximum_width{};
+  std::uint32_t maximum_height{};
   bool capture_system_audio{true};
   bool capture_microphone{true};
   // Executable name of a voice-chat app, for example "Discord.exe". When it is running, its audio
@@ -26,8 +43,11 @@ struct ReplayRecorderOptions {
 
 struct ReplayRecorderStats {
   bool running{};
+  // Encoded output size, which can be smaller than the captured size when a ceiling applies.
   std::uint32_t width{};
   std::uint32_t height{};
+  std::uint32_t capture_width{};
+  std::uint32_t capture_height{};
   std::uint64_t encoded_frames{};
   std::size_t retained_segments{};
   std::size_t audio_track_count{};
