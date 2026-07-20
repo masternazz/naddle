@@ -4,6 +4,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
@@ -11,6 +12,7 @@
 #include <naddle/config/configuration_codec.hpp>
 #include <naddle/config/configuration_store.hpp>
 #include <naddle/config/settings.hpp>
+#include <naddle/system/capabilities.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -156,6 +158,35 @@ void print_settings(const naddle::AppSettings& settings) {
   return false;
 }
 
+// Reports settings the detected hardware cannot honour, so a silent fallback at record time becomes
+// an explicit warning at configuration time.
+void warn_about_hardware(const naddle::AppSettings& settings) {
+  if (settings.video.encoder == naddle::EncoderPreference::automatic ||
+      settings.video.encoder == naddle::EncoderPreference::cpu) {
+    return;
+  }
+  const auto capabilities = naddle::scan_system_capabilities();
+  const std::string_view wanted = naddle::to_string(settings.video.encoder);
+
+  // Encoder names are vendor-branded, so match the vendor of an adapter that reports encoders.
+  const bool vendor_present =
+      std::ranges::any_of(capabilities.graphics_adapters, [&](const naddle::GraphicsAdapter& a) {
+        std::string vendor = a.vendor;
+        std::ranges::transform(vendor, vendor.begin(),
+                               [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return vendor.find(wanted) != std::string::npos;
+      });
+  if (!vendor_present) {
+    std::cout << "\nwarning: this machine has no " << wanted
+              << " adapter, so recording will fall back to another encoder.\n"
+              << "         adapters detected:";
+    for (const auto& adapter : capabilities.graphics_adapters) {
+      std::cout << ' ' << adapter.vendor;
+    }
+    std::cout << "\n         use 'automatic' to let Naddle choose.\n";
+  }
+}
+
 void print_usage() {
   std::cout << "Naddle settings\n"
             << "  naddle-settings show\n"
@@ -226,5 +257,6 @@ int main(const int argument_count, const char* const* arguments) {
   }
   std::cout << "saved. restart the recorder host for changes to take effect.\n\n";
   print_settings(document.settings);
+  warn_about_hardware(document.settings);
   return EXIT_SUCCESS;
 }
