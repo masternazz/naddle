@@ -21,6 +21,8 @@
 #include <naddle/recording/replay_recorder.hpp>
 #include <naddle/runtime/command_dispatcher.hpp>
 #include <naddle/service/ipc.hpp>
+#include <naddle/system/capabilities.hpp>
+#include <naddle/system/recommendation.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -69,11 +71,53 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
   return naddle_directory() / "config.naddle";
 }
 
-// Loads the persisted configuration, always returning a usable document: a missing or corrupt file
-// yields validated defaults so the host can still run.
+// Probes the machine and writes a conservative profile matched to its GPU, encoders, and free disk
+// space. This runs once, when no configuration exists yet, so a fresh install records sensibly
+// without the user configuring anything.
+[[nodiscard]] naddle::config::ConfigurationDocument run_first_run_setup() {
+  const auto capabilities = naddle::scan_system_capabilities();
+
+  ULARGE_INTEGER free_bytes{};
+  const bool storage_known =
+      GetDiskFreeSpaceExW(naddle_directory().wstring().c_str(), &free_bytes, nullptr, nullptr) !=
+      FALSE;
+
+  const auto profile = naddle::recommend_first_run_profile(naddle::RecommendationInput{
+      .capabilities = capabilities,
+      .source_width = static_cast<std::uint32_t>(GetSystemMetrics(SM_CXSCREEN)),
+      .source_height = static_cast<std::uint32_t>(GetSystemMetrics(SM_CYSCREEN)),
+      .storage_capacity_known = storage_known,
+      .storage_bytes_available = storage_known ? free_bytes.QuadPart : 0,
+      .storage_directory = naddle_directory() / "clips",
+  });
+
+  std::cout << "first run: probing this machine\n"
+            << "  recording supported: " << (profile.recorder_supported ? "yes" : "no") << '\n'
+            << "  recommended: " << profile.settings.video.width << 'x'
+            << profile.settings.video.height << " at " << profile.settings.video.frames_per_second
+            << " fps, " << profile.settings.video.bitrate_bits_per_second / 1'000'000
+            << " Mbps, encoder " << naddle::to_string(profile.settings.video.encoder) << '\n';
+  for (const std::string& note : profile.notes) {
+    std::cout << "  note: " << note << '\n';
+  }
+
+  naddle::config::ConfigurationDocument document;
+  document.settings = profile.settings;
+  const naddle::config::ConfigurationStore store(configuration_path());
+  if (!store.save(document).saved) {
+    std::cout << "  the recommended profile could not be saved; using it for this run only\n";
+  }
+  return document;
+}
+
+// Loads the persisted configuration, always returning a usable document: a missing file triggers
+// first-run setup, and a corrupt one falls back to validated defaults so the host can still run.
 [[nodiscard]] naddle::config::ConfigurationDocument load_configuration() {
   const naddle::config::ConfigurationStore store(configuration_path());
   const auto result = store.load();
+  if (result.disposition == naddle::config::ConfigurationLoadDisposition::missing_defaults) {
+    return run_first_run_setup();
+  }
   if (result.can_apply()) {
     return result.document;
   }
