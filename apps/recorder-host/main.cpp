@@ -10,6 +10,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <mutex>
 #include <naddle/config/configuration_store.hpp>
@@ -54,6 +55,8 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
         .change = naddle::recorder::SettingsChange::RestartRequired,
     };
   }
+
+  void replace(naddle::AppSettings settings) { settings_ = std::move(settings); }
 
  private:
   naddle::AppSettings settings_;
@@ -383,6 +386,70 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     return status;
   }
 
+  // Tray actions use the same serialized dispatcher as IPC and hotkeys. This keeps the small
+  // always-on shell independent of Studio while preserving the recorder's normal lifecycle.
+  [[nodiscard]] bool save_default_clip() {
+    std::scoped_lock lock(state_mutex_);
+    const auto durations = configuration_.settings.replay.clip_durations_seconds;
+    const std::uint32_t seconds = durations.empty() ? 30 : durations.front();
+    const auto response = dispatcher_.dispatch(
+        naddle::service::make_save_clip(next_id(), seconds * 1'000U));
+    const auto result = naddle::service::parse_command_result(response);
+    return result.has_value() && result->code == naddle::service::CommandCode::success;
+  }
+
+  [[nodiscard]] bool toggle_manual_pause() {
+    std::scoped_lock lock(state_mutex_);
+    manual_paused_ = !manual_paused_;
+    enqueue({.kind = ActionKind::privacy,
+             .privacy_mode = manual_paused_ ? naddle::recording::ReplayPrivacyMode::pause_all
+                                            : naddle::recording::ReplayPrivacyMode::live});
+    return manual_paused_;
+  }
+
+  [[nodiscard]] bool toggle_microphone() {
+    return update_settings([](naddle::AppSettings& settings) {
+      settings.audio.microphone_track = !settings.audio.microphone_track;
+    });
+  }
+
+  [[nodiscard]] bool select_profile(const naddle::ResourceProfile profile) {
+    return update_settings([profile](naddle::AppSettings& settings) {
+      settings.resource_profile = profile;
+    });
+  }
+
+  [[nodiscard]] bool cycle_focus_privacy() {
+    return update_settings([](naddle::AppSettings& settings) {
+      switch (settings.focus_privacy_mode) {
+        case naddle::FocusPrivacyMode::black_video_keep_microphone:
+          settings.focus_privacy_mode = naddle::FocusPrivacyMode::pause_capture;
+          break;
+        case naddle::FocusPrivacyMode::pause_capture:
+          settings.focus_privacy_mode = naddle::FocusPrivacyMode::continue_capture;
+          break;
+        case naddle::FocusPrivacyMode::continue_capture:
+          settings.focus_privacy_mode = naddle::FocusPrivacyMode::black_video_keep_microphone;
+          break;
+      }
+    });
+  }
+
+  [[nodiscard]] bool microphone_enabled() const {
+    std::scoped_lock lock(state_mutex_);
+    return configuration_.settings.audio.microphone_track;
+  }
+
+  [[nodiscard]] naddle::ResourceProfile selected_profile() const {
+    std::scoped_lock lock(state_mutex_);
+    return configuration_.settings.resource_profile;
+  }
+
+  [[nodiscard]] naddle::FocusPrivacyMode focus_privacy_mode() const {
+    std::scoped_lock lock(state_mutex_);
+    return configuration_.settings.focus_privacy_mode;
+  }
+
   // RecorderPorts: these run under state_mutex_ on the dispatch thread and only enqueue work.
   void start_pipeline(const naddle::recorder::RecorderConfiguration& configuration) noexcept override {
     enqueue({.kind = ActionKind::start, .configuration = configuration});
@@ -408,6 +475,29 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   };
 
   [[nodiscard]] std::uint64_t next_id() { return next_request_id_++; }
+
+  [[nodiscard]] naddle::config::ConfigurationDocument configuration_snapshot() const {
+    std::scoped_lock lock(state_mutex_);
+    return configuration_;
+  }
+
+  // Persist first, then expose a new revision to the runtime. A failed write leaves both the
+  // active capture policy and the next-start policy unchanged.
+  [[nodiscard]] bool update_settings(const std::function<void(naddle::AppSettings&)>& update) {
+    std::scoped_lock lock(state_mutex_);
+    auto candidate = configuration_;
+    update(candidate.settings);
+    if (naddle::has_validation_errors(naddle::validate_settings(candidate.settings)) ||
+        !naddle::config::ConfigurationStore(configuration_path()).save(candidate).saved) {
+      return false;
+    }
+    configuration_ = std::move(candidate);
+    settings_source_.replace(configuration_.settings);
+    const auto response = dispatcher_.dispatch(
+        naddle::service::make_apply_settings(next_id(), next_settings_revision_++));
+    const auto result = naddle::service::parse_command_result(response);
+    return result.has_value() && result->code == naddle::service::CommandCode::success;
+  }
 
   void enqueue(Action action) {
     {
@@ -457,14 +547,15 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   // Chooses the settings for this pipeline: the defaults, or a per-game profile when one matches
   // the executable currently in the foreground.
   [[nodiscard]] naddle::AppSettings settings_for_this_run() {
+    const auto configuration = configuration_snapshot();
     const auto inspection = naddle::game::inspect_foreground_application();
     const std::filesystem::path executable =
         inspection.application.has_value() ? inspection.application->executable_path
                                            : std::filesystem::path{};
     const auto effective = naddle::config::resolve_effective_settings(
-        configuration_.settings, configuration_.profiles, executable);
+        configuration.settings, configuration.profiles, executable);
     if (effective.profile_index.has_value()) {
-      std::cout << "profile: " << configuration_.profiles[*effective.profile_index].name
+      std::cout << "profile: " << configuration.profiles[*effective.profile_index].name
                 << " (matched " << executable.filename().string() << ")\n";
     }
     return effective.settings;
@@ -720,6 +811,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       std::this_thread::sleep_for(500ms);
       const auto now = std::chrono::steady_clock::now();
       const auto inspection = naddle::game::inspect_foreground_application();
+      const auto configuration = configuration_snapshot();
       std::optional<naddle::game::ActiveCaptureTarget> active;
       bool buffering = false;
       {
@@ -728,6 +820,14 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         active = active_capture_target_;
       }
       if (buffering && active.has_value()) {
+        bool manually_paused = false;
+        {
+          std::scoped_lock lock(state_mutex_);
+          manually_paused = manual_paused_;
+        }
+        if (manually_paused) {
+          continue;
+        }
         if (active->mode == naddle::CaptureMode::automatic_game) {
           const auto windows = naddle::capture::enumerate_windows();
           const auto selected = std::ranges::find(windows.sources, active->target_id,
@@ -736,7 +836,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
                             selected->native_handle == inspection.application->native_window_handle;
         }
         const auto policy = naddle::game::decide_capture_policy(
-            configuration_.settings, inspection.application, active);
+            configuration.settings, inspection.application, active);
         switch (policy.action) {
           case naddle::game::CapturePolicyAction::mask_video:
             enqueue({.kind = ActionKind::privacy,
@@ -774,7 +874,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       }
       if (!running) {
         const auto policy = naddle::game::decide_capture_policy(
-            configuration_.settings, std::optional<naddle::game::ForegroundApplication>{*ready},
+            configuration.settings, std::optional<naddle::game::ForegroundApplication>{*ready},
             std::nullopt);
         if (policy.action == naddle::game::CapturePolicyAction::arm) {
           std::scoped_lock lock(state_mutex_);
@@ -785,8 +885,8 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       }
 
       const auto decision = naddle::game::decide_profile_switch({
-          .fallback_settings = configuration_.settings,
-          .profiles = configuration_.profiles,
+          .fallback_settings = configuration.settings,
+          .profiles = configuration.profiles,
           .foreground_executable = ready->executable_path,
           .applied = applied_profile_,
           .now = now,
@@ -798,7 +898,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
 
       const std::string label =
           decision.profile_index.has_value()
-              ? configuration_.profiles[*decision.profile_index].name
+              ? configuration.profiles[*decision.profile_index].name
               : std::string("default settings");
       std::cout << "switching to " << label << " for "
                 << ready->executable_path.filename().string() << "\n";
@@ -845,8 +945,10 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   std::ofstream log_file_;
   naddle::Logger logger_;
 
-  std::mutex state_mutex_;
+  mutable std::mutex state_mutex_;
   std::uint64_t next_request_id_{1};
+  std::uint64_t next_settings_revision_{2};
+  bool manual_paused_{};
 
   std::thread worker_;
   std::thread hotkey_thread_;
@@ -979,6 +1081,252 @@ BOOL WINAPI console_handler(const DWORD signal) {
   return FALSE;
 }
 
+[[nodiscard]] std::wstring host_executable_path();
+
+// The host owns this deliberately small tray shell. It has no Studio view-model, media preview,
+// or catalog dependency: the hidden window exists only to receive shell callbacks and dispatch
+// the handful of recording controls that must remain available while Studio is unloaded.
+class HostTray final {
+ public:
+  explicit HostTray(RecorderHost& host) : host_(host) {}
+
+  [[nodiscard]] bool start() {
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    WNDCLASSEXW window_class{
+        .cbSize = sizeof(window_class),
+        .lpfnWndProc = window_procedure,
+        .hInstance = instance,
+        .lpszClassName = kWindowClass,
+    };
+    if (RegisterClassExW(&window_class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+      return false;
+    }
+    window_ = CreateWindowExW(0, kWindowClass, L"Naddle Recorder Host", 0, 0, 0, 0, 0,
+                              HWND_MESSAGE, nullptr, instance, this);
+    if (window_ == nullptr) {
+      return false;
+    }
+    add_or_update_icon(true);
+    SetTimer(window_, kRefreshTimer, 2'000, nullptr);
+    return true;
+  }
+
+  void stop() {
+    if (window_ == nullptr) {
+      return;
+    }
+    KillTimer(window_, kRefreshTimer);
+    if (icon_added_) {
+      Shell_NotifyIconW(NIM_DELETE, &icon_);
+      icon_added_ = false;
+    }
+    DestroyWindow(window_);
+    window_ = nullptr;
+  }
+
+  void pump(const DWORD timeout_ms) {
+    static_cast<void>(MsgWaitForMultipleObjects(0, nullptr, FALSE, timeout_ms, QS_ALLINPUT));
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+  }
+
+  [[nodiscard]] bool exit_requested() const noexcept { return exit_requested_; }
+
+ private:
+  static constexpr wchar_t kWindowClass[] = L"NaddleRecorderHostTrayWindow";
+  static constexpr UINT kTrayMessage = WM_APP + 41;
+  static constexpr UINT_PTR kRefreshTimer = 1;
+  static constexpr UINT kTrayIconId = 1;
+  static constexpr UINT kSaveClip = 1;
+  static constexpr UINT kPauseResume = 2;
+  static constexpr UINT kProfileLite = 3;
+  static constexpr UINT kProfileFull = 4;
+  static constexpr UINT kToggleMicrophone = 5;
+  static constexpr UINT kCyclePrivacy = 6;
+  static constexpr UINT kOpenStudio = 7;
+  static constexpr UINT kExitHost = 8;
+
+  [[nodiscard]] static const wchar_t* health_label(const naddle::runtime::RecorderHealth health) {
+    switch (health) {
+      case naddle::runtime::RecorderHealth::idle:
+        return L"Waiting for a game";
+      case naddle::runtime::RecorderHealth::buffering:
+        return L"Buffering replay";
+      case naddle::runtime::RecorderHealth::privacy_masking:
+        return L"Privacy masking";
+      case naddle::runtime::RecorderHealth::privacy_paused:
+        return L"Replay paused";
+      case naddle::runtime::RecorderHealth::cpu_encoding:
+        return L"Buffering (CPU encoding)";
+      case naddle::runtime::RecorderHealth::faulted:
+        return L"Recorder needs attention";
+    }
+    return L"Recorder status unknown";
+  }
+
+  [[nodiscard]] std::wstring tooltip() const {
+    const auto status = host_.status();
+    return std::wstring(L"Naddle — ") + health_label(status.health);
+  }
+
+  void add_or_update_icon(const bool adding) {
+    icon_ = {};
+    icon_.cbSize = sizeof(icon_);
+    icon_.hWnd = window_;
+    icon_.uID = kTrayIconId;
+    icon_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    icon_.uCallbackMessage = kTrayMessage;
+    icon_.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));  // IDI_APPLICATION
+    const std::wstring text = tooltip();
+    wcsncpy_s(icon_.szTip, text.c_str(), _TRUNCATE);
+    if (adding) {
+      icon_added_ = Shell_NotifyIconW(NIM_ADD, &icon_) != FALSE;
+      if (icon_added_) {
+        icon_.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &icon_);
+      }
+      return;
+    }
+    if (icon_added_) {
+      Shell_NotifyIconW(NIM_MODIFY, &icon_);
+    }
+  }
+
+  void notify(const wchar_t* title, const wchar_t* text) {
+    if (!icon_added_) {
+      return;
+    }
+    icon_.uFlags = NIF_INFO;
+    icon_.dwInfoFlags = NIIF_INFO;
+    wcsncpy_s(icon_.szInfoTitle, title, _TRUNCATE);
+    wcsncpy_s(icon_.szInfo, text, _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &icon_);
+  }
+
+  void open_studio() {
+    std::filesystem::path executable(host_executable_path());
+    const std::filesystem::path studio = executable.parent_path() / L"naddle-desktop.exe";
+    const auto result = reinterpret_cast<INT_PTR>(
+        ShellExecuteW(nullptr, L"open", studio.c_str(), nullptr, studio.parent_path().c_str(),
+                      SW_SHOWNORMAL));
+    if (result <= 32) {
+      notify(L"Naddle", L"Studio could not be opened. Reinstall or start it from the app folder.");
+    }
+  }
+
+  void execute(const UINT command) {
+    switch (command) {
+      case kSaveClip:
+        notify(L"Naddle", host_.save_default_clip() ? L"Saving the default replay."
+                                                      : L"A replay could not be saved yet.");
+        break;
+      case kPauseResume:
+        notify(L"Naddle", host_.toggle_manual_pause() ? L"Replay capture paused."
+                                                        : L"Replay capture resumed.");
+        break;
+      case kProfileLite:
+        notify(L"Naddle", host_.select_profile(naddle::ResourceProfile::lite)
+                              ? L"Lite profile selected; replay buffer is restarting."
+                              : L"Lite profile could not be saved.");
+        break;
+      case kProfileFull:
+        notify(L"Naddle", host_.select_profile(naddle::ResourceProfile::full)
+                              ? L"Full profile selected; replay buffer is restarting."
+                              : L"Full profile could not be saved.");
+        break;
+      case kToggleMicrophone:
+        notify(L"Naddle", host_.toggle_microphone() ? L"Microphone setting updated."
+                                                      : L"Microphone setting could not be saved.");
+        break;
+      case kCyclePrivacy:
+        notify(L"Naddle", host_.cycle_focus_privacy() ? L"Privacy behavior updated."
+                                                        : L"Privacy behavior could not be saved.");
+        break;
+      case kOpenStudio:
+        open_studio();
+        break;
+      case kExitHost:
+        exit_requested_ = true;
+        break;
+      default:
+        break;
+    }
+    add_or_update_icon(false);
+  }
+
+  void show_menu() {
+    const HMENU menu = CreatePopupMenu();
+    if (menu == nullptr) {
+      return;
+    }
+    AppendMenuW(menu, MF_STRING, kSaveClip, L"Save default replay");
+    AppendMenuW(menu, MF_STRING, kPauseResume, L"Pause / resume replay");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    const bool lite = host_.selected_profile() == naddle::ResourceProfile::lite;
+    AppendMenuW(menu, MF_STRING | (lite ? MF_CHECKED : MF_UNCHECKED), kProfileLite, L"Lite profile");
+    AppendMenuW(menu, MF_STRING | (!lite ? MF_CHECKED : MF_UNCHECKED), kProfileFull, L"Full profile");
+    AppendMenuW(menu, MF_STRING | (host_.microphone_enabled() ? MF_CHECKED : MF_UNCHECKED),
+                kToggleMicrophone, L"Microphone");
+    const auto privacy = host_.focus_privacy_mode();
+    const wchar_t* privacy_label = L"Privacy on focus loss: black video";
+    if (privacy == naddle::FocusPrivacyMode::pause_capture) {
+      privacy_label = L"Privacy on focus loss: pause";
+    } else if (privacy == naddle::FocusPrivacyMode::continue_capture) {
+      privacy_label = L"Privacy on focus loss: continue";
+    }
+    AppendMenuW(menu, MF_STRING, kCyclePrivacy, privacy_label);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kOpenStudio, L"Open Studio");
+    AppendMenuW(menu, MF_STRING, kExitHost, L"Exit recorder");
+
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    SetForegroundWindow(window_);
+    const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                                        cursor.x, cursor.y, 0, window_, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(window_, WM_NULL, 0, 0);
+    if (command != 0) {
+      execute(command);
+    }
+  }
+
+  static LRESULT CALLBACK window_procedure(const HWND window, const UINT message,
+                                            const WPARAM wparam, const LPARAM lparam) {
+    if (message == WM_NCCREATE) {
+      const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+      SetWindowLongPtrW(window, GWLP_USERDATA,
+                        reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+    auto* tray = reinterpret_cast<HostTray*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (tray == nullptr) {
+      return DefWindowProcW(window, message, wparam, lparam);
+    }
+    if (message == kTrayMessage) {
+      const UINT event = LOWORD(lparam);
+      if (event == WM_CONTEXTMENU || event == NIN_SELECT || event == NIN_KEYSELECT ||
+          event == WM_LBUTTONUP) {
+        tray->show_menu();
+      }
+      return 0;
+    }
+    if (message == WM_TIMER && wparam == kRefreshTimer) {
+      tray->add_or_update_icon(false);
+      return 0;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+  }
+
+  RecorderHost& host_;
+  HWND window_{};
+  NOTIFYICONDATAW icon_{};
+  bool icon_added_{};
+  bool exit_requested_{};
+};
+
 }  // namespace
 
 int main(const int argument_count, const char* const* arguments) {
@@ -1029,16 +1377,21 @@ int main(const int argument_count, const char* const* arguments) {
     exit_code = run_self_test(host);
   } else {
     SetConsoleCtrlHandler(console_handler, TRUE);
+    HostTray tray(host);
+    if (!tray.start()) {
+      std::cerr << "The recorder tray icon could not be created; recording will continue.\n";
+    }
     const auto deadline = run_seconds > 0
                               ? std::optional{std::chrono::steady_clock::now() +
                                               std::chrono::seconds{run_seconds}}
                               : std::nullopt;
-    while (!g_interrupted.load()) {
-      std::this_thread::sleep_for(200ms);
+    while (!g_interrupted.load() && !tray.exit_requested()) {
+      tray.pump(200);
       if (deadline.has_value() && std::chrono::steady_clock::now() >= *deadline) {
         break;
       }
     }
+    tray.stop();
   }
 
   std::cout << "shutting down\n";
