@@ -11,7 +11,9 @@ contains no code that opens a network connection. This is not a policy that coul
 be changed by a setting; there is nothing present that could send data even if
 something asked it to.
 
-There are no accounts, no telemetry, no crash-report uploads, and no update checks.
+There are no accounts, no telemetry, no crash-report uploads, and no automatic update checks.
+An explicit user-run update check reads public GitHub Releases metadata only; it does not download
+or install anything without a later, separate user confirmation.
 
 ## Where your data lives
 

@@ -40,7 +40,8 @@ $shipped = @(
   @{ Project = 'apps\desktop';        Name = 'naddle-desktop.exe' },
   @{ Project = 'apps\library-cli';    Name = 'naddle-library.exe' },
   @{ Project = 'apps\settings-cli';   Name = 'naddle-settings.exe' },
-  @{ Project = 'apps\report-cli';     Name = 'naddle-report.exe' }
+  @{ Project = 'apps\report-cli';     Name = 'naddle-report.exe' },
+  @{ Project = 'apps\updater';        Name = 'naddle-updater.exe' }
 )
 
 $missing = @()
@@ -123,6 +124,7 @@ Command line tools
   naddle-library export <clip>          export to a shareable MP4
   naddle-library trim <clip> <in> <out> trim without re-encoding
   naddle-report                         write a compatibility report
+  naddle-updater --check                explicitly check GitHub Releases
 
 Reporting a problem
 -------------------
@@ -138,6 +140,13 @@ Your data
 Naddle has no networking and transmits nothing. Clips, settings, and logs all
 stay in Videos\Naddle under your own account. See PRIVACY.md for detail.
 Run naddle-recorder-host.exe --no-log to turn off local diagnostic logs.
+
+Updates
+-------
+Naddle never checks, downloads, installs, downgrades, or rolls back automatically.
+Run naddle-updater --check only when you want to check GitHub Releases. Packages
+are unsigned for now, so Windows may show a warning. Future install, downgrade,
+and rollback actions will always require a separate confirmation.
 
 Note on code signing
 --------------------
