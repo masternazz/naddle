@@ -319,6 +319,20 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
 
     if (!server_.start([this](const naddle::service::Message& request) {
           std::scoped_lock lock(state_mutex_);
+          // Studio writes the durable document before asking the host to apply a revision. Reload
+          // it here, inside the dispatcher serialization boundary, so a running host never keeps
+          // an older in-memory copy after Studio saves settings.
+          if (request.kind == naddle::service::MessageKind::apply_settings &&
+              !reload_configuration_from_disk()) {
+            return naddle::service::make_command_result(
+                request.request_id,
+                {.code = naddle::service::CommandCode::invalid_settings_revision,
+                 .detail = "The saved settings could not be loaded."});
+          }
+          if (const auto revision = naddle::service::parse_settings_revision(request);
+              revision.has_value()) {
+            next_settings_revision_ = std::max(next_settings_revision_, *revision + 1);
+          }
           return dispatcher_.dispatch(request);
         })) {
       std::cerr << "The recorder pipe server failed to start: " << server_.last_error() << '\n';
@@ -497,6 +511,16 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         naddle::service::make_apply_settings(next_id(), next_settings_revision_++));
     const auto result = naddle::service::parse_command_result(response);
     return result.has_value() && result->code == naddle::service::CommandCode::success;
+  }
+
+  [[nodiscard]] bool reload_configuration_from_disk() {
+    const auto loaded = naddle::config::ConfigurationStore(configuration_path()).load();
+    if (!loaded.can_apply()) {
+      return false;
+    }
+    configuration_ = loaded.document;
+    settings_source_.replace(configuration_.settings);
+    return true;
   }
 
   void enqueue(Action action) {

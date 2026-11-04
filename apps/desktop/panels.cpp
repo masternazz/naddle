@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
@@ -20,6 +21,8 @@
 #include <naddle/media/matroska_validator.hpp>
 #include <naddle/media/mp4_export.hpp>
 #include <naddle/media/thumbnail.hpp>
+#include <naddle/service/ipc.hpp>
+#include <naddle/service/protocol.hpp>
 #include <naddle/system/capabilities.hpp>
 #include <string>
 #include <utility>
@@ -76,6 +79,29 @@ HFONT g_font = nullptr;
 
 [[nodiscard]] std::filesystem::path configuration_path() {
   return naddle_directory() / "config.naddle";
+}
+
+enum class ApplySettingsResult { applied, recorder_unavailable, rejected };
+
+// Revisions belong to the persistent settings document rather than a Studio process. Use a high,
+// monotonic range so reopening Studio cannot collide with its previous IPC requests or the host's
+// startup revision.
+[[nodiscard]] ApplySettingsResult apply_saved_settings_to_host() {
+  static std::atomic_uint64_t next_request_id{0x8000'0000'0000'0001ULL};
+  const std::uint64_t request_id = next_request_id.fetch_add(1);
+  const std::uint64_t revision = 0x4000'0000'0000'0000ULL + GetTickCount64();
+  const service::RecorderPipeClient client;
+  const auto result = client.request(service::make_apply_settings(request_id, revision));
+  if (result.error == service::IpcError::server_not_found) {
+    return ApplySettingsResult::recorder_unavailable;
+  }
+  if (!result.response.has_value()) {
+    return ApplySettingsResult::rejected;
+  }
+  const auto command = service::parse_command_result(*result.response);
+  return command.has_value() && command->code == service::CommandCode::success
+             ? ApplySettingsResult::applied
+             : ApplySettingsResult::rejected;
 }
 
 [[nodiscard]] std::filesystem::path clips_directory() {
@@ -267,9 +293,23 @@ void save_settings_from_controls(const HWND window) {
                 MB_OK | MB_ICONERROR);
     return;
   }
-  MessageBoxW(window,
-              L"Settings saved. Restart the Naddle recorder for the changes to take effect.",
-              L"Naddle Settings", MB_OK | MB_ICONINFORMATION);
+  switch (apply_saved_settings_to_host()) {
+    case ApplySettingsResult::applied:
+      MessageBoxW(window, L"Settings saved. The recorder is restarting its replay buffer now.",
+                  L"Naddle Settings", MB_OK | MB_ICONINFORMATION);
+      break;
+    case ApplySettingsResult::recorder_unavailable:
+      MessageBoxW(window,
+                  L"Settings saved. They will apply when the Naddle recorder starts.",
+                  L"Naddle Settings", MB_OK | MB_ICONINFORMATION);
+      break;
+    case ApplySettingsResult::rejected:
+      MessageBoxW(window,
+                  L"Settings were saved, but the running recorder could not apply them. "
+                  L"Open the Host tray menu and check its status.",
+                  L"Naddle Settings", MB_OK | MB_ICONWARNING);
+      break;
+  }
 }
 
 void build_settings_controls(const HWND window) {
