@@ -63,6 +63,21 @@ markers do not create another capture pipeline or retain additional video in
 memory. Recorder names clips from the selected game and capture time, with a
 manual rename available in Studio.
 
+### Optional Voice Clip service
+
+Voice Clips are opt-in and disabled by default. When enabled, a separate local
+Voice Clip service listens through the selected microphone for one user-defined
+trigger phrase, such as "Hey Naddle, clip that." It performs recognition
+entirely on-device, immediately discards recognition audio, and stores neither
+transcripts nor separate voice recordings.
+
+The trigger has one purpose: save the user's configured default replay length.
+V2 deliberately has no open-ended spoken command grammar. The service sends
+only that authenticated local command to Recorder, applies a short trigger
+cooldown, shows a clear tray state if listening is unavailable, and never
+blocks the ordinary global-hotkey path. Disabling Voice Clips exits the service
+and restores the baseline Lite idle-resource budget.
+
 ### Studio
 
 Studio is a distinct, on-demand process. It provides the clip library, search,
@@ -188,6 +203,10 @@ priority and canceled or deferred when capture health requires resources.
     capture begins; a blacklisted application cannot be selected by Auto Game.
 11. Studio-only maintenance work cannot become a permanent idle Recorder task,
     and favorites remain recoverable during retention cleanup.
+12. Voice Clips are disabled by default. When enabled, their separate service
+    processes a configured phrase locally, retains no recognition audio or
+    transcript, and emits only a default-duration replay-save request through
+    authenticated IPC.
 
 ## Explicitly deferred
 
