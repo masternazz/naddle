@@ -365,7 +365,22 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
 
   [[nodiscard]] naddle::runtime::SanitizedRuntimeStatus status() {
     std::scoped_lock lock(state_mutex_);
-    return dispatcher_.sanitized_status();
+    auto status = dispatcher_.sanitized_status();
+    if (recorder_ == nullptr || !recorder_->stats().running) {
+      return status;
+    }
+    const auto stats = recorder_->stats();
+    if (stats.capture_health != naddle::recording::ReplayCaptureHealth::running) {
+      status.health = naddle::runtime::RecorderHealth::faulted;
+    } else if (stats.privacy_mode ==
+               naddle::recording::ReplayPrivacyMode::black_video_microphone_only) {
+      status.health = naddle::runtime::RecorderHealth::privacy_masking;
+    } else if (stats.privacy_mode == naddle::recording::ReplayPrivacyMode::pause_all) {
+      status.health = naddle::runtime::RecorderHealth::privacy_paused;
+    } else if (!stats.hardware_encoder) {
+      status.health = naddle::runtime::RecorderHealth::cpu_encoding;
+    }
+    return status;
   }
 
   // RecorderPorts: these run under state_mutex_ on the dispatch thread and only enqueue work.

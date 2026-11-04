@@ -286,6 +286,20 @@ SanitizedRuntimeStatus RecorderRuntimeDispatcher::sanitized_status() const {
       .failed_clip_count = current.counters.saves_failed,
   };
 
+  switch (current.state) {
+    case recorder::RecorderState::Buffering:
+    case recorder::RecorderState::Saving:
+      result.health = RecorderHealth::buffering;
+      break;
+    case recorder::RecorderState::Faulted:
+      result.health = RecorderHealth::faulted;
+      break;
+    case recorder::RecorderState::Stopped:
+    case recorder::RecorderState::Starting:
+    case recorder::RecorderState::Stopping:
+      break;
+  }
+
   if (current.active_pipeline.has_value()) {
     result.has_active_target = true;
     result.target_kind = safe_text(current.active_pipeline->target.kind, 32);

@@ -47,6 +47,15 @@ struct HotkeyDispatchResult {
   std::string detail;
 };
 
+enum class RecorderHealth {
+  idle,
+  buffering,
+  privacy_masking,
+  privacy_paused,
+  cpu_encoding,
+  faulted,
+};
+
 // This snapshot deliberately excludes capture target IDs/names, device IDs, microphone names,
 // adapter names, finalization paths, and technical fault details.
 struct SanitizedRuntimeStatus {
@@ -57,6 +66,7 @@ struct SanitizedRuntimeStatus {
   std::size_t active_finalization_jobs{};
   std::uint64_t saved_clip_count{};
   std::uint64_t failed_clip_count{};
+  RecorderHealth health{RecorderHealth::idle};
   bool has_active_target{};
   std::string target_kind;
   std::size_t audio_track_count{};
