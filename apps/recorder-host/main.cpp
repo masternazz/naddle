@@ -15,9 +15,11 @@
 #include <naddle/config/configuration_store.hpp>
 #include <naddle/config/profiles.hpp>
 #include <naddle/config/settings.hpp>
+#include <naddle/capture/source_enumerator.hpp>
 #include <naddle/core/diagnostics.hpp>
 #include <naddle/core/version.hpp>
 #include <naddle/game/foreground.hpp>
+#include <naddle/game/capture_policy.hpp>
 #include <naddle/game/profile_switch_policy.hpp>
 #include <naddle/input/hotkey.hpp>
 #include <naddle/input/hotkey_manager.hpp>
@@ -132,7 +134,7 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
 
 // Translates persisted settings into the replay recorder's runtime options.
 [[nodiscard]] naddle::recording::ReplayRecorderOptions recorder_options(
-    const naddle::AppSettings& settings) {
+    const naddle::AppSettings& settings, naddle::recording::ReplayCaptureTarget capture_target) {
   std::uint32_t retention_seconds = 30;
   for (const std::uint32_t duration : settings.replay.clip_durations_seconds) {
     retention_seconds = std::max(retention_seconds, duration);
@@ -142,6 +144,7 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
     preference = naddle::encoding::StreamEncoderPreference::RequireSoftware;
   }
   return naddle::recording::ReplayRecorderOptions{
+      .capture_target = std::move(capture_target),
       .segment_config = {.target_segment_duration =
                              std::chrono::seconds{std::max<std::uint32_t>(
                                  settings.replay.segment_duration_seconds, 1)},
@@ -157,6 +160,47 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
           settings.audio.voice_chat_track ? settings.audio.voice_chat_process : std::string{},
       .encoder_preference = preference,
   };
+}
+
+// Resolve only immediately before starting a replay. Window IDs are session-lifetime values and
+// must never be persisted as native handles or reused after an application closes.
+[[nodiscard]] std::optional<naddle::recording::ReplayCaptureTarget> resolve_capture_target(
+    const naddle::AppSettings& settings, const naddle::game::ForegroundInspection& foreground) {
+  if (settings.capture_mode == naddle::CaptureMode::display) {
+    const auto displays = naddle::capture::enumerate_displays();
+    const auto found = std::ranges::find(displays.sources, settings.capture_target_id,
+                                         &naddle::capture::DisplaySource::id);
+    if (found == displays.sources.end()) {
+      return std::nullopt;
+    }
+    return naddle::recording::ReplayCaptureTarget{
+        .target = naddle::capture::frame_source_target(*found)};
+  }
+
+  const auto windows = naddle::capture::enumerate_windows();
+  if (settings.capture_mode == naddle::CaptureMode::window) {
+    const auto found = std::ranges::find(windows.sources, settings.capture_target_id,
+                                         &naddle::capture::WindowSource::id);
+    if (found == windows.sources.end()) {
+      return std::nullopt;
+    }
+    return naddle::recording::ReplayCaptureTarget{
+        .target = naddle::capture::frame_source_target(*found)};
+  }
+  if (settings.capture_mode != naddle::CaptureMode::automatic_game ||
+      !foreground.application.has_value()) {
+    return std::nullopt;
+  }
+  const auto& application = *foreground.application;
+  const auto found = std::ranges::find_if(windows.sources, [&application](const auto& window) {
+    return window.native_handle == application.native_window_handle &&
+           window.process_id == application.process_id;
+  });
+  if (found == windows.sources.end()) {
+    return std::nullopt;
+  }
+  return naddle::recording::ReplayCaptureTarget{
+      .target = naddle::capture::frame_source_target(*found)};
 }
 
 [[nodiscard]] std::filesystem::path clips_directory() {
@@ -412,8 +456,23 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
 
   void run_start(const naddle::recorder::RecorderConfiguration& configuration) {
     // Rebuild the recorder so the matching profile's capture settings take effect.
+    const auto foreground = naddle::game::inspect_foreground_application();
+    const naddle::AppSettings settings = settings_for_this_run();
+    const auto policy = naddle::game::decide_capture_policy(settings, foreground.application,
+                                                              std::nullopt);
+    const auto target = resolve_capture_target(settings, foreground);
+    if (policy.action != naddle::game::CapturePolicyAction::arm || !target.has_value()) {
+      const std::string detail = target.has_value()
+                                     ? std::string(policy.reason)
+                                     : std::string("The selected capture target is unavailable.");
+      std::scoped_lock lock(state_mutex_);
+      std::cout << "pipeline waiting: " << detail << '\n';
+      static_cast<void>(coordinator_.report_fault(naddle::recorder::RecorderSubsystem::Capture,
+                                                  false, "Capture target unavailable", detail));
+      return;
+    }
     recorder_ = std::make_unique<naddle::recording::ReplayRecorder>(
-        recorder_options(settings_for_this_run()));
+        recorder_options(settings, *target));
     const bool ok = recorder_->start();
     std::scoped_lock lock(state_mutex_);
     if (ok) {
