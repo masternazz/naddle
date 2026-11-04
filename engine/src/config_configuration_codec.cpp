@@ -370,6 +370,10 @@ class FieldReader final {
     return true;
   }
 
+  [[nodiscard]] bool contains(const std::string& key) const {
+    return fields_.contains(key);
+  }
+
   [[nodiscard]] bool finish() {
     if (failed()) {
       return false;
@@ -489,6 +493,8 @@ void encode_hotkeys(std::ostringstream& output,
     const auto& binding = bindings[index];
     const std::string prefix = "hotkey." + std::to_string(index) + '.';
     write_field(output, prefix + "action_id", std::to_string(binding.action_id));
+    write_field(output, prefix + "action",
+                binding.action == input::HotkeyAction::add_marker ? "marker" : "save");
     write_field(
         output, prefix + "key",
         std::to_string(static_cast<std::underlying_type_t<input::HotkeyKey>>(binding.chord.key)));
@@ -688,7 +694,8 @@ void encode_hotkeys(std::ostringstream& output,
 }
 
 [[nodiscard]] bool decode_hotkeys(FieldReader& reader,
-                                  std::vector<input::ReplayHotkeyBinding>& bindings) {
+                                  std::vector<input::ReplayHotkeyBinding>& bindings,
+                                  const std::uint32_t format_version) {
   std::size_t count = 0;
   if (!reader.read_unsigned("hotkeys.count", count)) {
     return false;
@@ -706,6 +713,20 @@ void encode_hotkeys(std::ostringstream& output,
     std::uint16_t key = 0;
     std::uint8_t modifiers = 0;
     std::uint32_t duration_seconds = 0;
+    auto action = input::HotkeyAction::save_replay;
+    // Existing documents omit the action field and retain save semantics.
+    if (format_version == current_configuration_format && reader.contains(prefix + "action")) {
+      std::string value;
+      if (!reader.read_raw(prefix + "action", value)) {
+        return false;
+      }
+      if (value == "marker") {
+        action = input::HotkeyAction::add_marker;
+      } else if (value != "save") {
+        reader.invalid(prefix + "action", 0, "Expected 'save' or 'marker'.");
+        return false;
+      }
+    }
     if (!reader.read_unsigned(prefix + "action_id", action_id) ||
         !reader.read_unsigned(prefix + "key", key) ||
         !reader.read_unsigned(prefix + "modifiers", modifiers) ||
@@ -716,6 +737,7 @@ void encode_hotkeys(std::ostringstream& output,
         .action_id = action_id,
         .chord = {.key = static_cast<input::HotkeyKey>(key),
                   .modifiers = static_cast<input::HotkeyModifier>(modifiers)},
+        .action = action,
         .replay_duration = std::chrono::seconds(duration_seconds),
     });
   }
@@ -838,7 +860,7 @@ ConfigurationDecodeResult decode_configuration(const std::string_view text) {
   }
   if (format_version == 1) {
     document.replay_hotkeys = input::default_replay_hotkeys();
-  } else if (!decode_hotkeys(reader, document.replay_hotkeys)) {
+  } else if (!decode_hotkeys(reader, document.replay_hotkeys, format_version)) {
     return {.error = std::move(error)};
   }
 

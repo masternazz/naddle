@@ -29,6 +29,7 @@ struct HotkeyRegistrationError {
 struct ReplayHotkeyEvent {
   std::uint32_t action_id{};
   HotkeyChord chord;
+  HotkeyAction action{HotkeyAction::save_replay};
   std::chrono::seconds replay_duration{};
   std::int64_t monotonic_timestamp_nanoseconds{};
 };

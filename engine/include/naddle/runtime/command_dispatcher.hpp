@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <naddle/config/settings.hpp>
 #include <naddle/input/hotkey_manager.hpp>
 #include <naddle/recorder/coordinator.hpp>
@@ -38,6 +39,7 @@ struct RuntimeOptions {
 
 struct HotkeyDispatchResult {
   bool accepted{};
+  bool marker_added{};
   std::uint32_t action_id{};
   recorder::SaveRequestId request_id{};
   recorder::FinalizationJobId job_id{};
@@ -71,8 +73,13 @@ struct SanitizedRuntimeStatus {
 
 class RecorderRuntimeDispatcher final {
  public:
+  // Return true only after the marker is persisted. Called on the serialized service event loop;
+  // no recorder pipeline or finalization resources are involved in marker dispatch.
+  using MarkerCallback = std::function<bool(const input::ReplayHotkeyEvent&)>;
+
   RecorderRuntimeDispatcher(recorder::RecorderCoordinator& coordinator,
-                            RuntimeSettingsSource& settings_source, RuntimeOptions options = {});
+                            RuntimeSettingsSource& settings_source, RuntimeOptions options = {},
+                            MarkerCallback marker_callback = {});
 
   // The service event loop must serialize calls. Exact request retries return their cached
   // response; a request ID reused for different message content returns duplicate_request_id.
@@ -105,6 +112,7 @@ class RecorderRuntimeDispatcher final {
   recorder::RecorderCoordinator& coordinator_;
   RuntimeSettingsSource& settings_source_;
   RuntimeOptions options_;
+  MarkerCallback marker_callback_;
   std::deque<CachedResponse> response_cache_;
 };
 

@@ -100,6 +100,7 @@ void expect(const bool condition, const std::string_view name) {
   while (std::getline(lines, line)) {
     if ((format_version == 1 &&
          (line.starts_with("hotkeys.") || line.starts_with("hotkey."))) ||
+        line.find(".action=") != std::string::npos ||
         line.find(".resource_profile=") != std::string::npos ||
         line.find(".focus_privacy_mode=") != std::string::npos ||
         line.find(".excluded_executables.") != std::string::npos ||
@@ -175,6 +176,10 @@ void codec_tests() {
            "migration updates profile schemas and preserves existing settings");
     expect(static_cast<bool>(naddle::config::encode_configuration(*previous.document)),
            "migrated configuration encodes at the current version");
+    for (const auto& binding : previous.document->replay_hotkeys) {
+      expect(binding.action == naddle::input::HotkeyAction::save_replay,
+             "legacy hotkeys remain save actions");
+    }
     if (version == 2) {
       expect(previous.document->replay_hotkeys.front().chord == document.replay_hotkeys.front().chord,
              "v2 migration preserves configured hotkeys");
@@ -211,6 +216,39 @@ void codec_tests() {
     text.replace(start, end - start, key + '=' + value);
     return text;
   };
+
+  auto marker_document = document;
+  marker_document.replay_hotkeys[0].action = naddle::input::HotkeyAction::add_marker;
+  marker_document.replay_hotkeys[0].replay_duration = std::chrono::seconds::zero();
+  const auto marker_encoded = naddle::config::encode_configuration(marker_document);
+  expect(marker_encoded && marker_encoded.text.find("hotkey.0.action=marker\n") != std::string::npos,
+         "marker encodes an explicit action");
+  const auto marker_decoded = naddle::config::decode_configuration(marker_encoded.text);
+  expect(marker_decoded && marker_decoded.document->replay_hotkeys[0].action ==
+                              naddle::input::HotkeyAction::add_marker &&
+             marker_decoded.document->replay_hotkeys[0].replay_duration ==
+                 std::chrono::seconds::zero(),
+         "marker action and zero duration round trip");
+  expect(!naddle::config::decode_configuration(
+             replace_field(marker_encoded.text, "hotkey.0.action", "unknown")),
+         "unknown hotkey action rejected");
+  expect(!naddle::config::decode_configuration(
+             replace_field(marker_encoded.text, "hotkey.0.duration_seconds", "30")),
+         "marker with save duration rejected");
+  expect(!naddle::config::decode_configuration(
+             replace_field(marker_encoded.text, "hotkey.0.action", "save")),
+         "save with zero duration rejected");
+  auto actionless = encoded.text;
+  for (std::size_t index = 0; index < document.replay_hotkeys.size(); ++index) {
+    const auto start = actionless.find("hotkey." + std::to_string(index) + ".action=");
+    if (start != std::string::npos) {
+      actionless.erase(start, actionless.find('\n', start) - start + 1);
+    }
+  }
+  const auto actionless_decoded = naddle::config::decode_configuration(actionless);
+  expect(actionless_decoded && actionless_decoded.document->replay_hotkeys[0].action ==
+                                  naddle::input::HotkeyAction::save_replay,
+         "existing current-format config without actions remains a save binding");
   for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
            {"settings.resource_profile", "automatic"},
            {"settings.resource_profile", "0"},

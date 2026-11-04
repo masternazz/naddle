@@ -319,6 +319,7 @@ void test_hotkeys_and_queue_pressure() {
   };
   const auto accepted = runtime.dispatch_hotkey(valid);
   expect(accepted.accepted, "valid hotkey maps to save request");
+  expect(!accepted.marker_added, "save action does not report a marker");
   expect_equal(accepted.action_id, std::uint32_t{42}, "hotkey action ID retained");
   expect(accepted.job_id != 0 && accepted.request_id != 0, "hotkey returns coordinator IDs");
   expect_equal(ports.finalizations.back().duration_seconds, std::uint32_t{30},
@@ -341,6 +342,67 @@ void test_hotkeys_and_queue_pressure() {
   expect_equal(runtime.dispatch_hotkey(invalid).error,
                naddle::recorder::CoordinatorError::InvalidArgument,
                "hotkey duration above runtime bound rejected");
+}
+
+void test_marker_hotkeys() {
+  FakeRecorderPorts ports;
+  naddle::recorder::RecorderCoordinator coordinator(ports);
+  FakeSettingsSource settings;
+  std::vector<naddle::input::ReplayHotkeyEvent> markers;
+  bool persist = true;
+  bool throw_on_marker = false;
+  RecorderRuntimeDispatcher runtime(coordinator, settings, {}, [&](const auto& event) {
+    if (throw_on_marker) {
+      throw std::runtime_error("private marker failure");
+    }
+    markers.push_back(event);
+    return persist;
+  });
+  const naddle::input::ReplayHotkeyEvent marker{
+      .action_id = 7,
+      .action = naddle::input::HotkeyAction::add_marker,
+      .monotonic_timestamp_nanoseconds = 123,
+  };
+  const auto added = runtime.dispatch_hotkey(marker);
+  expect(added.accepted && added.marker_added && added.job_id == 0 && added.request_id == 0,
+         "marker dispatch persists without queueing finalization");
+  expect(markers.size() == 1 && markers[0].action_id == marker.action_id &&
+             markers[0].monotonic_timestamp_nanoseconds == marker.monotonic_timestamp_nanoseconds,
+         "marker callback receives the original event");
+
+  auto invalid = marker;
+  invalid.replay_duration = std::chrono::seconds(1);
+  expect(runtime.dispatch_hotkey(invalid).error == naddle::recorder::CoordinatorError::InvalidArgument,
+         "marker with positive duration rejected before callback");
+  invalid.replay_duration = std::chrono::seconds(-1);
+  expect(!runtime.dispatch_hotkey(invalid).accepted, "marker with negative duration rejected");
+  invalid = marker;
+  invalid.action_id = 0;
+  expect(!runtime.dispatch_hotkey(invalid).accepted, "marker requires nonzero action ID");
+  invalid = marker;
+  invalid.action = static_cast<naddle::input::HotkeyAction>(99);
+  expect(!runtime.dispatch_hotkey(invalid).accepted, "unknown hotkey action rejected");
+  expect_equal(markers.size(), std::size_t{1}, "invalid events never reach persistence");
+
+  persist = false;
+  const auto rejected = runtime.dispatch_hotkey(marker);
+  expect(!rejected.accepted && !rejected.marker_added && rejected.job_id == 0 &&
+             rejected.error == naddle::recorder::CoordinatorError::InvalidState,
+         "failed persistence does not report a marker added");
+  throw_on_marker = true;
+  const auto failed = runtime.dispatch_hotkey(marker);
+  expect(!failed.accepted && !failed.marker_added && failed.job_id == 0 &&
+             failed.detail.find("private") == std::string::npos,
+         "marker callback exception is contained without private detail");
+  RecorderRuntimeDispatcher unwired(coordinator, settings);
+  const auto missing = unwired.dispatch_hotkey(marker);
+  expect(!missing.accepted && !missing.marker_added && missing.job_id == 0 &&
+             missing.error == naddle::recorder::CoordinatorError::InvalidState,
+         "unwired marker callback rejects without side effects");
+  expect(ports.starts.empty() && ports.applies.empty() && ports.finalizations.empty() &&
+             ports.stops == 0 && settings.load_calls == 0 &&
+             coordinator.status().state == naddle::recorder::RecorderState::Stopped,
+         "marker paths never acquire or change recorder resources");
 }
 
 void test_status_mapping_and_sanitization() {
@@ -444,6 +506,7 @@ int main() {
   test_exact_request_replay_and_conflict();
   test_save_replay_and_millisecond_rounding();
   test_hotkeys_and_queue_pressure();
+  test_marker_hotkeys();
   test_status_mapping_and_sanitization();
   test_cache_bound_and_options();
 

@@ -180,10 +180,24 @@ std::vector<HotkeyValidationIssue> validate_replay_hotkeys(
                         "F12 is reserved by Windows; choose another shortcut."});
     }
 
-    if (binding.replay_duration < kMinimumReplayDuration ||
-        binding.replay_duration > kMaximumReplayDuration) {
-      issues.push_back({index, HotkeyValidationCode::invalid_duration,
-                        "Replay duration must be between 1 second and 6 hours."});
+    switch (binding.action) {
+      case HotkeyAction::save_replay:
+        if (binding.replay_duration < kMinimumReplayDuration ||
+            binding.replay_duration > kMaximumReplayDuration) {
+          issues.push_back({index, HotkeyValidationCode::invalid_duration,
+                            "Replay duration must be between 1 second and 6 hours."});
+        }
+        break;
+      case HotkeyAction::add_marker:
+        if (binding.replay_duration != std::chrono::seconds::zero()) {
+          issues.push_back({index, HotkeyValidationCode::invalid_duration,
+                            "Marker hotkeys must have zero replay duration."});
+        }
+        break;
+      default:
+        issues.push_back({index, HotkeyValidationCode::invalid_action,
+                          "Choose a supported hotkey action."});
+        break;
     }
 
     if (!chords.insert(chord_identity(binding.chord)).second) {
