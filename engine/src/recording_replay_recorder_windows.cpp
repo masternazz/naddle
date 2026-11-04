@@ -118,16 +118,21 @@ struct AudioTrackRing {
       if (packet.frame_count == 0 || packet.samples.empty()) {
         continue;
       }
-      const auto timestamp = clock.map(packet.monotonic_timestamp);
-      if (!timestamp.has_value() ||
-          !permits_audio(privacy_plan_at(packet.monotonic_timestamp), config.id)) {
-        continue;
-      }
       const std::uint64_t expected_ns =
           (static_cast<std::uint64_t>(packet.frame_count) * 1'000'000'000ULL +
            config.sample_rate / 2) /
           config.sample_rate;
       const std::chrono::nanoseconds duration{static_cast<std::int64_t>(expected_ns)};
+      const std::chrono::nanoseconds packet_end = packet.monotonic_timestamp + duration;
+      const auto timestamp = clock.map(packet.monotonic_timestamp);
+      const auto end_timestamp = clock.map(packet_end);
+      // A WASAPI packet can straddle a privacy boundary. Preserve no portion of a mixed-policy
+      // packet: losing at most one packet is preferable to leaking a protected interval.
+      if (!timestamp.has_value() || !end_timestamp.has_value() ||
+          !permits_audio(privacy_plan_at(packet.monotonic_timestamp), config.id) ||
+          !permits_audio(privacy_plan_at(packet_end), config.id)) {
+        continue;
+      }
       packets.push_back(media::EncodedPacket{
           .track_id = config.id,
           .timestamp = *timestamp,
@@ -530,8 +535,14 @@ class ReplayRecorder::Impl final {
       } else {
         std::uint32_t emitted = 0;
         while (next_emit <= now && emitted < max_catch_up) {
+          const PrivacyOutputPlan frame_plan = privacy_plan_at(next_emit);
+          if (frame_plan.video == PrivacyVideoOutput::none) {
+            next_emit += frame_duration_;
+            ++emitted;
+            continue;
+          }
           ID3D11Texture2D* texture = held->texture.Get();
-          if (privacy_plan.video == PrivacyVideoOutput::black) {
+          if (frame_plan.video == PrivacyVideoOutput::black) {
             if (!ensure_black_frame(*texture)) {
               set_health(ReplayCaptureHealth::capture_failed);
               teardown();
