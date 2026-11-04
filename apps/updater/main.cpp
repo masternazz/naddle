@@ -3,20 +3,12 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <naddle/update/release.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
-
-[[nodiscard]] std::string json_field(const std::string_view input, const std::string_view key) {
-  const std::string needle = "\"" + std::string(key) + "\":\"";
-  const auto start = input.find(needle);
-  if (start == std::string_view::npos) return {};
-  const auto value = start + needle.size();
-  const auto end = input.find('"', value);
-  return end == std::string_view::npos ? std::string{} : std::string(input.substr(value, end - value));
-}
 
 [[nodiscard]] std::string latest_release() {
   HINTERNET session = WinHttpOpen(L"Naddle-Updater/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -52,15 +44,13 @@ int main(const int argc, char** argv) {
   }
   const std::string body = latest_release();
   if (body.empty()) { std::cerr << "Could not query GitHub Releases.\n"; return EXIT_FAILURE; }
-  const std::string tag = json_field(body, "tag_name");
-  const std::string notes = json_field(body, "html_url");
-  const std::string package = json_field(body, "browser_download_url");
-  if (tag.empty() || notes.empty() || package.empty()) {
+  const auto release = naddle::update::parse_github_release(body);
+  if (!release.has_value()) {
     std::cout << "{\"available\":false,\"warning\":\"No usable GitHub release package is published yet.\"}\n";
     return EXIT_SUCCESS;
   }
-  std::cout << "{\"available\":true,\"version\":\"" << tag << "\",\"notes_url\":\"" << notes
-            << "\",\"asset_url\":\"" << package
+  std::cout << "{\"available\":true,\"version\":\"" << release->version << "\",\"notes_url\":\"" << release->notes_url
+            << "\",\"asset_url\":\"" << release->package_url
             << "\",\"signed\":false,\"warning\":\"This package is unsigned; Windows may show a warning.\"}\n";
   return EXIT_SUCCESS;
 }
