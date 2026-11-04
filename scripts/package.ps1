@@ -64,8 +64,8 @@ set "HERE=%~dp0"
 "%HERE%naddle-recorder-host.exe" --install
 if errorlevel 1 goto failed
 start "" "%HERE%naddle-recorder-host.exe" --background
-start "" "%HERE%naddle-desktop.exe"
 echo Naddle is installed and running. It will start automatically at login.
+echo Use the Naddle tray icon to save a replay or open Studio when you need it.
 goto done
 :failed
 echo Naddle could not register itself to start at login.
@@ -102,9 +102,11 @@ needed.
 
 Using it
 --------
-The tray app shows recording status and follows your Windows light or dark
-theme. Its Settings and Clip Library buttons open windows where you can change
-settings and preview, play, trim, export, and delete clips.
+The Recorder Host owns the Naddle tray icon and keeps recording while Studio is
+closed. Use its menu to save a replay, pause or resume, choose Lite or Full,
+and open Studio. Studio releases its memory when minimized or closed; it is for
+settings and the Clip Library, where you can preview, play, trim, export, and
+move clips to Naddle's recoverable trash.
 
 Global hotkeys:
   Ctrl+Shift+F8    save the last 30 seconds
