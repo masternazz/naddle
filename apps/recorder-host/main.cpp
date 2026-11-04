@@ -384,11 +384,12 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   }
 
  private:
-  enum class ActionKind { start, stop, finalize };
+  enum class ActionKind { start, stop, finalize, privacy };
   struct Action {
     ActionKind kind{};
     naddle::recorder::FinalizationJob job{};
     naddle::recorder::RecorderConfiguration configuration{};
+    naddle::recording::ReplayPrivacyMode privacy_mode{naddle::recording::ReplayPrivacyMode::live};
   };
 
   [[nodiscard]] std::uint64_t next_id() { return next_request_id_++; }
@@ -476,6 +477,15 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     const bool ok = recorder_->start();
     std::scoped_lock lock(state_mutex_);
     if (ok) {
+      if (settings.capture_mode == naddle::CaptureMode::automatic_game &&
+          foreground.application.has_value()) {
+        active_capture_target_ = naddle::game::ActiveCaptureTarget{
+            .mode = naddle::CaptureMode::automatic_game,
+            .target_id = target->target.source_id,
+            .executable_filename = foreground.application->executable_filename,
+            .focused = true,
+        };
+      }
       const auto stats = recorder_->stats();
       std::cout << "pipeline started: capture " << stats.capture_width << 'x'
                 << stats.capture_height << " -> encode " << stats.width << 'x' << stats.height
@@ -496,8 +506,15 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       recorder_->stop();
     }
     std::scoped_lock lock(state_mutex_);
+    active_capture_target_.reset();
     std::cout << "pipeline stopped\n";
     static_cast<void>(coordinator_.pipeline_stopped());
+  }
+
+  void run_privacy(const naddle::recording::ReplayPrivacyMode mode) {
+    if (recorder_ != nullptr) {
+      static_cast<void>(recorder_->set_privacy_mode(mode));
+    }
   }
 
   // Clips are named for the application that was in the foreground, so the library reads like a
@@ -672,6 +689,9 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         case ActionKind::finalize:
           run_finalize(action.job);
           break;
+        case ActionKind::privacy:
+          run_privacy(action.privacy_mode);
+          break;
       }
     }
   }
@@ -685,6 +705,45 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       std::this_thread::sleep_for(500ms);
       const auto now = std::chrono::steady_clock::now();
       const auto inspection = naddle::game::inspect_foreground_application();
+      std::optional<naddle::game::ActiveCaptureTarget> active;
+      bool buffering = false;
+      {
+        std::scoped_lock lock(state_mutex_);
+        buffering = coordinator_.status().state == naddle::recorder::RecorderState::Buffering;
+        active = active_capture_target_;
+      }
+      if (buffering && active.has_value()) {
+        if (active->mode == naddle::CaptureMode::automatic_game) {
+          const auto windows = naddle::capture::enumerate_windows();
+          const auto selected = std::ranges::find(windows.sources, active->target_id,
+                                                  &naddle::capture::WindowSource::id);
+          active->focused = selected != windows.sources.end() && inspection.application.has_value() &&
+                            selected->native_handle == inspection.application->native_window_handle;
+        }
+        const auto policy = naddle::game::decide_capture_policy(
+            configuration_.settings, inspection.application, active);
+        switch (policy.action) {
+          case naddle::game::CapturePolicyAction::mask_video:
+            enqueue({.kind = ActionKind::privacy,
+                     .privacy_mode = naddle::recording::ReplayPrivacyMode::black_video_microphone_only});
+            break;
+          case naddle::game::CapturePolicyAction::pause:
+            enqueue({.kind = ActionKind::privacy,
+                     .privacy_mode = naddle::recording::ReplayPrivacyMode::pause_all});
+            break;
+          case naddle::game::CapturePolicyAction::keep_buffering:
+            enqueue({.kind = ActionKind::privacy,
+                     .privacy_mode = naddle::recording::ReplayPrivacyMode::live});
+            break;
+          case naddle::game::CapturePolicyAction::disarm: {
+            std::scoped_lock lock(state_mutex_);
+            static_cast<void>(dispatcher_.dispatch(naddle::service::make_stop_buffering(next_id())));
+            break;
+          }
+          case naddle::game::CapturePolicyAction::arm:
+            break;
+        }
+      }
       debouncer.observe(inspection.application, now);
       const auto ready = debouncer.take_ready(now);
       if (!ready.has_value()) {
@@ -778,6 +837,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   std::thread hotkey_thread_;
   std::thread profile_thread_;
   naddle::game::AppliedProfileState applied_profile_;
+  std::optional<naddle::game::ActiveCaptureTarget> active_capture_target_;
   std::mutex worker_mutex_;
   std::condition_variable worker_signal_;
   std::deque<Action> actions_;
