@@ -290,11 +290,6 @@ class ReplayRecorder::Impl final {
   }
 
  private:
-  struct PrivacyTransition {
-    ReplayPrivacyMode mode{ReplayPrivacyMode::live};
-    std::chrono::nanoseconds at{};
-  };
-
   [[nodiscard]] bool open_capture() {
     source_ = std::make_unique<naddle::capture::FrameSource>(naddle::capture::FrameSourceOptions{
         .target = options_.capture_target.target,
@@ -503,9 +498,7 @@ class ReplayRecorder::Impl final {
     };
     auto crosses_privacy_transition = [&privacy_history](const std::chrono::nanoseconds start,
                                                           const std::chrono::nanoseconds end) {
-      return std::ranges::any_of(privacy_history, [start, end](const PrivacyTransition& transition) {
-        return transition.at > start && transition.at < end;
-      });
+      return audio_packet_crosses_privacy_transition(privacy_history, start, end);
     };
     apply_privacy_transitions(std::chrono::nanoseconds{first_ts});
     PrivacyOutputPlan privacy_plan = privacy_plan_at(std::chrono::nanoseconds{first_ts});

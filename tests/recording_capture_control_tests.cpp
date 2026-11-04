@@ -74,6 +74,23 @@ void test_pause_excludes_elapsed_time() {
   expect(clock.map(27s) == 7s, "replay time resumes at normal speed");
 }
 
+void test_audio_packets_crossing_privacy_transitions_are_rejected() {
+  const std::vector<naddle::recording::PrivacyTransition> transitions{
+      {.mode = ReplayPrivacyMode::live, .at = 0s},
+      {.mode = ReplayPrivacyMode::black_video_microphone_only, .at = 10s},
+      {.mode = ReplayPrivacyMode::pause_all, .at = 20s},
+      {.mode = ReplayPrivacyMode::live, .at = 30s},
+  };
+  const auto crosses = [&transitions](const ReplayTimelineClock::Timestamp start,
+                                      const ReplayTimelineClock::Timestamp end) {
+    return naddle::recording::audio_packet_crosses_privacy_transition(transitions, start, end);
+  };
+  expect(crosses(9s, 11s), "a packet spanning live to black privacy is rejected");
+  expect(crosses(19s, 21s), "a packet spanning black privacy to pause is rejected");
+  expect(crosses(29s, 31s), "a packet spanning pause to live is rejected");
+  expect(!crosses(11s, 19s), "a packet entirely within one privacy state has no boundary");
+}
+
 void test_recorder_target_and_health_contract() {
   const ReplayCaptureTarget window{.target = {.kind = naddle::capture::FrameSourceTargetKind::Window,
                                               .source_id = "window-42"}};
@@ -100,6 +117,7 @@ int main() {
   test_target_validation();
   test_privacy_output_plans();
   test_pause_excludes_elapsed_time();
+  test_audio_packets_crossing_privacy_transitions_are_rejected();
   test_recorder_target_and_health_contract();
   if (failures == 0) {
     std::cout << "All Naddle replay capture-control tests passed.\n";

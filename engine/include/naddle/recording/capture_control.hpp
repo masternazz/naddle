@@ -4,6 +4,7 @@
 #include <chrono>
 #include <naddle/capture/frame_source.hpp>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace naddle::recording {
@@ -46,6 +47,18 @@ struct PrivacyOutputPlan {
 };
 
 [[nodiscard]] PrivacyOutputPlan privacy_output_plan(ReplayPrivacyMode mode) noexcept;
+
+struct PrivacyTransition {
+  ReplayPrivacyMode mode{ReplayPrivacyMode::live};
+  std::chrono::nanoseconds at{};
+};
+
+// Audio packets are dropped when they span any policy boundary. This intentionally treats a
+// packet crossing a black-video, pause, or resume boundary as unsafe rather than attempting to
+// split samples after the fact.
+[[nodiscard]] bool audio_packet_crosses_privacy_transition(
+    std::span<const PrivacyTransition> transitions, std::chrono::nanoseconds start,
+    std::chrono::nanoseconds end) noexcept;
 
 // Collapses detailed Windows capture-source states into the recorder contract. Callers retain
 // detailed errors locally; UI/IPC can safely expose only this coarse health state.

@@ -1,5 +1,7 @@
 #include <naddle/recording/capture_control.hpp>
 
+#include <algorithm>
+
 namespace naddle::recording {
 
 bool ReplayCaptureTarget::valid() const noexcept {
@@ -26,6 +28,14 @@ PrivacyOutputPlan privacy_output_plan(const ReplayPrivacyMode mode) noexcept {
               .voice_audio = false};
   }
   return {};
+}
+
+bool audio_packet_crosses_privacy_transition(const std::span<const PrivacyTransition> transitions,
+                                             const std::chrono::nanoseconds start,
+                                             const std::chrono::nanoseconds end) noexcept {
+  return std::ranges::any_of(transitions, [start, end](const PrivacyTransition& transition) {
+    return transition.at > start && transition.at < end;
+  });
 }
 
 ReplayCaptureHealth replay_capture_health(const capture::FrameSourceState state) noexcept {
