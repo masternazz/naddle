@@ -86,6 +86,11 @@ void test_recorder_target_and_health_contract() {
       naddle::capture::FrameSourceState::TargetClosed);
   expect(health == naddle::recording::ReplayCaptureHealth::target_lost,
          "a closed source becomes target-lost health");
+
+  const auto failed_health = naddle::recording::replay_capture_health(
+      naddle::capture::FrameSourceState::Failed);
+  expect(failed_health == naddle::recording::ReplayCaptureHealth::capture_failed,
+         "a failed source becomes capture-failed health");
 }
 
 }  // namespace

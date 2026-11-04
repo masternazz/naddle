@@ -159,7 +159,18 @@ class ReplayRecorder::Impl final {
       return false;
     }
     if (!open_capture()) {
-      static_cast<void>(update_health_from_source());
+      if (source_ != nullptr) {
+        const ReplayCaptureHealth source_health =
+            replay_capture_health(source_->stats().state);
+        if (source_health == ReplayCaptureHealth::target_lost ||
+            source_health == ReplayCaptureHealth::capture_failed) {
+          set_health(source_health);
+        } else {
+          set_health(ReplayCaptureHealth::capture_failed);
+        }
+      } else {
+        set_health(ReplayCaptureHealth::capture_failed);
+      }
       return false;
     }
     if (!start_encoder()) {
@@ -176,13 +187,15 @@ class ReplayRecorder::Impl final {
   }
 
   void stop() noexcept {
-    if (!running_.exchange(false)) {
-      return;
-    }
+    const bool was_running = running_.exchange(false);
     if (worker_.joinable()) {
       worker_.join();
     }
-    set_health(ReplayCaptureHealth::stopped);
+    // A faulting worker clears running_ itself. Keep its actionable health instead of concealing
+    // it as an ordinary stop, but always join it before ReplayRecorder destruction.
+    if (was_running) {
+      set_health(ReplayCaptureHealth::stopped);
+    }
   }
 
   [[nodiscard]] bool set_privacy_mode(const ReplayPrivacyMode mode) noexcept {
