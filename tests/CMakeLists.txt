@@ -113,6 +113,12 @@ target_link_libraries(naddle_game_detection_tests PRIVATE Naddle::Engine)
 naddle_set_warnings(naddle_game_detection_tests)
 add_test(NAME naddle_game_detection_tests COMMAND naddle_game_detection_tests)
 
+add_executable(naddle_game_capture_policy_tests game_capture_policy_tests.cpp)
+target_compile_features(naddle_game_capture_policy_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_game_capture_policy_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_game_capture_policy_tests)
+add_test(NAME naddle_game_capture_policy_tests COMMAND naddle_game_capture_policy_tests)
+
 add_executable(naddle_runtime_dispatcher_tests runtime_dispatcher_tests.cpp)
 target_compile_features(naddle_runtime_dispatcher_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_runtime_dispatcher_tests PRIVATE Naddle::Engine)

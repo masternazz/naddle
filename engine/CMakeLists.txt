@@ -28,6 +28,7 @@ add_library(
     src/encoding_h264_sample_windows.cpp
     src/encoding_h264_stream_windows.cpp
     src/encoding_selection.cpp
+    src/game_capture_policy.cpp
     src/game_foreground_policy.cpp
     src/game_foreground_watcher_windows.cpp
     src/game_foreground_windows.cpp
