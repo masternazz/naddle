@@ -187,7 +187,8 @@ priority and canceled or deferred when capture health requires resources.
 3. With no eligible game active, capture/encoding/audio acquisition and all
    Studio-only background work are absent; the idle budget is met.
 4. Auto Game mode writes black frames rather than desktop content when the
-   selected game loses focus, while microphone audio remains present.
+   selected game loses focus, while microphone audio remains present and
+   system/game audio is muted.
 5. Disk pressure pauses capture with a sound and non-stealing tray notification
    without deleting saved clips.
 6. Opening then minimizing or closing Studio releases its process while the
