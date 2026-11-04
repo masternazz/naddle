@@ -22,6 +22,7 @@ constexpr UINT kControllerChanged = WM_APP + 1;
 constexpr UINT kActivateExisting = WM_APP + 2;
 constexpr UINT kOpenSettings = 400;
 constexpr UINT kOpenLibrary = 401;
+constexpr UINT kOpenUpdates = 402;
 constexpr UINT_PTR kDiagnosticTimer = 9;
 constexpr int kStatusLabelId = 200;
 
@@ -63,6 +64,7 @@ struct AppState {
   HWND status_label{};
   HWND settings_button{};
   HWND library_button{};
+  HWND updates_button{};
   HFONT font{};
   bool exiting{};
   bool diagnostic{};
@@ -98,9 +100,11 @@ void update_font_and_layout(AppState& state) {
   MoveWindow(state.settings_button, margin, buttons_y, wide_button, button_height, TRUE);
   MoveWindow(state.library_button, margin + wide_button + gap, buttons_y, wide_button,
              button_height, TRUE);
+  MoveWindow(state.updates_button, margin, buttons_y + button_height + gap, content_width,
+             button_height, TRUE);
 
   state.required_client_width = MulDiv(430, static_cast<int>(dpi), 96) + margin * 2;
-  state.required_client_height = buttons_y + button_height + margin;
+  state.required_client_height = buttons_y + button_height * 2 + gap + margin;
 
   const auto apply_font = [&state](const HWND control) {
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(state.font), TRUE);
@@ -108,6 +112,7 @@ void update_font_and_layout(AppState& state) {
   apply_font(state.status_label);
   apply_font(state.settings_button);
   apply_font(state.library_button);
+  apply_font(state.updates_button);
 }
 
 // Converts the layout's required client size into a window size, accounting for the frame and the
@@ -171,6 +176,10 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
       state->library_button = CreateWindowExW(
           0, L"BUTTON", L"Clip &Library", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 1,
           1, window, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(kOpenLibrary)),
+          GetModuleHandleW(nullptr), nullptr);
+      state->updates_button = CreateWindowExW(
+          0, L"BUTTON", L"Check for &Updates", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+          0, 0, 1, 1, window, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(kOpenUpdates)),
           GetModuleHandleW(nullptr), nullptr);
       naddle::desktop::apply_window_theme(window);
       update_font_and_layout(*state);
@@ -252,6 +261,8 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
           naddle::desktop::show_settings_window(instance);
         } else if (command_id == kOpenLibrary) {
           naddle::desktop::show_library_window(instance);
+        } else if (command_id == kOpenUpdates) {
+          naddle::desktop::show_updates_window(instance);
         }
       }
       return 0;

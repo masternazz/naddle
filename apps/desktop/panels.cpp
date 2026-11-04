@@ -52,6 +52,9 @@ constexpr int id_excluded_apps = 1017;
 constexpr int id_codec = 1018;
 constexpr int id_cpu_warning = 1019;
 
+constexpr int id_update_check = 3001;
+constexpr int id_update_status = 3002;
+
 constexpr int id_list = 2001;
 constexpr int id_refresh = 2010;
 constexpr int id_open_folder = 2011;
@@ -72,6 +75,7 @@ constexpr int id_status = 2020;
 
 HWND g_settings_window = nullptr;
 HWND g_library_window = nullptr;
+HWND g_updates_window = nullptr;
 HFONT g_font = nullptr;
 std::vector<std::string> g_capture_target_ids;
 
@@ -207,6 +211,161 @@ void size_panel_to_content(const HWND window, const int content_width, const int
                            GetDpiForWindow(window));
   SetWindowPos(window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+[[nodiscard]] std::filesystem::path updater_path() {
+  std::wstring executable(32768, L'\0');
+  const DWORD length = GetModuleFileNameW(nullptr, executable.data(),
+                                          static_cast<DWORD>(executable.size()));
+  if (length == 0 || length == executable.size()) {
+    return {};
+  }
+  executable.resize(length);
+  return std::filesystem::path(executable).replace_filename(L"naddle-updater.exe");
+}
+
+// The updater is invoked only after an explicit button click. Capture its small JSON response so
+// the Studio can show the outcome without opening a command window or changing any files.
+[[nodiscard]] std::optional<std::string> run_update_check() {
+  const auto updater = updater_path();
+  if (updater.empty() || !std::filesystem::is_regular_file(updater)) {
+    return std::nullopt;
+  }
+
+  SECURITY_ATTRIBUTES attributes{.nLength = sizeof(SECURITY_ATTRIBUTES), .bInheritHandle = TRUE};
+  HANDLE read_pipe = nullptr;
+  HANDLE write_pipe = nullptr;
+  if (CreatePipe(&read_pipe, &write_pipe, &attributes, 0) == FALSE ||
+      SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0) == FALSE) {
+    if (read_pipe != nullptr) CloseHandle(read_pipe);
+    if (write_pipe != nullptr) CloseHandle(write_pipe);
+    return std::nullopt;
+  }
+
+  std::wstring command = L"\"" + updater.wstring() + L"\" --check";
+  STARTUPINFOW startup{.cb = sizeof(STARTUPINFOW), .dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES,
+                       .wShowWindow = SW_HIDE, .hStdOutput = write_pipe, .hStdError = write_pipe};
+  PROCESS_INFORMATION process{};
+  const BOOL started = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
+                                      CREATE_NO_WINDOW, nullptr, updater.parent_path().c_str(),
+                                      &startup, &process);
+  CloseHandle(write_pipe);
+  if (started == FALSE) {
+    CloseHandle(read_pipe);
+    return std::nullopt;
+  }
+
+  const DWORD wait_result = WaitForSingleObject(process.hProcess, 10000);
+  if (wait_result == WAIT_TIMEOUT) {
+    TerminateProcess(process.hProcess, EXIT_FAILURE);
+  }
+  if (wait_result != WAIT_OBJECT_0) {
+    CloseHandle(read_pipe);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return std::nullopt;
+  }
+
+  std::string output;
+  char buffer[512];
+  DWORD read = 0;
+  while (ReadFile(read_pipe, buffer, sizeof(buffer), &read, nullptr) != FALSE && read != 0) {
+    output.append(buffer, read);
+  }
+  DWORD exit_code = EXIT_FAILURE;
+  GetExitCodeProcess(process.hProcess, &exit_code);
+  CloseHandle(read_pipe);
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  if (exit_code != EXIT_SUCCESS) {
+    return std::nullopt;
+  }
+  return output;
+}
+
+[[nodiscard]] std::string json_field(const std::string_view input, const std::string_view key) {
+  const std::string needle = "\"" + std::string(key) + "\":\"";
+  const auto start = input.find(needle);
+  if (start == std::string_view::npos) {
+    return {};
+  }
+  const auto value = start + needle.size();
+  const auto end = input.find('"', value);
+  return end == std::string_view::npos ? std::string{} : std::string(input.substr(value, end - value));
+}
+
+[[nodiscard]] bool json_true(const std::string_view input, const std::string_view key) {
+  return input.find("\"" + std::string(key) + "\":true") != std::string_view::npos;
+}
+
+// ---- Updates window ----------------------------------------------------------------------------
+
+void build_updates_controls(const HWND window) {
+  ensure_font(window);
+  make_label(window, L"Updates are checked only when you press this button.", 20, 18, 440);
+  make_label(window, L"Naddle never downloads or installs an update automatically.", 20, 46, 440);
+  make_label(window, L"Packages are unsigned; Windows may show a warning.", 20, 74, 440);
+  make_control(window, L"BUTTON", L"Check GitHub Releases", BS_DEFPUSHBUTTON, 20, 112, 440, 32,
+               id_update_check);
+  make_control(window, L"STATIC", L"No check has been run in this Studio session.", SS_LEFT, 20, 158,
+               440, 56, id_update_status);
+  size_panel_to_content(window, 480, 234);
+}
+
+void check_for_update(const HWND window) {
+  const HWND status = GetDlgItem(window, id_update_status);
+  SetWindowTextW(status, L"Checking GitHub Releases…");
+  EnableWindow(GetDlgItem(window, id_update_check), FALSE);
+  const auto response = run_update_check();
+  EnableWindow(GetDlgItem(window, id_update_check), TRUE);
+  if (!response.has_value()) {
+    SetWindowTextW(status, L"Could not check GitHub Releases. Your installed Naddle was not changed.");
+    return;
+  }
+  if (!json_true(*response, "available")) {
+    const std::string warning = json_field(*response, "warning");
+    SetWindowTextW(status, widen(warning.empty() ? "No usable release package is published yet." : warning).c_str());
+    return;
+  }
+  const std::string version = json_field(*response, "version");
+  std::wstring message = L"Version " + widen(version) +
+                         L" is available. It has not been downloaded or installed. "
+                         L"Downloading, upgrading, and downgrading will each require your confirmation.";
+  SetWindowTextW(status, message.c_str());
+}
+
+LRESULT CALLBACK updates_procedure(const HWND window, const UINT message, const WPARAM wparam,
+                                   const LPARAM lparam) {
+  switch (message) {
+    case WM_CREATE:
+      build_updates_controls(window);
+      return 0;
+    case WM_COMMAND:
+      if (LOWORD(wparam) == id_update_check && HIWORD(wparam) == BN_CLICKED) {
+        check_for_update(window);
+      }
+      return 0;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+      if (const HBRUSH brush = handle_control_colour(message, wparam); brush != nullptr) {
+        return reinterpret_cast<LRESULT>(brush);
+      }
+      return DefWindowProcW(window, message, wparam, lparam);
+    case WM_DRAWITEM:
+      if (const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lparam); item != nullptr) {
+        draw_themed_button(*item);
+      }
+      return TRUE;
+    case WM_CLOSE:
+      DestroyWindow(window);
+      return 0;
+    case WM_DESTROY:
+      g_updates_window = nullptr;
+      return 0;
+    default:
+      return DefWindowProcW(window, message, wparam, lparam);
+  }
 }
 
 // ---- Settings window ---------------------------------------------------------------------------
@@ -1043,6 +1202,11 @@ void show_settings_window(const HINSTANCE instance) {
 void show_library_window(const HINSTANCE instance) {
   show_singleton(g_library_window, L"NaddleLibraryWindow", L"Naddle Clip Library",
                  library_procedure, 710, 400, instance);
+}
+
+void show_updates_window(const HINSTANCE instance) {
+  show_singleton(g_updates_window, L"NaddleUpdatesWindow", L"Naddle Updates", updates_procedure,
+                 480, 234, instance);
 }
 
 }  // namespace naddle::desktop
