@@ -113,7 +113,9 @@ struct AudioTrackRing {
 
   void append(
       ReplayTimelineClock& clock,
-      const std::function<PrivacyOutputPlan(std::chrono::nanoseconds)>& privacy_plan_at) {
+      const std::function<PrivacyOutputPlan(std::chrono::nanoseconds)>& privacy_plan_at,
+      const std::function<bool(std::chrono::nanoseconds, std::chrono::nanoseconds)>&
+          crosses_privacy_transition) {
     for (naddle::audio::PcmCapturedPacket& packet : session.take_packets()) {
       if (packet.frame_count == 0 || packet.samples.empty()) {
         continue;
@@ -129,6 +131,8 @@ struct AudioTrackRing {
       // A WASAPI packet can straddle a privacy boundary. Preserve no portion of a mixed-policy
       // packet: losing at most one packet is preferable to leaking a protected interval.
       if (!timestamp.has_value() || !end_timestamp.has_value() ||
+          crosses_privacy_transition(packet.monotonic_timestamp, packet_end) ||
+          *end_timestamp - *timestamp != duration ||
           !permits_audio(privacy_plan_at(packet.monotonic_timestamp), config.id) ||
           !permits_audio(privacy_plan_at(packet_end), config.id)) {
         continue;
@@ -497,6 +501,12 @@ class ReplayRecorder::Impl final {
       }
       return privacy_output_plan(mode);
     };
+    auto crosses_privacy_transition = [&privacy_history](const std::chrono::nanoseconds start,
+                                                          const std::chrono::nanoseconds end) {
+      return std::ranges::any_of(privacy_history, [start, end](const PrivacyTransition& transition) {
+        return transition.at > start && transition.at < end;
+      });
+    };
     apply_privacy_transitions(std::chrono::nanoseconds{first_ts});
     PrivacyOutputPlan privacy_plan = privacy_plan_at(std::chrono::nanoseconds{first_ts});
     if (privacy_plan.video == PrivacyVideoOutput::black && !ensure_black_frame(*held->texture.Get())) {
@@ -567,7 +577,7 @@ class ReplayRecorder::Impl final {
       const auto steady_now = std::chrono::steady_clock::now();
       if (steady_now - last_audio_drain >= 200ms) {
         last_audio_drain = steady_now;
-        drain_audio(timeline, privacy_plan_at);
+        drain_audio(timeline, privacy_plan_at, crosses_privacy_transition);
       }
       if (steady_now - last_foreground_poll >= 1s) {
         last_foreground_poll = steady_now;
@@ -580,7 +590,7 @@ class ReplayRecorder::Impl final {
       ingest_encoder_output();
     }
     apply_privacy_transitions(std::chrono::nanoseconds{now_qpc_nanoseconds()});
-    drain_audio(timeline, privacy_plan_at);
+    drain_audio(timeline, privacy_plan_at, crosses_privacy_transition);
     teardown();
   }
 
@@ -601,7 +611,9 @@ class ReplayRecorder::Impl final {
 
   void drain_audio(
       ReplayTimelineClock& timeline,
-      const std::function<PrivacyOutputPlan(std::chrono::nanoseconds)>& privacy_plan_at) {
+      const std::function<PrivacyOutputPlan(std::chrono::nanoseconds)>& privacy_plan_at,
+      const std::function<bool(std::chrono::nanoseconds, std::chrono::nanoseconds)>&
+          crosses_privacy_transition) {
     std::scoped_lock lock(mutex_);
     const auto newest = segmenter_.newest_timestamp();
     const auto horizon = newest > options_.segment_config.retention
@@ -609,7 +621,7 @@ class ReplayRecorder::Impl final {
                              : std::chrono::nanoseconds::zero();
     for (auto& ring : audio_rings_) {
       if (ring->started) {
-        ring->append(timeline, privacy_plan_at);
+        ring->append(timeline, privacy_plan_at, crosses_privacy_transition);
         ring->trim(horizon);
       }
     }
