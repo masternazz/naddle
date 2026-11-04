@@ -8,8 +8,10 @@
 
 namespace naddle {
 
-inline constexpr std::uint32_t current_settings_schema = 1;
+inline constexpr std::uint32_t current_settings_schema = 2;
 
+enum class ResourceProfile { lite, full };
+enum class FocusPrivacyMode { black_video_keep_microphone, pause_capture, continue_capture };
 enum class CaptureMode { automatic_game, window, display };
 enum class EncoderPreference { automatic, nvidia, amd, intel, cpu };
 enum class CodecPreference { h264, hevc, av1 };
@@ -48,6 +50,10 @@ struct ReplaySettings {
 
 struct AppSettings {
   std::uint32_t schema_version{current_settings_schema};
+  ResourceProfile resource_profile{ResourceProfile::lite};
+  FocusPrivacyMode focus_privacy_mode{FocusPrivacyMode::black_video_keep_microphone};
+  std::vector<std::string> excluded_executables;
+  std::uint64_t library_budget_bytes{20ULL * 1024 * 1024 * 1024};
   CaptureMode capture_mode{CaptureMode::automatic_game};
   std::string capture_target_id;
   VideoSettings video;
@@ -63,6 +69,8 @@ struct ValidationIssue {
 
 [[nodiscard]] std::vector<ValidationIssue> validate_settings(const AppSettings& settings);
 [[nodiscard]] bool has_validation_errors(const std::vector<ValidationIssue>& issues);
+[[nodiscard]] std::string_view to_string(ResourceProfile profile);
+[[nodiscard]] std::string_view to_string(FocusPrivacyMode mode);
 [[nodiscard]] std::string_view to_string(CaptureMode mode);
 [[nodiscard]] std::string_view to_string(EncoderPreference encoder);
 [[nodiscard]] std::string_view to_string(CodecPreference codec);

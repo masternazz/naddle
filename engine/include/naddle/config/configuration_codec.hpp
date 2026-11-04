@@ -11,7 +11,7 @@
 
 namespace naddle::config {
 
-inline constexpr std::uint32_t current_configuration_format = 2;
+inline constexpr std::uint32_t current_configuration_format = 3;
 
 struct ConfigurationDocument {
   std::uint32_t format_version{current_configuration_format};

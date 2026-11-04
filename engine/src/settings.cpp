@@ -1,10 +1,58 @@
+#include <Windows.h>
+
 #include <algorithm>
 #include <limits>
 #include <naddle/config/settings.hpp>
+#include <optional>
 #include <set>
 
 namespace naddle {
 namespace {
+
+struct OrdinalIgnoreCaseLess {
+  bool operator()(const std::wstring& left, const std::wstring& right) const {
+    return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
+                                static_cast<int>(right.size()), TRUE) == CSTR_LESS_THAN;
+  }
+};
+
+[[nodiscard]] std::optional<std::wstring> executable_filename(const std::string& name) {
+  if (name.empty() || name.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+      name.back() == '.' || name.back() == ' ' ||
+      name.find_first_of("<>:\"/\\|?*") != std::string::npos ||
+      std::ranges::any_of(name, [](const unsigned char character) { return character < 0x20U; })) {
+    return std::nullopt;
+  }
+  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.data(),
+                                        static_cast<int>(name.size()), nullptr, 0);
+  if (length <= 0 || length > 255) {
+    return std::nullopt;
+  }
+  std::wstring filename(static_cast<std::size_t>(length), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.data(), static_cast<int>(name.size()),
+                          filename.data(), length) != length) {
+    return std::nullopt;
+  }
+
+  // Windows device names remain reserved even when followed by a file extension.
+  const auto stem = filename.substr(0, filename.find(L'.'));
+  for (const std::wstring_view reserved : {L"CON", L"PRN", L"AUX", L"NUL", L"CONIN$", L"CONOUT$"}) {
+    if (CompareStringOrdinal(stem.data(), static_cast<int>(stem.size()), reserved.data(),
+                             static_cast<int>(reserved.size()), TRUE) == CSTR_EQUAL) {
+      return std::nullopt;
+    }
+  }
+  if (stem.size() == 4) {
+    const auto prefix = stem.substr(0, 3);
+    const bool port = CompareStringOrdinal(prefix.data(), 3, L"COM", 3, TRUE) == CSTR_EQUAL ||
+                      CompareStringOrdinal(prefix.data(), 3, L"LPT", 3, TRUE) == CSTR_EQUAL;
+    const wchar_t digit = stem.back();
+    if (port && ((digit >= L'1' && digit <= L'9') || digit == L'¹' || digit == L'²' || digit == L'³')) {
+      return std::nullopt;
+    }
+  }
+  return filename;
+}
 
 void add_error(std::vector<ValidationIssue>& issues, std::string field, std::string message) {
   issues.push_back(ValidationIssue{
@@ -29,6 +77,28 @@ std::vector<ValidationIssue> validate_settings(const AppSettings& settings) {
 
   if (settings.schema_version != current_settings_schema) {
     add_error(issues, "schema_version", "Settings must be migrated before they can be applied.");
+  }
+
+  if (settings.resource_profile != ResourceProfile::lite &&
+      settings.resource_profile != ResourceProfile::full) {
+    add_error(issues, "resource_profile", "Resource profile is unsupported.");
+  }
+  if (settings.focus_privacy_mode != FocusPrivacyMode::black_video_keep_microphone &&
+      settings.focus_privacy_mode != FocusPrivacyMode::pause_capture &&
+      settings.focus_privacy_mode != FocusPrivacyMode::continue_capture) {
+    add_error(issues, "focus_privacy_mode", "Focus privacy mode is unsupported.");
+  }
+  if (settings.library_budget_bytes == 0) {
+    add_error(issues, "library_budget_bytes", "Library budget must be greater than zero.");
+  }
+  std::set<std::wstring, OrdinalIgnoreCaseLess> excluded_names;
+  for (const auto& name : settings.excluded_executables) {
+    const auto filename = executable_filename(name);
+    if (!filename) {
+      add_error(issues, "excluded_executables", "Every exclusion must be a valid executable filename.");
+    } else if (!excluded_names.insert(*filename).second) {
+      add_error(issues, "excluded_executables", "Executable exclusions must be unique ignoring case.");
+    }
   }
 
   const bool native_resolution = settings.video.width == 0 && settings.video.height == 0;
@@ -127,6 +197,28 @@ std::vector<ValidationIssue> validate_settings(const AppSettings& settings) {
 bool has_validation_errors(const std::vector<ValidationIssue>& issues) {
   return std::ranges::any_of(
       issues, [](const ValidationIssue& issue) { return issue.severity == IssueSeverity::error; });
+}
+
+std::string_view to_string(const ResourceProfile profile) {
+  switch (profile) {
+    case ResourceProfile::lite:
+      return "lite";
+    case ResourceProfile::full:
+      return "full";
+  }
+  return "unknown";
+}
+
+std::string_view to_string(const FocusPrivacyMode mode) {
+  switch (mode) {
+    case FocusPrivacyMode::black_video_keep_microphone:
+      return "black_video_keep_microphone";
+    case FocusPrivacyMode::pause_capture:
+      return "pause_capture";
+    case FocusPrivacyMode::continue_capture:
+      return "continue_capture";
+  }
+  return "unknown";
 }
 
 std::string_view to_string(const CaptureMode mode) {
