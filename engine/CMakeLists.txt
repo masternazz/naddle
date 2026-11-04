@@ -66,6 +66,7 @@ add_library(
     src/service_protocol.cpp
     src/ui_desktop_model.cpp
     src/ui_recorder_controller.cpp
+    src/update_release.cpp
 )
 
 add_library(Naddle::Engine ALIAS naddle_engine)
