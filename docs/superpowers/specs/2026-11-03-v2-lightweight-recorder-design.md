@@ -66,6 +66,16 @@ Host using existing local IPC and does not own capture state.
 Closing or minimizing Studio exits the Studio process and releases its memory.
 The Recorder Host continues buffering and saving clips without interruption.
 
+Studio follows an app-screen design system rather than a generic dashboard:
+actual clips, preview frames, recorder state, storage limits, and the user's
+next action are the primary content. It defaults to a restrained true-black
+media workspace with an optional light theme. Native Windows controls retain
+their familiar accessibility and keyboard behavior, while the clip grid,
+preview, waveform, timeline, and track controls use a custom media surface.
+The design uses quiet neutral chrome and flat surfaces; color is reserved for
+recording state, failures, and track data. Glass effects, glow, neon treatment,
+decorative KPI tiles, and idle visual animation are explicitly excluded.
+
 ## Capture and privacy behavior
 
 Auto Game is the default capture target. It detects an eligible foreground game
