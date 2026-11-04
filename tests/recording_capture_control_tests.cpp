@@ -29,6 +29,11 @@ void test_target_validation() {
   const ReplayCaptureTarget display{.target = {.kind = naddle::capture::FrameSourceTargetKind::Display,
                                                .source_id = "display-1"}};
   expect(display.valid(), "a display source ID is accepted");
+
+  const ReplayCaptureTarget invalid_kind{
+      .target = {.kind = static_cast<naddle::capture::FrameSourceTargetKind>(255),
+                 .source_id = "not-a-real-target"}};
+  expect(!invalid_kind.valid(), "unsupported target kinds are rejected");
 }
 
 void test_privacy_output_plans() {

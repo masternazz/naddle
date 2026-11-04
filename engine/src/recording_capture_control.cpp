@@ -3,7 +3,11 @@
 namespace naddle::recording {
 
 bool ReplayCaptureTarget::valid() const noexcept {
-  return !target.source_id.empty();
+  if (target.source_id.empty()) {
+    return false;
+  }
+  return target.kind == capture::FrameSourceTargetKind::Display ||
+         target.kind == capture::FrameSourceTargetKind::Window;
 }
 
 PrivacyOutputPlan privacy_output_plan(const ReplayPrivacyMode mode) noexcept {
