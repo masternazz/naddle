@@ -55,6 +55,7 @@ add_library(
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
     src/recorder_coordinator.cpp
+    src/recording_capture_control.cpp
     src/recording_encode_dimensions.cpp
     src/recording_replay_recorder_windows.cpp
     src/runtime_command_dispatcher.cpp

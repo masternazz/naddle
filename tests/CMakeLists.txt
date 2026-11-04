@@ -222,6 +222,13 @@ naddle_set_warnings(naddle_recording_encode_dimensions_tests)
 add_test(NAME naddle_recording_encode_dimensions_tests
          COMMAND naddle_recording_encode_dimensions_tests)
 
+add_executable(naddle_recording_capture_control_tests recording_capture_control_tests.cpp)
+target_compile_features(naddle_recording_capture_control_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_recording_capture_control_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_recording_capture_control_tests)
+add_test(NAME naddle_recording_capture_control_tests
+         COMMAND naddle_recording_capture_control_tests)
+
 add_executable(naddle_media_mp4_writer_tests media_mp4_writer_tests.cpp)
 target_compile_features(naddle_media_mp4_writer_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_media_mp4_writer_tests PRIVATE Naddle::Engine)

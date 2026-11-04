@@ -1,0 +1,82 @@
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <naddle/recording/capture_control.hpp>
+#include <string>
+
+namespace {
+
+using namespace std::chrono_literals;
+using naddle::recording::PrivacyVideoOutput;
+using naddle::recording::ReplayCaptureTarget;
+using naddle::recording::ReplayPrivacyControl;
+using naddle::recording::ReplayPrivacyMode;
+using naddle::recording::ReplayTimelineClock;
+
+int failures = 0;
+
+void expect(const bool condition, const std::string& message) {
+  if (!condition) {
+    std::cerr << "FAILED: " << message << '\n';
+    ++failures;
+  }
+}
+
+void test_target_validation() {
+  const ReplayCaptureTarget missing{};
+  expect(!missing.valid(), "capture targets require a stable source ID");
+
+  const ReplayCaptureTarget display{.target = {.kind = naddle::capture::FrameSourceTargetKind::Display,
+                                               .source_id = "display-1"}};
+  expect(display.valid(), "a display source ID is accepted");
+}
+
+void test_privacy_output_plans() {
+  ReplayPrivacyControl control;
+  auto plan = control.output_plan();
+  expect(plan.video == PrivacyVideoOutput::live, "live mode emits captured video");
+  expect(plan.system_audio && plan.microphone_audio && plan.voice_audio,
+         "live mode permits every enabled audio track");
+
+  expect(control.set_mode(ReplayPrivacyMode::black_video_microphone_only),
+         "a privacy transition reports a change");
+  plan = control.output_plan();
+  expect(plan.video == PrivacyVideoOutput::black, "black privacy mode emits black video");
+  expect(!plan.system_audio && plan.microphone_audio && !plan.voice_audio,
+         "black privacy mode retains only the microphone");
+  expect(!control.set_mode(ReplayPrivacyMode::black_video_microphone_only),
+         "setting the same privacy mode is idempotent");
+
+  expect(control.set_mode(ReplayPrivacyMode::pause_all), "pause mode changes the control state");
+  plan = control.output_plan();
+  expect(plan.video == PrivacyVideoOutput::none, "pause mode emits no video");
+  expect(!plan.system_audio && !plan.microphone_audio && !plan.voice_audio,
+         "pause mode retains no audio");
+}
+
+void test_pause_excludes_elapsed_time() {
+  ReplayTimelineClock clock;
+  clock.reset(10s);
+  expect(clock.map(10s) == 0ns, "the epoch maps to zero replay time");
+  expect(clock.map(14s) == 4s, "live elapsed time advances replay time");
+
+  clock.pause(15s);
+  expect(!clock.map(18s).has_value(), "paused time cannot produce replay timestamps");
+  clock.resume(25s);
+  expect(clock.map(25s) == 5s, "resume excludes the paused interval");
+  expect(clock.map(27s) == 7s, "replay time resumes at normal speed");
+}
+
+}  // namespace
+
+int main() {
+  test_target_validation();
+  test_privacy_output_plans();
+  test_pause_excludes_elapsed_time();
+  if (failures == 0) {
+    std::cout << "All Naddle replay capture-control tests passed.\n";
+    return EXIT_SUCCESS;
+  }
+  std::cerr << failures << " replay capture-control test(s) failed.\n";
+  return EXIT_FAILURE;
+}

@@ -1,0 +1,84 @@
+#include <naddle/recording/capture_control.hpp>
+
+namespace naddle::recording {
+
+bool ReplayCaptureTarget::valid() const noexcept {
+  return !target.source_id.empty();
+}
+
+PrivacyOutputPlan privacy_output_plan(const ReplayPrivacyMode mode) noexcept {
+  switch (mode) {
+    case ReplayPrivacyMode::live:
+      return {};
+    case ReplayPrivacyMode::black_video_microphone_only:
+      return {.video = PrivacyVideoOutput::black,
+              .system_audio = false,
+              .microphone_audio = true,
+              .voice_audio = false};
+    case ReplayPrivacyMode::pause_all:
+      return {.video = PrivacyVideoOutput::none,
+              .system_audio = false,
+              .microphone_audio = false,
+              .voice_audio = false};
+  }
+  return {};
+}
+
+bool ReplayPrivacyControl::set_mode(const ReplayPrivacyMode mode) noexcept {
+  ReplayPrivacyMode expected = mode_.load(std::memory_order_relaxed);
+  while (expected != mode) {
+    if (mode_.compare_exchange_weak(expected, mode, std::memory_order_release,
+                                    std::memory_order_relaxed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+ReplayPrivacyMode ReplayPrivacyControl::mode() const noexcept {
+  return mode_.load(std::memory_order_acquire);
+}
+
+PrivacyOutputPlan ReplayPrivacyControl::output_plan() const noexcept {
+  return privacy_output_plan(mode());
+}
+
+void ReplayTimelineClock::reset(const Timestamp source_epoch) noexcept {
+  epoch_ = source_epoch;
+  paused_at_ = Timestamp::zero();
+  total_paused_ = Timestamp::zero();
+  initialized_ = true;
+  paused_ = false;
+}
+
+void ReplayTimelineClock::pause(const Timestamp source_time) noexcept {
+  if (!initialized_ || paused_ || source_time < epoch_) {
+    return;
+  }
+  paused_at_ = source_time;
+  paused_ = true;
+}
+
+void ReplayTimelineClock::resume(const Timestamp source_time) noexcept {
+  if (!initialized_ || !paused_) {
+    return;
+  }
+  if (source_time >= paused_at_) {
+    total_paused_ += source_time - paused_at_;
+  }
+  paused_ = false;
+}
+
+std::optional<ReplayTimelineClock::Timestamp> ReplayTimelineClock::map(
+    const Timestamp source_time) const noexcept {
+  if (!initialized_ || paused_ || source_time < epoch_) {
+    return std::nullopt;
+  }
+  const Timestamp elapsed = source_time - epoch_;
+  if (elapsed < total_paused_) {
+    return std::nullopt;
+  }
+  return elapsed - total_paused_;
+}
+
+}  // namespace naddle::recording
