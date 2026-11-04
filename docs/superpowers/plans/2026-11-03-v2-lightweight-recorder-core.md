@@ -10,6 +10,12 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-03-v2-lightweight-recorder-design.md`
 
+> **Execution update (2026-11-03):** Tasks 1–3 are complete. Task 4 was
+> deliberately stopped because `ReplayRecorder` could not accept a selected
+> target or apply privacy behavior. Its replacement is
+> `2026-11-03-v2-capture-control-engine.md`; complete that plan before
+> resuming this plan's Host and health work.
+
 ## Global Constraints
 
 - Windows 10/11 only; retain C++20/CMake/Visual Studio 2022.
