@@ -348,6 +348,13 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
       return 0;
     case WM_SIZE:
       if (state != nullptr) {
+        // Studio is strictly on-demand in V2. The Recorder Host owns background duties; a
+        // minimized Studio exits and releases its controller, UI, and media-preview memory.
+        if (wparam == SIZE_MINIMIZED && !state->exiting) {
+          state->exiting = true;
+          DestroyWindow(window);
+          return 0;
+        }
         update_font_and_layout(*state);
       }
       return 0;
@@ -435,9 +442,8 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
       }
       return 0;
     case WM_CLOSE:
-      if (state != nullptr && !state->exiting) {
-        ShowWindow(window, SW_HIDE);
-        return 0;
+      if (state != nullptr) {
+        state->exiting = true;
       }
       break;
     case WM_DESTROY:
