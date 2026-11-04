@@ -56,6 +56,13 @@ pause/resume, Lite/Full profile selection, audio/microphone quick toggles,
 privacy behavior, and an action to open Studio. Advanced settings belong in
 Studio.
 
+Recorder supports multiple replay-save hotkeys backed by the same rolling
+buffer, such as 30 seconds, two minutes, and five minutes. It also supports
+moment-marker hotkeys, which record only timestamps in the replay timeline;
+markers do not create another capture pipeline or retain additional video in
+memory. Recorder names clips from the selected game and capture time, with a
+manual rename available in Studio.
+
 ### Studio
 
 Studio is a distinct, on-demand process. It provides the clip library, search,
@@ -82,6 +89,12 @@ Auto Game is the default capture target. It detects an eligible foreground game
 and selects an applicable profile. Window and Display capture remain explicit
 user-selectable alternatives.
 
+Users may create per-game profiles covering Lite/Full selection, target mode,
+replay duration hotkeys, audio inclusion and levels, privacy behavior, storage
+budget, and explicit application exclusions. A blacklisted app is never chosen
+by Auto Game. This protects launchers, browsers, and other sensitive windows
+without requiring a capture session to be active.
+
 When the selected game loses focus in Auto Game mode, Naddle writes black video
 frames by default while preserving microphone audio. This retains voice-chat
 context without capturing the desktop or browser. Advanced settings offer
@@ -90,6 +103,12 @@ be shown in the tray and Studio.
 
 Saved clips are finalized asynchronously; capture takes priority over catalog
 updates, thumbnail generation, cleanup, and other deferred work.
+
+The tray reports a small, understandable recorder state: waiting for a game,
+armed and buffering, privacy masking, CPU fallback, storage pause, and the
+last successful clip. An optional minimal overlay may show the same state while
+gaming; it is disabled by default and does not include a performance-counter
+dashboard.
 
 ## Resource and failure contract
 
@@ -108,6 +127,14 @@ host pauses capture, plays a small sound, and presents a non-stealing tray
 notification. It must never delete saved clips automatically or steal focus
 from a game. Capture resumes only after the condition is cleared or the user
 changes settings.
+
+Each game may have a library-storage budget in addition to the global limit.
+Favorites are protected. Storage limits ask the user to make space; a
+user-initiated cleanup sends eligible older clips to Naddle's recoverable
+recycle area rather than permanently deleting them. Reconciliation of this
+area, external clip-folder indexing, thumbnail generation, diagnostic bundle
+creation, and similar library work run only in Studio or as explicitly
+scheduled low-priority work; they are never persistent Recorder services.
 
 Encoder errors, target loss, audio-device changes, and unsupported settings
 follow the same rule: maintain a safe state, report an actionable tray status,
@@ -155,6 +182,12 @@ priority and canceled or deferred when capture health requires resources.
 8. Automated tests cover lifecycle ownership, profile transitions, privacy
    transitions, storage pause/recovery, and IPC behavior. Hardware diagnostics
    measure the RAM and CPU budgets on representative GPU and CPU-only systems.
+9. Multiple clip-duration hotkeys and moment markers reuse a single replay
+   buffer without increasing steady-state capture memory.
+10. Per-game privacy, audio, storage, and exclusion rules take effect before
+    capture begins; a blacklisted application cannot be selected by Auto Game.
+11. Studio-only maintenance work cannot become a permanent idle Recorder task,
+    and favorites remain recoverable during retention cleanup.
 
 ## Explicitly deferred
 
