@@ -4,6 +4,7 @@
 #include <chrono>
 #include <naddle/capture/frame_source.hpp>
 #include <optional>
+#include <vector>
 
 namespace naddle::recording {
 
@@ -73,9 +74,14 @@ class ReplayTimelineClock final {
   [[nodiscard]] std::optional<Timestamp> map(Timestamp source_time) const noexcept;
 
  private:
+  struct PauseInterval {
+    Timestamp started{};
+    Timestamp ended{};
+  };
+
   Timestamp epoch_{};
   Timestamp paused_at_{};
-  Timestamp total_paused_{};
+  std::vector<PauseInterval> pauses_;
   bool initialized_{};
   bool paused_{};
 };

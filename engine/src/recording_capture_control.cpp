@@ -66,7 +66,7 @@ PrivacyOutputPlan ReplayPrivacyControl::output_plan() const noexcept {
 void ReplayTimelineClock::reset(const Timestamp source_epoch) noexcept {
   epoch_ = source_epoch;
   paused_at_ = Timestamp::zero();
-  total_paused_ = Timestamp::zero();
+  pauses_.clear();
   initialized_ = true;
   paused_ = false;
 }
@@ -84,21 +84,34 @@ void ReplayTimelineClock::resume(const Timestamp source_time) noexcept {
     return;
   }
   if (source_time >= paused_at_) {
-    total_paused_ += source_time - paused_at_;
+    pauses_.push_back({.started = paused_at_, .ended = source_time});
   }
   paused_ = false;
 }
 
 std::optional<ReplayTimelineClock::Timestamp> ReplayTimelineClock::map(
     const Timestamp source_time) const noexcept {
-  if (!initialized_ || paused_ || source_time < epoch_) {
+  if (!initialized_ || source_time < epoch_) {
     return std::nullopt;
+  }
+  if (paused_ && source_time >= paused_at_) {
+    return std::nullopt;
+  }
+  Timestamp total_paused{};
+  for (const PauseInterval& interval : pauses_) {
+    if (source_time < interval.started) {
+      break;
+    }
+    if (source_time < interval.ended) {
+      return std::nullopt;
+    }
+    total_paused += interval.ended - interval.started;
   }
   const Timestamp elapsed = source_time - epoch_;
-  if (elapsed < total_paused_) {
+  if (elapsed < total_paused) {
     return std::nullopt;
   }
-  return elapsed - total_paused_;
+  return elapsed - total_paused;
 }
 
 }  // namespace naddle::recording

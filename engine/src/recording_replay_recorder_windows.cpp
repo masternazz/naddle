@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <naddle/audio/pcm_capture.hpp>
 #include <naddle/capture/frame_source.hpp>
@@ -19,6 +20,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <wrl/client.h>
 
 namespace naddle::recording {
 namespace {
@@ -31,6 +33,19 @@ constexpr media::TrackId mix_track_id = 2;
 constexpr media::TrackId system_track_id = 3;
 constexpr media::TrackId microphone_track_id = 4;
 constexpr media::TrackId voice_track_id = 5;
+
+[[nodiscard]] bool permits_audio(const PrivacyOutputPlan& plan, const media::TrackId track_id) {
+  if (track_id == system_track_id) {
+    return plan.system_audio;
+  }
+  if (track_id == microphone_track_id) {
+    return plan.microphone_audio;
+  }
+  if (track_id == voice_track_id) {
+    return plan.voice_audio;
+  }
+  return false;
+}
 
 // Finds the newest running process whose executable name matches, so voice-chat audio can be routed
 // to its own track. Returns zero when the application is not running.
@@ -84,32 +99,29 @@ constexpr media::TrackId voice_track_id = 5;
   return static_cast<std::int64_t>(seconds * 1'000'000'000.0L);
 }
 
-// One audio source's rolling history on the video timeline. WASAPI shared capture is continuous, so
-// packets are laid contiguously by accumulated duration from an epoch-relative anchor, matching the
-// muxer's exact-duration and non-overlap rules.
+// One audio source's rolling history on the video timeline. Packets are timestamped from their QPC
+// capture time through the shared timeline clock, so paused wall-clock time does not leak into a
+// saved replay.
 struct AudioTrackRing {
   naddle::audio::PcmCaptureSession session;
   media::PcmAudioTrackConfig config;
   bool started{};
-  bool anchored{};
-  std::chrono::nanoseconds next_timestamp{};
   std::vector<media::EncodedPacket> packets;
 
   explicit AudioTrackRing(naddle::audio::PcmCaptureConfig capture_config)
       : session(std::move(capture_config)) {}
 
-  void append(const std::chrono::nanoseconds video_epoch) {
+  void append(
+      ReplayTimelineClock& clock,
+      const std::function<PrivacyOutputPlan(std::chrono::nanoseconds)>& privacy_plan_at) {
     for (naddle::audio::PcmCapturedPacket& packet : session.take_packets()) {
       if (packet.frame_count == 0 || packet.samples.empty()) {
         continue;
       }
-      if (!anchored) {
-        const auto rebased = packet.monotonic_timestamp - video_epoch;
-        if (rebased < std::chrono::nanoseconds::zero()) {
-          continue;  // Captured before the first video frame; cannot precede the keyframe.
-        }
-        next_timestamp = rebased;
-        anchored = true;
+      const auto timestamp = clock.map(packet.monotonic_timestamp);
+      if (!timestamp.has_value() ||
+          !permits_audio(privacy_plan_at(packet.monotonic_timestamp), config.id)) {
+        continue;
       }
       const std::uint64_t expected_ns =
           (static_cast<std::uint64_t>(packet.frame_count) * 1'000'000'000ULL +
@@ -118,12 +130,11 @@ struct AudioTrackRing {
       const std::chrono::nanoseconds duration{static_cast<std::int64_t>(expected_ns)};
       packets.push_back(media::EncodedPacket{
           .track_id = config.id,
-          .timestamp = next_timestamp,
+          .timestamp = *timestamp,
           .duration = duration,
           .data = std::move(packet.samples),
           .keyframe = false,
       });
-      next_timestamp += duration;
     }
   }
 
@@ -208,7 +219,11 @@ class ReplayRecorder::Impl final {
         return false;
       }
     }
-    static_cast<void>(privacy_control_.set_mode(mode));
+    if (privacy_control_.set_mode(mode)) {
+      std::scoped_lock transition_lock(privacy_transition_mutex_);
+      privacy_transitions_.push_back(
+          {.mode = mode, .at = std::chrono::nanoseconds{now_qpc_nanoseconds()}});
+    }
     return true;
   }
 
@@ -266,6 +281,11 @@ class ReplayRecorder::Impl final {
   }
 
  private:
+  struct PrivacyTransition {
+    ReplayPrivacyMode mode{ReplayPrivacyMode::live};
+    std::chrono::nanoseconds at{};
+  };
+
   [[nodiscard]] bool open_capture() {
     source_ = std::make_unique<naddle::capture::FrameSource>(naddle::capture::FrameSourceOptions{
         .target = options_.capture_target.target,
@@ -286,7 +306,49 @@ class ReplayRecorder::Impl final {
                                               options_.maximum_width, options_.maximum_height);
     width_ = encode.width;
     height_ = encode.height;
-    video_epoch_ = std::chrono::nanoseconds{first_frame_->monotonic_timestamp_nanoseconds};
+    return true;
+  }
+
+  [[nodiscard]] bool ensure_black_frame(ID3D11Texture2D& reference) {
+    D3D11_TEXTURE2D_DESC reference_description{};
+    reference.GetDesc(&reference_description);
+    if (reference_description.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
+      return set_error("The capture source does not provide BGRA8 frames for privacy masking.");
+    }
+    if (black_frame_ != nullptr && black_frame_width_ == reference_description.Width &&
+        black_frame_height_ == reference_description.Height) {
+      return true;
+    }
+
+    D3D11_TEXTURE2D_DESC description{};
+    description.Width = reference_description.Width;
+    description.Height = reference_description.Height;
+    description.MipLevels = 1;
+    description.ArraySize = 1;
+    description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    description.SampleDesc.Count = 1;
+    description.Usage = D3D11_USAGE_DEFAULT;
+    description.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> frame;
+    const auto device = source_->device();
+    if (device == nullptr || FAILED(device->CreateTexture2D(&description, nullptr, &frame))) {
+      return set_error("Creating the GPU privacy mask frame failed.");
+    }
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view;
+    if (FAILED(device->CreateRenderTargetView(frame.Get(), nullptr, &view))) {
+      return set_error("Creating the GPU privacy mask view failed.");
+    }
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    if (context == nullptr) {
+      return set_error("Accessing the GPU privacy mask context failed.");
+    }
+    constexpr float black[] = {0.0F, 0.0F, 0.0F, 1.0F};
+    context->ClearRenderTargetView(view.Get(), black);
+    black_frame_ = std::move(frame);
+    black_frame_width_ = description.Width;
+    black_frame_height_ = description.Height;
     return true;
   }
 
@@ -393,11 +455,59 @@ class ReplayRecorder::Impl final {
     auto held = std::move(first_frame_);
     first_frame_.reset();
     const std::int64_t first_ts = held->monotonic_timestamp_nanoseconds;
-    if (!emit_frame(*held->texture.Get(), std::chrono::nanoseconds{first_ts})) {
+    ReplayTimelineClock timeline;
+    timeline.reset(std::chrono::nanoseconds{first_ts});
+    auto next_emit = std::chrono::nanoseconds{first_ts} + frame_duration_;
+    std::vector<PrivacyTransition> privacy_history{
+        {.mode = ReplayPrivacyMode::live, .at = std::chrono::nanoseconds{first_ts}}};
+    auto apply_privacy_transitions = [&](const std::chrono::nanoseconds now) {
+      std::vector<PrivacyTransition> pending;
+      {
+        std::scoped_lock transition_lock(privacy_transition_mutex_);
+        pending.swap(privacy_transitions_);
+      }
+      std::ranges::sort(pending, {}, &PrivacyTransition::at);
+      for (PrivacyTransition& transition : pending) {
+        transition.at = std::max(transition.at, std::chrono::nanoseconds{first_ts});
+        const ReplayPrivacyMode previous = privacy_history.back().mode;
+        if (transition.mode == previous) {
+          continue;
+        }
+        if (transition.mode == ReplayPrivacyMode::pause_all) {
+          timeline.pause(transition.at);
+        } else if (previous == ReplayPrivacyMode::pause_all) {
+          timeline.resume(transition.at);
+          next_emit = now;
+        }
+        privacy_history.push_back(transition);
+      }
+    };
+    auto privacy_plan_at = [&privacy_history](const std::chrono::nanoseconds timestamp) {
+      ReplayPrivacyMode mode = privacy_history.front().mode;
+      for (const PrivacyTransition& transition : privacy_history) {
+        if (transition.at > timestamp) {
+          break;
+        }
+        mode = transition.mode;
+      }
+      return privacy_output_plan(mode);
+    };
+    apply_privacy_transitions(std::chrono::nanoseconds{first_ts});
+    PrivacyOutputPlan privacy_plan = privacy_plan_at(std::chrono::nanoseconds{first_ts});
+    if (privacy_plan.video == PrivacyVideoOutput::black && !ensure_black_frame(*held->texture.Get())) {
+      set_health(ReplayCaptureHealth::capture_failed);
       teardown();
       return;
     }
-    auto next_emit = std::chrono::nanoseconds{first_ts} + frame_duration_;
+    ID3D11Texture2D* initial_texture = held->texture.Get();
+    if (privacy_plan.video == PrivacyVideoOutput::black) {
+      initial_texture = black_frame_.Get();
+    }
+    if (privacy_plan.video != PrivacyVideoOutput::none &&
+        !emit_frame(*initial_texture, std::chrono::nanoseconds::zero())) {
+      teardown();
+      return;
+    }
     auto last_audio_drain = std::chrono::steady_clock::now();
     auto last_foreground_poll = last_audio_drain - 1s;
     // Bound how many frames a single stalled iteration may catch up, so a hitch cannot burst.
@@ -412,24 +522,41 @@ class ReplayRecorder::Impl final {
         held = std::move(frame);
       }
       const std::chrono::nanoseconds now{now_qpc_nanoseconds()};
-      std::uint32_t emitted = 0;
-      while (next_emit <= now && emitted < max_catch_up) {
-        if (!emit_frame(*held->texture.Get(), next_emit)) {
-          teardown();
-          return;
-        }
-        next_emit += frame_duration_;
-        ++emitted;
-      }
-      // If capture stalled far past the cadence, resynchronize instead of encoding a long burst.
-      if (next_emit + frame_duration_ < now) {
+      apply_privacy_transitions(now);
+      privacy_plan = privacy_plan_at(now);
+
+      if (privacy_plan.video == PrivacyVideoOutput::none) {
         next_emit = now + frame_duration_;
+      } else {
+        std::uint32_t emitted = 0;
+        while (next_emit <= now && emitted < max_catch_up) {
+          ID3D11Texture2D* texture = held->texture.Get();
+          if (privacy_plan.video == PrivacyVideoOutput::black) {
+            if (!ensure_black_frame(*texture)) {
+              set_health(ReplayCaptureHealth::capture_failed);
+              teardown();
+              return;
+            }
+            texture = black_frame_.Get();
+          }
+          const auto replay_timestamp = timeline.map(next_emit);
+          if (replay_timestamp.has_value() && !emit_frame(*texture, *replay_timestamp)) {
+            teardown();
+            return;
+          }
+          next_emit += frame_duration_;
+          ++emitted;
+        }
+        // If capture stalled far past the cadence, resynchronize instead of encoding a long burst.
+        if (next_emit + frame_duration_ < now) {
+          next_emit = now + frame_duration_;
+        }
       }
 
       const auto steady_now = std::chrono::steady_clock::now();
       if (steady_now - last_audio_drain >= 200ms) {
         last_audio_drain = steady_now;
-        drain_audio();
+        drain_audio(timeline, privacy_plan_at);
       }
       if (steady_now - last_foreground_poll >= 1s) {
         last_foreground_poll = steady_now;
@@ -441,7 +568,8 @@ class ReplayRecorder::Impl final {
       std::scoped_lock lock(mutex_);
       ingest_encoder_output();
     }
-    drain_audio();
+    apply_privacy_transitions(std::chrono::nanoseconds{now_qpc_nanoseconds()});
+    drain_audio(timeline, privacy_plan_at);
     teardown();
   }
 
@@ -460,7 +588,9 @@ class ReplayRecorder::Impl final {
     active_application_ = std::move(name);
   }
 
-  void drain_audio() {
+  void drain_audio(
+      ReplayTimelineClock& timeline,
+      const std::function<PrivacyOutputPlan(std::chrono::nanoseconds)>& privacy_plan_at) {
     std::scoped_lock lock(mutex_);
     const auto newest = segmenter_.newest_timestamp();
     const auto horizon = newest > options_.segment_config.retention
@@ -468,7 +598,7 @@ class ReplayRecorder::Impl final {
                              : std::chrono::nanoseconds::zero();
     for (auto& ring : audio_rings_) {
       if (ring->started) {
-        ring->append(video_epoch_);
+        ring->append(timeline, privacy_plan_at);
         ring->trim(horizon);
       }
     }
@@ -638,10 +768,12 @@ class ReplayRecorder::Impl final {
   std::unique_ptr<encoding::H264StreamEncoder> encoder_;
   std::vector<std::unique_ptr<AudioTrackRing>> audio_rings_;
   std::optional<naddle::capture::GpuFrame> first_frame_;
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> black_frame_;
+  std::uint32_t black_frame_width_{};
+  std::uint32_t black_frame_height_{};
 
   media::ReplaySegmenter segmenter_;
   std::chrono::nanoseconds frame_duration_{};
-  std::chrono::nanoseconds video_epoch_{};
   std::uint32_t width_{};
   std::uint32_t height_{};
   std::uint32_t capture_width_{};
@@ -650,6 +782,8 @@ class ReplayRecorder::Impl final {
   std::string encoder_name_;
   bool hardware_encoder_{};
   ReplayPrivacyControl privacy_control_;
+  std::mutex privacy_transition_mutex_;
+  std::vector<PrivacyTransition> privacy_transitions_;
   ReplayCaptureHealth capture_health_{ReplayCaptureHealth::stopped};
   std::string active_application_;
   std::string last_error_;

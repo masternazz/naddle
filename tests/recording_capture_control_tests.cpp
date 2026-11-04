@@ -69,6 +69,7 @@ void test_pause_excludes_elapsed_time() {
   clock.pause(15s);
   expect(!clock.map(18s).has_value(), "paused time cannot produce replay timestamps");
   clock.resume(25s);
+  expect(!clock.map(18s).has_value(), "a completed pause excludes historical paused timestamps");
   expect(clock.map(25s) == 5s, "resume excludes the paused interval");
   expect(clock.map(27s) == 7s, "replay time resumes at normal speed");
 }
