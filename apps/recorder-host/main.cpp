@@ -691,13 +691,22 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         continue;
       }
 
-      // Only switch while the pipeline is actually running; otherwise the next start picks it up.
+      // With no active buffer, Auto Game owns the start decision. This keeps the host idle (no
+      // capture, encoder, or audio sessions) until an eligible foreground application appears.
       bool running = false;
       {
         std::scoped_lock lock(state_mutex_);
         running = coordinator_.status().state == naddle::recorder::RecorderState::Buffering;
       }
       if (!running) {
+        const auto policy = naddle::game::decide_capture_policy(
+            configuration_.settings, std::optional<naddle::game::ForegroundApplication>{*ready},
+            std::nullopt);
+        if (policy.action == naddle::game::CapturePolicyAction::arm) {
+          std::scoped_lock lock(state_mutex_);
+          static_cast<void>(dispatcher_.dispatch(
+              naddle::service::make_start_buffering(next_id())));
+        }
         continue;
       }
 
