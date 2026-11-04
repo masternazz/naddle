@@ -469,6 +469,16 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     return configuration_.settings.focus_privacy_mode;
   }
 
+  [[nodiscard]] std::uint64_t storage_event_generation() const {
+    std::scoped_lock lock(state_mutex_);
+    return storage_event_generation_;
+  }
+
+  [[nodiscard]] bool storage_paused() const {
+    std::scoped_lock lock(state_mutex_);
+    return storage_paused_;
+  }
+
   // RecorderPorts: these run under state_mutex_ on the dispatch thread and only enqueue work.
   void start_pipeline(const naddle::recorder::RecorderConfiguration& configuration) noexcept override {
     enqueue({.kind = ActionKind::start, .configuration = configuration});
@@ -881,12 +891,14 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
           std::scoped_lock lock(state_mutex_);
           if (storage_action == naddle::storage::StoragePressureAction::pause_capture) {
             storage_paused_ = true;
+            ++storage_event_generation_;
             enqueue({.kind = ActionKind::privacy,
                      .privacy_mode = naddle::recording::ReplayPrivacyMode::pause_all});
             std::cout << "capture paused: storage reserve reached\n";
             log(naddle::LogLevel::warning, "Capture paused for storage pressure");
           } else {
             storage_paused_ = false;
+            ++storage_event_generation_;
             if (!manual_paused_) {
               enqueue({.kind = ActionKind::privacy,
                        .privacy_mode = naddle::recording::ReplayPrivacyMode::live});
@@ -1022,6 +1034,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   std::uint64_t next_settings_revision_{2};
   bool manual_paused_{};
   bool storage_paused_{};
+  std::uint64_t storage_event_generation_{};
 
   std::thread worker_;
   std::thread hotkey_thread_;
@@ -1181,6 +1194,7 @@ class HostTray final {
       return false;
     }
     add_or_update_icon(true);
+    storage_event_generation_ = host_.storage_event_generation();
     SetTimer(window_, kRefreshTimer, 2'000, nullptr);
     return true;
   }
@@ -1280,6 +1294,21 @@ class HostTray final {
     wcsncpy_s(icon_.szInfoTitle, title, _TRUNCATE);
     wcsncpy_s(icon_.szInfo, text, _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &icon_);
+  }
+
+  void refresh() {
+    const std::uint64_t generation = host_.storage_event_generation();
+    if (generation != storage_event_generation_) {
+      storage_event_generation_ = generation;
+      if (host_.storage_paused()) {
+        notify(L"Naddle recording paused",
+               L"Free space is below your reserve. No saved clips were deleted.");
+      } else {
+        notify(L"Naddle recording resumed",
+               L"Your configured free-space reserve is available again.");
+      }
+    }
+    add_or_update_icon(false);
   }
 
   void open_studio() {
@@ -1390,7 +1419,7 @@ class HostTray final {
       return 0;
     }
     if (message == WM_TIMER && wparam == kRefreshTimer) {
-      tray->add_or_update_icon(false);
+      tray->refresh();
       return 0;
     }
     return DefWindowProcW(window, message, wparam, lparam);
@@ -1401,6 +1430,7 @@ class HostTray final {
   NOTIFYICONDATAW icon_{};
   bool icon_added_{};
   bool exit_requested_{};
+  std::uint64_t storage_event_generation_{};
 };
 
 }  // namespace
