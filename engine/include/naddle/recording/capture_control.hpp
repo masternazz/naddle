@@ -46,6 +46,10 @@ struct PrivacyOutputPlan {
 
 [[nodiscard]] PrivacyOutputPlan privacy_output_plan(ReplayPrivacyMode mode) noexcept;
 
+// Collapses detailed Windows capture-source states into the recorder contract. Callers retain
+// detailed errors locally; UI/IPC can safely expose only this coarse health state.
+[[nodiscard]] ReplayCaptureHealth replay_capture_health(capture::FrameSourceState state) noexcept;
+
 // A lock-free mode holder for focus-polling/control threads and the recorder worker.
 class ReplayPrivacyControl final {
  public:

@@ -28,6 +28,22 @@ PrivacyOutputPlan privacy_output_plan(const ReplayPrivacyMode mode) noexcept {
   return {};
 }
 
+ReplayCaptureHealth replay_capture_health(const capture::FrameSourceState state) noexcept {
+  switch (state) {
+    case capture::FrameSourceState::Running:
+      return ReplayCaptureHealth::running;
+    case capture::FrameSourceState::TargetClosed:
+      return ReplayCaptureHealth::target_lost;
+    case capture::FrameSourceState::DeviceLost:
+    case capture::FrameSourceState::Failed:
+      return ReplayCaptureHealth::capture_failed;
+    case capture::FrameSourceState::Stopped:
+    case capture::FrameSourceState::Starting:
+      return ReplayCaptureHealth::stopped;
+  }
+  return ReplayCaptureHealth::capture_failed;
+}
+
 bool ReplayPrivacyControl::set_mode(const ReplayPrivacyMode mode) noexcept {
   ReplayPrivacyMode expected = mode_.load(std::memory_order_relaxed);
   while (expected != mode) {

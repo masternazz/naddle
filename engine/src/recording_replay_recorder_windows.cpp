@@ -153,16 +153,24 @@ class ReplayRecorder::Impl final {
     if (running_.load()) {
       return true;
     }
+    if (!options_.capture_target.valid()) {
+      set_health(ReplayCaptureHealth::capture_failed);
+      static_cast<void>(set_error("Replay capture requires a valid display or window target."));
+      return false;
+    }
     if (!open_capture()) {
+      static_cast<void>(update_health_from_source());
       return false;
     }
     if (!start_encoder()) {
       source_.reset();
+      set_health(ReplayCaptureHealth::encoder_failed);
       return false;
     }
     start_audio();
 
     running_.store(true);
+    set_health(ReplayCaptureHealth::running);
     worker_ = std::thread([this] { capture_loop(); });
     return true;
   }
@@ -174,6 +182,21 @@ class ReplayRecorder::Impl final {
     if (worker_.joinable()) {
       worker_.join();
     }
+    set_health(ReplayCaptureHealth::stopped);
+  }
+
+  [[nodiscard]] bool set_privacy_mode(const ReplayPrivacyMode mode) noexcept {
+    if (!running_.load()) {
+      return false;
+    }
+    {
+      std::scoped_lock lock(mutex_);
+      if (capture_health_ != ReplayCaptureHealth::running) {
+        return false;
+      }
+    }
+    static_cast<void>(privacy_control_.set_mode(mode));
+    return true;
   }
 
   [[nodiscard]] media::ReplayFreezeResult freeze_last(
@@ -212,6 +235,9 @@ class ReplayRecorder::Impl final {
     stats.retained_segments = segmenter_.snapshot().size();
     stats.encoder_name = encoder_name_;
     stats.hardware_encoder = hardware_encoder_;
+    stats.capture_target = options_.capture_target.target;
+    stats.privacy_mode = privacy_control_.mode();
+    stats.capture_health = capture_health_;
     stats.active_application = active_application_;
     for (const auto& ring : audio_rings_) {
       if (ring->started) {
@@ -228,18 +254,8 @@ class ReplayRecorder::Impl final {
 
  private:
   [[nodiscard]] bool open_capture() {
-    const auto displays = naddle::capture::enumerate_displays();
-    if (displays.sources.empty()) {
-      return set_error("No active display is available to record.");
-    }
-    const naddle::capture::DisplaySource* selected = &displays.sources.front();
-    for (const naddle::capture::DisplaySource& display : displays.sources) {
-      if (display.primary) {
-        selected = &display;
-      }
-    }
     source_ = std::make_unique<naddle::capture::FrameSource>(naddle::capture::FrameSourceOptions{
-        .target = naddle::capture::frame_source_target(*selected),
+        .target = options_.capture_target.target,
         .queue_capacity = 8,
         .capture_cursor = true,
     });
@@ -375,6 +391,10 @@ class ReplayRecorder::Impl final {
     const std::uint32_t max_catch_up = std::max<std::uint32_t>(options_.frames_per_second / 4U, 2U);
 
     while (running_.load()) {
+      if (!update_health_from_source()) {
+        running_.store(false);
+        break;
+      }
       if (auto frame = source_->wait_pop(std::chrono::milliseconds{4}); frame.has_value()) {
         held = std::move(frame);
       }
@@ -451,6 +471,32 @@ class ReplayRecorder::Impl final {
     if (encoder_ != nullptr) {
       encoder_->stop();
     }
+  }
+
+  [[nodiscard]] bool update_health_from_source() {
+    if (source_ == nullptr) {
+      return true;
+    }
+    const ReplayCaptureHealth source_health =
+        replay_capture_health(source_->stats().state);
+    if (source_health == ReplayCaptureHealth::running) {
+      return true;
+    }
+    if (source_health == ReplayCaptureHealth::stopped && !running_.load()) {
+      return true;
+    }
+    set_health(source_health);
+    if (source_health == ReplayCaptureHealth::target_lost) {
+      static_cast<void>(set_error("The configured capture target closed."));
+    } else {
+      static_cast<void>(set_error("The configured capture source failed."));
+    }
+    return false;
+  }
+
+  void set_health(const ReplayCaptureHealth health) noexcept {
+    std::scoped_lock lock(mutex_);
+    capture_health_ = health;
   }
 
   [[nodiscard]] media::ReplayFreezeResult mux_clip(
@@ -590,6 +636,8 @@ class ReplayRecorder::Impl final {
   std::uint64_t encoded_frames_{};
   std::string encoder_name_;
   bool hardware_encoder_{};
+  ReplayPrivacyControl privacy_control_;
+  ReplayCaptureHealth capture_health_{ReplayCaptureHealth::stopped};
   std::string active_application_;
   std::string last_error_;
 };
@@ -605,6 +653,10 @@ bool ReplayRecorder::start() {
 
 void ReplayRecorder::stop() noexcept {
   impl_->stop();
+}
+
+bool ReplayRecorder::set_privacy_mode(const ReplayPrivacyMode mode) noexcept {
+  return impl_->set_privacy_mode(mode);
 }
 
 media::ReplayFreezeResult ReplayRecorder::freeze_last(const std::chrono::nanoseconds window,

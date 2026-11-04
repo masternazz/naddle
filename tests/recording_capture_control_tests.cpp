@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <naddle/recording/capture_control.hpp>
+#include <naddle/recording/replay_recorder.hpp>
 #include <string>
 
 namespace {
@@ -72,12 +73,28 @@ void test_pause_excludes_elapsed_time() {
   expect(clock.map(27s) == 7s, "replay time resumes at normal speed");
 }
 
+void test_recorder_target_and_health_contract() {
+  const ReplayCaptureTarget window{.target = {.kind = naddle::capture::FrameSourceTargetKind::Window,
+                                              .source_id = "window-42"}};
+  naddle::recording::ReplayRecorderOptions options{.capture_target = window};
+  expect(options.capture_target.target.kind == naddle::capture::FrameSourceTargetKind::Window,
+         "recorder options retain the requested target kind");
+  expect(options.capture_target.target.source_id == "window-42",
+         "recorder options retain the requested target ID");
+
+  const auto health = naddle::recording::replay_capture_health(
+      naddle::capture::FrameSourceState::TargetClosed);
+  expect(health == naddle::recording::ReplayCaptureHealth::target_lost,
+         "a closed source becomes target-lost health");
+}
+
 }  // namespace
 
 int main() {
   test_target_validation();
   test_privacy_output_plans();
   test_pause_excludes_elapsed_time();
+  test_recorder_target_and_health_contract();
   if (failures == 0) {
     std::cout << "All Naddle replay capture-control tests passed.\n";
     return EXIT_SUCCESS;
