@@ -10,11 +10,13 @@
 #include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <cwctype>
 #include <filesystem>
 #include <map>
 #include <optional>
 #include <naddle/config/configuration_store.hpp>
 #include <naddle/config/settings.hpp>
+#include <naddle/capture/source_enumerator.hpp>
 #include <naddle/library/catalog.hpp>
 #include <naddle/library/catalog_store.hpp>
 #include <naddle/media/clip_editor.hpp>
@@ -40,6 +42,13 @@ constexpr int id_segment = 1006;
 constexpr int id_resolution = 1007;
 constexpr int id_voice_process = 1008;
 constexpr int id_save = 1010;
+constexpr int id_profile = 1011;
+constexpr int id_capture_mode = 1012;
+constexpr int id_capture_target = 1013;
+constexpr int id_privacy = 1014;
+constexpr int id_library_budget = 1015;
+constexpr int id_free_space_reserve = 1016;
+constexpr int id_excluded_apps = 1017;
 
 constexpr int id_list = 2001;
 constexpr int id_refresh = 2010;
@@ -62,6 +71,7 @@ constexpr int id_status = 2020;
 HWND g_settings_window = nullptr;
 HWND g_library_window = nullptr;
 HFONT g_font = nullptr;
+std::vector<std::string> g_capture_target_ids;
 
 [[nodiscard]] std::filesystem::path naddle_directory() {
   std::filesystem::path directory;
@@ -199,6 +209,95 @@ void size_panel_to_content(const HWND window, const int content_width, const int
 
 // ---- Settings window ---------------------------------------------------------------------------
 
+[[nodiscard]] CaptureMode selected_capture_mode(const HWND window) {
+  const auto selection = SendMessageW(GetDlgItem(window, id_capture_mode), CB_GETCURSEL, 0, 0);
+  switch (selection) {
+    case 1:
+      return CaptureMode::window;
+    case 2:
+      return CaptureMode::display;
+    default:
+      return CaptureMode::automatic_game;
+  }
+}
+
+void populate_capture_targets(const HWND window, const CaptureMode mode,
+                              const std::string_view selected_id = {}) {
+  const HWND target = GetDlgItem(window, id_capture_target);
+  SendMessageW(target, CB_RESETCONTENT, 0, 0);
+  g_capture_target_ids.clear();
+  if (mode == CaptureMode::automatic_game) {
+    SendMessageW(target, CB_ADDSTRING, 0,
+                 reinterpret_cast<LPARAM>(L"Chooses the eligible foreground game"));
+    SendMessageW(target, CB_SETCURSEL, 0, 0);
+    EnableWindow(target, FALSE);
+    return;
+  }
+
+  EnableWindow(target, TRUE);
+  const auto add_target = [&](const std::string& id, std::wstring label) {
+    const int index = static_cast<int>(g_capture_target_ids.size());
+    g_capture_target_ids.push_back(id);
+    SendMessageW(target, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    if (id == selected_id) {
+      SendMessageW(target, CB_SETCURSEL, static_cast<WPARAM>(index), 0);
+    }
+  };
+  if (mode == CaptureMode::window) {
+    for (const capture::WindowSource& source : capture::enumerate_windows().sources) {
+      add_target(source.id, widen(source.process_name) + L" — " + widen(source.title));
+    }
+  } else {
+    for (const capture::DisplaySource& source : capture::enumerate_displays().sources) {
+      std::wstring label = widen(source.display_name) + L" (" +
+                           std::to_wstring(source.pixel_width) + L" x " +
+                           std::to_wstring(source.pixel_height) + L")";
+      if (source.primary) {
+        label += L" — primary";
+      }
+      add_target(source.id, std::move(label));
+    }
+  }
+  if (SendMessageW(target, CB_GETCURSEL, 0, 0) == CB_ERR && !g_capture_target_ids.empty()) {
+    SendMessageW(target, CB_SETCURSEL, 0, 0);
+  }
+}
+
+[[nodiscard]] std::vector<std::string> parse_exclusions(const std::wstring& text) {
+  std::vector<std::string> names;
+  std::size_t start = 0;
+  while (start <= text.size()) {
+    const std::size_t comma = text.find(L',', start);
+    std::wstring name = text.substr(start, comma == std::wstring::npos ? std::wstring::npos
+                                                                         : comma - start);
+    const auto first = std::find_if_not(name.begin(), name.end(), [](const wchar_t character) {
+      return std::iswspace(character) != 0;
+    });
+    const auto last = std::find_if_not(name.rbegin(), name.rend(), [](const wchar_t character) {
+      return std::iswspace(character) != 0;
+    }).base();
+    if (first < last) {
+      names.push_back(narrow(std::wstring(first, last)));
+    }
+    if (comma == std::wstring::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  return names;
+}
+
+[[nodiscard]] std::wstring join_exclusions(const std::vector<std::string>& names) {
+  std::wstring result;
+  for (const std::string& name : names) {
+    if (!result.empty()) {
+      result += L", ";
+    }
+    result += widen(name);
+  }
+  return result;
+}
+
 void load_settings_into_controls(const HWND window) {
   const config::ConfigurationStore store(configuration_path());
   const auto document = store.load().document;
@@ -217,6 +316,18 @@ void load_settings_into_controls(const HWND window) {
                settings.audio.game_track ? BST_CHECKED : BST_UNCHECKED, 0);
   SendMessageW(GetDlgItem(window, id_microphone), BM_SETCHECK,
                settings.audio.microphone_track ? BST_CHECKED : BST_UNCHECKED, 0);
+  SendMessageW(GetDlgItem(window, id_profile), CB_SETCURSEL,
+               static_cast<WPARAM>(settings.resource_profile == ResourceProfile::full), 0);
+  SendMessageW(GetDlgItem(window, id_capture_mode), CB_SETCURSEL,
+               static_cast<WPARAM>(settings.capture_mode), 0);
+  SendMessageW(GetDlgItem(window, id_privacy), CB_SETCURSEL,
+               static_cast<WPARAM>(settings.focus_privacy_mode), 0);
+  SetWindowTextW(GetDlgItem(window, id_library_budget),
+                 std::to_wstring(settings.library_budget_bytes / (1024ULL * 1024ULL * 1024ULL)).c_str());
+  SetWindowTextW(GetDlgItem(window, id_free_space_reserve),
+                 std::to_wstring(settings.replay.minimum_free_space_bytes /
+                                 (1024ULL * 1024ULL * 1024ULL)).c_str());
+  SetWindowTextW(GetDlgItem(window, id_excluded_apps), join_exclusions(settings.excluded_executables).c_str());
 
   // The resolution list is a ceiling; an unrecognised custom size falls back to the native entry.
   int resolution_index = 0;
@@ -231,6 +342,7 @@ void load_settings_into_controls(const HWND window) {
                static_cast<WPARAM>(resolution_index), 0);
   SetWindowTextW(GetDlgItem(window, id_voice_process),
                  widen(settings.audio.voice_chat_process).c_str());
+  populate_capture_targets(window, settings.capture_mode, settings.capture_target_id);
 }
 
 void save_settings_from_controls(const HWND window) {
@@ -241,6 +353,11 @@ void save_settings_from_controls(const HWND window) {
     wchar_t* end = nullptr;
     const unsigned long value = std::wcstoul(text.c_str(), &end, 10);
     return value == 0 ? fallback : static_cast<std::uint32_t>(value);
+  };
+  const auto to_gib = [](const std::wstring& text, const std::uint64_t fallback) {
+    wchar_t* end = nullptr;
+    const unsigned long long value = std::wcstoull(text.c_str(), &end, 10);
+    return value == 0 ? fallback : static_cast<std::uint64_t>(value) * 1024ULL * 1024ULL * 1024ULL;
   };
 
   document.settings.video.frames_per_second =
@@ -257,6 +374,28 @@ void save_settings_from_controls(const HWND window) {
       SendMessageW(GetDlgItem(window, id_system_audio), BM_GETCHECK, 0, 0) == BST_CHECKED;
   document.settings.audio.microphone_track =
       SendMessageW(GetDlgItem(window, id_microphone), BM_GETCHECK, 0, 0) == BST_CHECKED;
+  document.settings.resource_profile =
+      SendMessageW(GetDlgItem(window, id_profile), CB_GETCURSEL, 0, 0) == 1
+          ? ResourceProfile::full
+          : ResourceProfile::lite;
+  document.settings.capture_mode = selected_capture_mode(window);
+  const auto privacy = SendMessageW(GetDlgItem(window, id_privacy), CB_GETCURSEL, 0, 0);
+  document.settings.focus_privacy_mode =
+      privacy == 1 ? FocusPrivacyMode::pause_capture
+                   : privacy == 2 ? FocusPrivacyMode::continue_capture
+                                  : FocusPrivacyMode::black_video_keep_microphone;
+  document.settings.library_budget_bytes = to_gib(read_text(GetDlgItem(window, id_library_budget)),
+                                                  20ULL * 1024ULL * 1024ULL * 1024ULL);
+  document.settings.replay.minimum_free_space_bytes =
+      to_gib(read_text(GetDlgItem(window, id_free_space_reserve)), 2ULL * 1024ULL * 1024ULL * 1024ULL);
+  document.settings.excluded_executables = parse_exclusions(read_text(GetDlgItem(window, id_excluded_apps)));
+  document.settings.capture_target_id.clear();
+  if (document.settings.capture_mode != CaptureMode::automatic_game) {
+    const auto selected = SendMessageW(GetDlgItem(window, id_capture_target), CB_GETCURSEL, 0, 0);
+    if (selected != CB_ERR && static_cast<std::size_t>(selected) < g_capture_target_ids.size()) {
+      document.settings.capture_target_id = g_capture_target_ids[static_cast<std::size_t>(selected)];
+    }
+  }
 
   switch (SendMessageW(GetDlgItem(window, id_resolution), CB_GETCURSEL, 0, 0)) {
     case 1:
@@ -321,6 +460,34 @@ void build_settings_controls(const HWND window) {
   constexpr int row_height = 34;
   int y = 20;
 
+  make_label(window, L"Recorder profile", label_x, y, label_width);
+  const HWND profile = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
+                                    field_x, y, field_width, 100, id_profile);
+  SendMessageW(profile, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Lite (recommended)"));
+  SendMessageW(profile, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Full"));
+  y += row_height;
+
+  make_label(window, L"Capture target", label_x, y, label_width);
+  const HWND capture_mode = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
+                                         field_x, y, field_width, 120, id_capture_mode);
+  for (const wchar_t* name : {L"Auto Game", L"Specific window", L"Specific display"}) {
+    SendMessageW(capture_mode, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+  }
+  y += row_height;
+
+  make_label(window, L"Selected target", label_x, y, label_width);
+  make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, field_x, y, field_width,
+               240, id_capture_target);
+  y += row_height;
+
+  make_label(window, L"Focus-loss privacy", label_x, y, label_width);
+  const HWND privacy = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
+                                    field_x, y, field_width, 120, id_privacy);
+  SendMessageW(privacy, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Black video, keep microphone"));
+  SendMessageW(privacy, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Pause replay capture"));
+  SendMessageW(privacy, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Continue capture"));
+  y += row_height + 6;
+
   make_label(window, L"Resolution", label_x, y, label_width);
   const HWND resolution = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
                                        field_x, y, field_width, 200, id_resolution);
@@ -380,6 +547,18 @@ void build_settings_controls(const HWND window) {
   make_label(window, L"Captured on its own track, e.g. Discord.exe", label_x, y, 400);
   y += 34;
 
+  make_label(window, L"Library limit (GiB)", label_x, y, label_width);
+  make_control(window, L"EDIT", L"", ES_NUMBER, field_x, y, field_width, 26, id_library_budget);
+  y += row_height;
+  make_label(window, L"Free-space reserve (GiB)", label_x, y, label_width);
+  make_control(window, L"EDIT", L"", ES_NUMBER, field_x, y, field_width, 26, id_free_space_reserve);
+  y += row_height;
+  make_label(window, L"Never Auto Game capture", label_x, y, label_width);
+  make_control(window, L"EDIT", L"", 0, field_x, y, field_width, 26, id_excluded_apps);
+  y += 26;
+  make_label(window, L"Comma-separated executable names, e.g. browser.exe", label_x, y, 400);
+  y += 34;
+
   make_control(window, L"BUTTON", L"Save", BS_DEFPUSHBUTTON, field_x, y, field_width, 32, id_save);
   size_panel_to_content(window, 440, y + 32 + 20);
   load_settings_into_controls(window);
@@ -394,6 +573,8 @@ LRESULT CALLBACK settings_procedure(const HWND window, const UINT message, const
     case WM_COMMAND:
       if (LOWORD(wparam) == id_save && HIWORD(wparam) == BN_CLICKED) {
         save_settings_from_controls(window);
+      } else if (LOWORD(wparam) == id_capture_mode && HIWORD(wparam) == CBN_SELCHANGE) {
+        populate_capture_targets(window, selected_capture_mode(window));
       }
       return 0;
     case WM_CTLCOLORDLG:
