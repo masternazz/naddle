@@ -531,6 +531,20 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   void enqueue(Action action) {
     {
       std::scoped_lock lock(worker_mutex_);
+      // Focus polling can observe the same privacy decision every 500 ms. Remember the most
+      // recently requested mode across both queued and already-applied work so those observations
+      // do not build an unbounded sequence of identical worker actions.
+      if (action.kind == ActionKind::privacy) {
+        if (last_requested_privacy_mode_.has_value() &&
+            *last_requested_privacy_mode_ == action.privacy_mode) {
+          return;
+        }
+        last_requested_privacy_mode_ = action.privacy_mode;
+      } else if (action.kind == ActionKind::start || action.kind == ActionKind::stop) {
+        // A new recorder instance begins live, so a following privacy request must not be
+        // discarded just because the prior instance saw the same mode.
+        last_requested_privacy_mode_.reset();
+      }
       actions_.push_back(std::move(action));
     }
     worker_signal_.notify_one();
@@ -1017,6 +1031,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   std::mutex worker_mutex_;
   std::condition_variable worker_signal_;
   std::deque<Action> actions_;
+  std::optional<naddle::recording::ReplayPrivacyMode> last_requested_privacy_mode_;
   bool worker_done_{};
   bool hotkeys_running_{};
   std::atomic_bool stopping_{};
