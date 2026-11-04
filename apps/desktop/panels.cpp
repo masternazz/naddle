@@ -49,6 +49,8 @@ constexpr int id_privacy = 1014;
 constexpr int id_library_budget = 1015;
 constexpr int id_free_space_reserve = 1016;
 constexpr int id_excluded_apps = 1017;
+constexpr int id_codec = 1018;
+constexpr int id_cpu_warning = 1019;
 
 constexpr int id_list = 2001;
 constexpr int id_refresh = 2010;
@@ -312,6 +314,8 @@ void load_settings_into_controls(const HWND window) {
   const HWND encoder = GetDlgItem(window, id_encoder);
   const int selection = static_cast<int>(settings.video.encoder);
   SendMessageW(encoder, CB_SETCURSEL, static_cast<WPARAM>(selection), 0);
+  SendMessageW(GetDlgItem(window, id_codec), CB_SETCURSEL,
+               static_cast<WPARAM>(settings.video.codec), 0);
   SendMessageW(GetDlgItem(window, id_system_audio), BM_SETCHECK,
                settings.audio.game_track ? BST_CHECKED : BST_UNCHECKED, 0);
   SendMessageW(GetDlgItem(window, id_microphone), BM_SETCHECK,
@@ -343,6 +347,10 @@ void load_settings_into_controls(const HWND window) {
   SetWindowTextW(GetDlgItem(window, id_voice_process),
                  widen(settings.audio.voice_chat_process).c_str());
   populate_capture_targets(window, settings.capture_mode, settings.capture_target_id);
+  SetWindowTextW(GetDlgItem(window, id_cpu_warning),
+                 settings.video.encoder == EncoderPreference::cpu
+                     ? L"CPU encoding is selected: higher CPU use and dropped frames are possible."
+                     : L"");
 }
 
 void save_settings_from_controls(const HWND window) {
@@ -369,6 +377,10 @@ void save_settings_from_controls(const HWND window) {
   const auto encoder = SendMessageW(GetDlgItem(window, id_encoder), CB_GETCURSEL, 0, 0);
   if (encoder != CB_ERR) {
     document.settings.video.encoder = static_cast<EncoderPreference>(encoder);
+  }
+  const auto codec = SendMessageW(GetDlgItem(window, id_codec), CB_GETCURSEL, 0, 0);
+  if (codec != CB_ERR) {
+    document.settings.video.codec = static_cast<CodecPreference>(codec);
   }
   document.settings.audio.game_track =
       SendMessageW(GetDlgItem(window, id_system_audio), BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -534,6 +546,16 @@ void build_settings_controls(const HWND window) {
   SendMessageW(encoder, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"CPU (software)"));
   y += row_height + 6;
 
+  make_label(window, L"Codec", label_x, y, label_width);
+  const HWND codec = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
+                                  field_x, y, field_width, 100, id_codec);
+  for (const wchar_t* name : {L"H.264", L"HEVC", L"AV1"}) {
+    SendMessageW(codec, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+  }
+  y += row_height;
+  make_control(window, L"STATIC", L"", 0, label_x, y, 400, 34, id_cpu_warning);
+  y += 40;
+
   make_control(window, L"BUTTON", L"Capture system audio", BS_AUTOCHECKBOX, label_x, y, 400, 24,
                id_system_audio);
   y += 30;
@@ -575,6 +597,12 @@ LRESULT CALLBACK settings_procedure(const HWND window, const UINT message, const
         save_settings_from_controls(window);
       } else if (LOWORD(wparam) == id_capture_mode && HIWORD(wparam) == CBN_SELCHANGE) {
         populate_capture_targets(window, selected_capture_mode(window));
+      } else if (LOWORD(wparam) == id_encoder && HIWORD(wparam) == CBN_SELCHANGE) {
+        const auto selected = SendMessageW(GetDlgItem(window, id_encoder), CB_GETCURSEL, 0, 0);
+        SetWindowTextW(GetDlgItem(window, id_cpu_warning),
+                       selected == static_cast<LRESULT>(EncoderPreference::cpu)
+                           ? L"CPU encoding is selected: higher CPU use and dropped frames are possible."
+                           : L"");
       }
       return 0;
     case WM_CTLCOLORDLG:
