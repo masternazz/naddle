@@ -1,9 +1,7 @@
 #include <Windows.h>
 #include <dwmapi.h>
-#include <shellapi.h>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cwchar>
@@ -20,13 +18,11 @@ namespace {
 
 constexpr wchar_t kWindowClass[] = L"NaddleDesktopControllerWindow";
 constexpr wchar_t kSingleInstanceMutex[] = L"Local\\Naddle.Desktop.Controller.v1";
-constexpr UINT kTrayMessage = WM_APP + 1;
-constexpr UINT kControllerChanged = WM_APP + 2;
-constexpr UINT kActivateExisting = WM_APP + 3;
+constexpr UINT kControllerChanged = WM_APP + 1;
+constexpr UINT kActivateExisting = WM_APP + 2;
 constexpr UINT kOpenSettings = 400;
 constexpr UINT kOpenLibrary = 401;
 constexpr UINT_PTR kDiagnosticTimer = 9;
-constexpr UINT kTrayIconId = 1;
 constexpr int kStatusLabelId = 200;
 
 [[nodiscard]] std::wstring utf8_to_wide(const std::string_view text) {
@@ -60,53 +56,22 @@ constexpr int kStatusLabelId = 200;
   return naddle::desktop::StatusTone::idle;
 }
 
-[[nodiscard]] HICON icon_for(const naddle::ui::TrayIconKind kind) {
-  LPCWSTR resource = IDI_APPLICATION;
-  switch (kind) {
-    case naddle::ui::TrayIconKind::inactive:
-      resource = IDI_APPLICATION;
-      break;
-    case naddle::ui::TrayIconKind::active:
-      resource = IDI_INFORMATION;
-      break;
-    case naddle::ui::TrayIconKind::busy:
-      resource = IDI_WARNING;
-      break;
-    case naddle::ui::TrayIconKind::error:
-      resource = IDI_ERROR;
-      break;
-  }
-  return LoadIconW(nullptr, resource);
-}
-
 struct AppState {
   explicit AppState(const bool diagnostic_mode) : diagnostic(diagnostic_mode) {}
 
   HWND window{};
   HWND status_label{};
-  std::array<HWND, 5> action_buttons{};
   HWND settings_button{};
   HWND library_button{};
   HFONT font{};
-  NOTIFYICONDATAW tray{};
-  bool tray_added{};
   bool exiting{};
   bool diagnostic{};
   // Client size the scaled layout needs; the window is grown to at least this.
   int required_client_width{};
   int required_client_height{};
-  UINT taskbar_created{};
   naddle::ui::RecorderController controller;
   naddle::ui::DesktopViewModel model = naddle::ui::build_desktop_view_model({});
 };
-
-[[nodiscard]] const naddle::ui::DesktopMenuItem* menu_item(
-    const AppState& state, const naddle::ui::DesktopCommand command) {
-  const auto iterator = std::ranges::find_if(
-      state.model.menu_items,
-      [command](const naddle::ui::DesktopMenuItem& item) { return item.command == command; });
-  return iterator == state.model.menu_items.end() ? nullptr : &*iterator;
-}
 
 void update_font_and_layout(AppState& state) {
   const UINT dpi = GetDpiForWindow(state.window);
@@ -128,35 +93,19 @@ void update_font_and_layout(AppState& state) {
       std::max(100, static_cast<int>(client.right - client.left) - margin * 2);
   MoveWindow(state.status_label, margin, margin, content_width, label_height + detail_height, TRUE);
 
-  const int first_row = margin + label_height + detail_height + gap;
+  const int buttons_y = margin + label_height + detail_height + gap;
   const int wide_button = (content_width - gap) / 2;
-  MoveWindow(state.action_buttons[0], margin, first_row, wide_button, button_height, TRUE);
-  MoveWindow(state.action_buttons[1], margin + wide_button + gap, first_row, wide_button,
-             button_height, TRUE);
-  const int second_row = first_row + button_height + gap;
-
-  // The window must be sized from the scaled layout. Creating it at a fixed pixel size left the
-  // action buttons below the bottom edge on high-DPI displays, making them unreachable.
-  const int clip_button = (content_width - gap * 2) / 3;
-  for (int index = 0; index < 3; ++index) {
-    MoveWindow(state.action_buttons[static_cast<std::size_t>(index + 2)],
-               margin + index * (clip_button + gap), second_row, clip_button, button_height, TRUE);
-  }
-  const int third_row = second_row + button_height + gap * 2;
-  MoveWindow(state.settings_button, margin, third_row, wide_button, button_height, TRUE);
-  MoveWindow(state.library_button, margin + wide_button + gap, third_row, wide_button,
+  MoveWindow(state.settings_button, margin, buttons_y, wide_button, button_height, TRUE);
+  MoveWindow(state.library_button, margin + wide_button + gap, buttons_y, wide_button,
              button_height, TRUE);
 
-  state.required_client_width = MulDiv(560, static_cast<int>(dpi), 96) + margin * 2;
-  state.required_client_height = third_row + button_height + margin;
+  state.required_client_width = MulDiv(430, static_cast<int>(dpi), 96) + margin * 2;
+  state.required_client_height = buttons_y + button_height + margin;
 
   const auto apply_font = [&state](const HWND control) {
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(state.font), TRUE);
   };
   apply_font(state.status_label);
-  for (const HWND button : state.action_buttons) {
-    apply_font(button);
-  }
   apply_font(state.settings_button);
   apply_font(state.library_button);
 }
@@ -187,30 +136,6 @@ void grow_window_to_fit(const AppState& state) {
   }
 }
 
-void add_or_restore_tray(AppState& state) {
-  state.tray = {};
-  state.tray.cbSize = sizeof(state.tray);
-  state.tray.hWnd = state.window;
-  state.tray.uID = kTrayIconId;
-  state.tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
-  state.tray.uCallbackMessage = kTrayMessage;
-  state.tray.hIcon = icon_for(state.model.tray_icon);
-  const std::wstring tooltip = utf8_to_wide(state.model.tray_tooltip);
-  wcsncpy_s(state.tray.szTip, tooltip.c_str(), _TRUNCATE);
-  state.tray_added = Shell_NotifyIconW(NIM_ADD, &state.tray) != FALSE;
-  if (state.tray_added) {
-    state.tray.uVersion = NOTIFYICON_VERSION_4;
-    Shell_NotifyIconW(NIM_SETVERSION, &state.tray);
-  }
-}
-
-void remove_tray(AppState& state) {
-  if (state.tray_added) {
-    Shell_NotifyIconW(NIM_DELETE, &state.tray);
-    state.tray_added = false;
-  }
-}
-
 void show_status_window(AppState& state) {
   ShowWindow(state.window, SW_SHOWNORMAL);
   if (IsIconic(state.window) != FALSE) {
@@ -219,80 +144,9 @@ void show_status_window(AppState& state) {
   SetForegroundWindow(state.window);
 }
 
-void handle_command(AppState& state, const naddle::ui::DesktopCommand command) {
-  if (command == naddle::ui::DesktopCommand::open_status) {
-    show_status_window(state);
-    return;
-  }
-  if (command == naddle::ui::DesktopCommand::exit_application) {
-    state.exiting = true;
-    DestroyWindow(state.window);
-    return;
-  }
-  if (!state.controller.submit(command)) {
-    MessageBoxW(state.window,
-                L"The command queue is busy or the recorder controller is stopping. Try again.",
-                L"Naddle", MB_OK | MB_ICONWARNING);
-  }
-}
-
 void update_view(AppState& state) {
   state.model = naddle::ui::build_desktop_view_model(state.controller.snapshot());
   InvalidateRect(state.status_label, nullptr, TRUE);
-
-  constexpr std::array commands = {
-      naddle::ui::DesktopCommand::start_buffering,  naddle::ui::DesktopCommand::stop_buffering,
-      naddle::ui::DesktopCommand::save_30_seconds,  naddle::ui::DesktopCommand::save_60_seconds,
-      naddle::ui::DesktopCommand::save_120_seconds,
-  };
-  for (std::size_t index = 0; index < commands.size(); ++index) {
-    const auto* item = menu_item(state, commands[index]);
-    EnableWindow(state.action_buttons[index], item != nullptr && item->enabled);
-  }
-
-  if (!state.tray_added) {
-    add_or_restore_tray(state);
-  } else {
-    state.tray.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
-    state.tray.hIcon = icon_for(state.model.tray_icon);
-    const std::wstring tooltip = utf8_to_wide(state.model.tray_tooltip);
-    wcsncpy_s(state.tray.szTip, tooltip.c_str(), _TRUNCATE);
-    Shell_NotifyIconW(NIM_MODIFY, &state.tray);
-  }
-}
-
-void show_tray_menu(AppState& state) {
-  const HMENU menu = CreatePopupMenu();
-  if (menu == nullptr) {
-    return;
-  }
-  for (const naddle::ui::DesktopMenuItem& item : state.model.menu_items) {
-    if (item.separator_before) {
-      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    }
-    const UINT flags = MF_STRING | (item.enabled ? MF_ENABLED : MF_GRAYED);
-    const std::wstring label = utf8_to_wide(item.label);
-    AppendMenuW(menu, flags, static_cast<UINT_PTR>(item.command), label.c_str());
-  }
-  SetMenuDefaultItem(menu, static_cast<UINT>(naddle::ui::DesktopCommand::open_status), FALSE);
-  POINT cursor{};
-  GetCursorPos(&cursor);
-  SetForegroundWindow(state.window);
-  const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-                                      cursor.x, cursor.y, 0, state.window, nullptr);
-  DestroyMenu(menu);
-  PostMessageW(state.window, WM_NULL, 0, 0);
-  if (command != 0) {
-    handle_command(state, static_cast<naddle::ui::DesktopCommand>(command));
-  }
-}
-
-[[nodiscard]] HWND create_button(const HWND parent, const wchar_t* text,
-                                 const naddle::ui::DesktopCommand command) {
-  return CreateWindowExW(0, L"BUTTON", text,
-                         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 1, 1, parent,
-                         reinterpret_cast<HMENU>(static_cast<UINT_PTR>(command)),
-                         GetModuleHandleW(nullptr), nullptr);
 }
 
 LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const WPARAM wparam,
@@ -304,25 +158,12 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
     state->window = window;
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
   }
-  if (state != nullptr && state->taskbar_created != 0 && message == state->taskbar_created) {
-    state->tray_added = false;
-    add_or_restore_tray(*state);
-    return 0;
-  }
-
   switch (message) {
     case WM_CREATE: {
       state->status_label = CreateWindowExW(
           0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 0, 1, 1, window,
           reinterpret_cast<HMENU>(static_cast<INT_PTR>(kStatusLabelId)),
           GetModuleHandleW(nullptr), nullptr);
-      state->action_buttons = {
-          create_button(window, L"&Start Buffering", naddle::ui::DesktopCommand::start_buffering),
-          create_button(window, L"S&top", naddle::ui::DesktopCommand::stop_buffering),
-          create_button(window, L"Save &30s", naddle::ui::DesktopCommand::save_30_seconds),
-          create_button(window, L"Save &60s", naddle::ui::DesktopCommand::save_60_seconds),
-          create_button(window, L"Save 1&20s", naddle::ui::DesktopCommand::save_120_seconds),
-      };
       state->settings_button = CreateWindowExW(
           0, L"BUTTON", L"S&ettings", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 1, 1,
           window, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(kOpenSettings)),
@@ -411,17 +252,6 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
           naddle::desktop::show_settings_window(instance);
         } else if (command_id == kOpenLibrary) {
           naddle::desktop::show_library_window(instance);
-        } else {
-          handle_command(*state, static_cast<naddle::ui::DesktopCommand>(command_id));
-        }
-      }
-      return 0;
-    case kTrayMessage:
-      if (state != nullptr) {
-        const UINT notification = LOWORD(lparam);
-        if (notification == WM_CONTEXTMENU || notification == NIN_SELECT ||
-            notification == NIN_KEYSELECT || notification == WM_LBUTTONUP) {
-          show_tray_menu(*state);
         }
       }
       return 0;
@@ -449,7 +279,6 @@ LRESULT CALLBACK window_procedure(const HWND window, const UINT message, const W
     case WM_DESTROY:
       if (state != nullptr) {
         state->controller.stop();
-        remove_tray(*state);
         if (state->font != nullptr) {
           DeleteObject(state->font);
           state->font = nullptr;
@@ -504,10 +333,9 @@ int WINAPI wWinMain(const HINSTANCE instance, HINSTANCE, PWSTR command_line, int
   }
 
   AppState state(diagnostic_requested(command_line));
-  state.taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   const HWND window =
-      CreateWindowExW(0, kWindowClass, L"Naddle Status", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                      CW_USEDEFAULT, 620, 340, nullptr, nullptr, instance, &state);
+      CreateWindowExW(0, kWindowClass, L"Naddle Studio", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                      CW_USEDEFAULT, 500, 230, nullptr, nullptr, instance, &state);
   if (window == nullptr) {
     CloseHandle(mutex);
     return EXIT_FAILURE;
