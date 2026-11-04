@@ -19,6 +19,12 @@ naddle_set_warnings(naddle_settings_tests)
 
 add_test(NAME naddle_settings_tests COMMAND naddle_settings_tests)
 
+add_executable(naddle_storage_pressure_policy_tests storage_pressure_policy_tests.cpp)
+target_compile_features(naddle_storage_pressure_policy_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_storage_pressure_policy_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_storage_pressure_policy_tests)
+add_test(NAME naddle_storage_pressure_policy_tests COMMAND naddle_storage_pressure_policy_tests)
+
 add_executable(naddle_bounded_queue_tests bounded_queue_tests.cpp)
 target_compile_features(naddle_bounded_queue_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_bounded_queue_tests PRIVATE Naddle::Engine)

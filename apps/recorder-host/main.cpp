@@ -30,6 +30,7 @@
 #include <naddle/recording/replay_recorder.hpp>
 #include <naddle/runtime/command_dispatcher.hpp>
 #include <naddle/service/ipc.hpp>
+#include <naddle/storage/pressure_policy.hpp>
 #include <naddle/system/capabilities.hpp>
 #include <naddle/system/recommendation.hpp>
 #include <optional>
@@ -383,6 +384,10 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   [[nodiscard]] naddle::runtime::SanitizedRuntimeStatus status() {
     std::scoped_lock lock(state_mutex_);
     auto status = dispatcher_.sanitized_status();
+    if (storage_paused_) {
+      status.health = naddle::runtime::RecorderHealth::storage_paused;
+      return status;
+    }
     if (recorder_ == nullptr || !recorder_->stats().running) {
       return status;
     }
@@ -637,6 +642,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     }
     std::scoped_lock lock(state_mutex_);
     active_capture_target_.reset();
+    storage_paused_ = false;
     std::cout << "pipeline stopped\n";
     static_cast<void>(coordinator_.pipeline_stopped());
   }
@@ -838,18 +844,46 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       const auto configuration = configuration_snapshot();
       std::optional<naddle::game::ActiveCaptureTarget> active;
       bool buffering = false;
+      bool manually_paused = false;
+      bool storage_paused = false;
       {
         std::scoped_lock lock(state_mutex_);
         buffering = coordinator_.status().state == naddle::recorder::RecorderState::Buffering;
         active = active_capture_target_;
+        manually_paused = manual_paused_;
+        storage_paused = storage_paused_;
       }
       if (buffering && active.has_value()) {
-        bool manually_paused = false;
-        {
+        ULARGE_INTEGER free_bytes{};
+        const bool free_space_known =
+            GetDiskFreeSpaceExW(clips_directory_.c_str(), &free_bytes, nullptr, nullptr) != FALSE;
+        const auto storage_action = naddle::storage::decide_storage_pressure({
+            .capture_paused = storage_paused,
+            .free_space_known = free_space_known,
+            .free_bytes = free_space_known ? free_bytes.QuadPart : 0,
+            .reserve_bytes = configuration.settings.replay.minimum_free_space_bytes,
+        });
+        if (storage_action != naddle::storage::StoragePressureAction::no_change) {
           std::scoped_lock lock(state_mutex_);
+          if (storage_action == naddle::storage::StoragePressureAction::pause_capture) {
+            storage_paused_ = true;
+            enqueue({.kind = ActionKind::privacy,
+                     .privacy_mode = naddle::recording::ReplayPrivacyMode::pause_all});
+            std::cout << "capture paused: storage reserve reached\n";
+            log(naddle::LogLevel::warning, "Capture paused for storage pressure");
+          } else {
+            storage_paused_ = false;
+            if (!manual_paused_) {
+              enqueue({.kind = ActionKind::privacy,
+                       .privacy_mode = naddle::recording::ReplayPrivacyMode::live});
+            }
+            std::cout << "capture resumed: storage reserve restored\n";
+            log(naddle::LogLevel::info, "Capture resumed after storage pressure");
+          }
           manually_paused = manual_paused_;
+          storage_paused = storage_paused_;
         }
-        if (manually_paused) {
+        if (storage_paused || manually_paused) {
           continue;
         }
         if (active->mode == naddle::CaptureMode::automatic_game) {
@@ -973,6 +1007,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   std::uint64_t next_request_id_{1};
   std::uint64_t next_settings_revision_{2};
   bool manual_paused_{};
+  bool storage_paused_{};
 
   std::thread worker_;
   std::thread hotkey_thread_;
@@ -1183,6 +1218,8 @@ class HostTray final {
         return L"Privacy masking";
       case naddle::runtime::RecorderHealth::privacy_paused:
         return L"Replay paused";
+      case naddle::runtime::RecorderHealth::storage_paused:
+        return L"Paused for storage space";
       case naddle::runtime::RecorderHealth::cpu_encoding:
         return L"Buffering (CPU encoding)";
       case naddle::runtime::RecorderHealth::faulted:

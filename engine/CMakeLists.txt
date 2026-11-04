@@ -60,6 +60,7 @@ add_library(
     src/recording_replay_recorder_windows.cpp
     src/runtime_command_dispatcher.cpp
     src/settings.cpp
+    src/storage_pressure_policy.cpp
     src/system_recommendation.cpp
     src/service_named_pipe_windows.cpp
     src/service_protocol.cpp

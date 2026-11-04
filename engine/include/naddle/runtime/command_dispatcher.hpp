@@ -52,6 +52,7 @@ enum class RecorderHealth {
   buffering,
   privacy_masking,
   privacy_paused,
+  storage_paused,
   cpu_encoding,
   faulted,
 };
