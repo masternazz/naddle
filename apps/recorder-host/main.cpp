@@ -214,6 +214,15 @@ class HostSettingsSource final : public naddle::runtime::RuntimeSettingsSource {
   return directory;
 }
 
+[[nodiscard]] std::filesystem::path configured_clips_directory(const naddle::AppSettings& settings) {
+  const auto directory = settings.replay.storage_directory.empty()
+                             ? naddle_directory() / "clips"
+                             : settings.replay.storage_directory;
+  std::error_code error;
+  std::filesystem::create_directories(directory, error);
+  return directory;
+}
+
 [[nodiscard]] std::filesystem::path catalog_path() {
   return naddle_directory() / "catalog.naddle";
 }
@@ -303,7 +312,8 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         settings_source_(configuration_.settings),
         coordinator_(*this),
         dispatcher_(coordinator_, settings_source_),
-        clips_directory_(clips_directory()) {}
+        clips_directory_(configured_clips_directory(configuration_.settings)),
+        catalog_store_(clips_directory_ / "catalog.naddle") {}
 
   // Diagnostics are local-only, but they remain the user's choice to keep.
   void disable_logging() { logging_enabled_ = false; }
@@ -532,6 +542,14 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     const auto loaded = naddle::config::ConfigurationStore(configuration_path()).load();
     if (!loaded.can_apply()) {
       return false;
+    }
+    const auto next_clips_directory = configured_clips_directory(loaded.document.settings);
+    if (next_clips_directory != clips_directory_) {
+      clips_directory_ = next_clips_directory;
+      catalog_store_ = naddle::library::CatalogStore(clips_directory_ / "catalog.naddle");
+      if (const auto catalog = catalog_store_.load_or_create(); catalog.snapshot.has_value()) {
+        static_cast<void>(catalog_.restore(*catalog.snapshot));
+      }
     }
     configuration_ = loaded.document;
     settings_source_.replace(configuration_.settings);
@@ -1022,7 +1040,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   std::filesystem::path clips_directory_;
 
   naddle::library::ClipCatalog catalog_;
-  naddle::library::CatalogStore catalog_store_{catalog_path()};
+  naddle::library::CatalogStore catalog_store_;
   std::mutex catalog_mutex_;
 
   bool logging_enabled_{true};

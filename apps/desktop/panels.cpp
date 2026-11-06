@@ -3,6 +3,7 @@
 
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -51,6 +52,8 @@ constexpr int id_free_space_reserve = 1016;
 constexpr int id_excluded_apps = 1017;
 constexpr int id_codec = 1018;
 constexpr int id_cpu_warning = 1019;
+constexpr int id_storage_directory = 1020;
+constexpr int id_browse_storage = 1021;
 
 constexpr int id_update_check = 3001;
 constexpr int id_update_status = 3002;
@@ -124,7 +127,9 @@ enum class ApplySettingsResult { applied, recorder_unavailable, rejected };
 }
 
 [[nodiscard]] std::filesystem::path clips_directory() {
-  const auto directory = naddle_directory() / "clips";
+  const config::ConfigurationStore store(configuration_path());
+  const auto configured = store.load().document.settings.replay.storage_directory;
+  const auto directory = configured.empty() ? naddle_directory() / "clips" : configured;
   std::error_code error;
   std::filesystem::create_directories(directory, error);
   return directory;
@@ -530,6 +535,10 @@ void load_settings_into_controls(const HWND window) {
                  std::to_wstring(settings.replay.minimum_free_space_bytes /
                                  (1024ULL * 1024ULL * 1024ULL)).c_str());
   SetWindowTextW(GetDlgItem(window, id_excluded_apps), join_exclusions(settings.excluded_executables).c_str());
+  SetWindowTextW(GetDlgItem(window, id_storage_directory),
+                 (settings.replay.storage_directory.empty() ? naddle_directory() / "clips"
+                                                            : settings.replay.storage_directory)
+                     .wstring().c_str());
 
   // The resolution list is a ceiling; an unrecognised custom size falls back to the native entry.
   int resolution_index = 0;
@@ -599,6 +608,15 @@ void save_settings_from_controls(const HWND window) {
   document.settings.replay.minimum_free_space_bytes =
       to_gib(read_text(GetDlgItem(window, id_free_space_reserve)), 2ULL * 1024ULL * 1024ULL * 1024ULL);
   document.settings.excluded_executables = parse_exclusions(read_text(GetDlgItem(window, id_excluded_apps)));
+  const std::filesystem::path requested_storage = read_text(GetDlgItem(window, id_storage_directory));
+  std::error_code storage_error;
+  if (requested_storage.empty() || !requested_storage.is_absolute() ||
+      !std::filesystem::create_directories(requested_storage, storage_error) && storage_error) {
+    MessageBoxW(window, L"Choose an existing or writable absolute folder for clips.", L"Naddle Settings",
+                MB_OK | MB_ICONWARNING);
+    return;
+  }
+  document.settings.replay.storage_directory = requested_storage;
   document.settings.capture_target_id.clear();
   if (document.settings.capture_mode != CaptureMode::automatic_game) {
     const auto selected = SendMessageW(GetDlgItem(window, id_capture_target), CB_GETCURSEL, 0, 0);
@@ -773,6 +791,11 @@ void build_settings_controls(const HWND window) {
   make_label(window, L"Free-space reserve (GiB)", label_x, y, label_width);
   make_control(window, L"EDIT", L"", ES_NUMBER, field_x, y, field_width, 26, id_free_space_reserve);
   y += row_height;
+  make_label(window, L"Clip save folder", label_x, y, label_width);
+  make_control(window, L"EDIT", L"", 0, field_x, y, field_width - 72, 26, id_storage_directory);
+  make_control(window, L"BUTTON", L"Browse", BS_PUSHBUTTON, field_x + field_width - 66, y, 66, 26,
+               id_browse_storage);
+  y += row_height;
   make_label(window, L"Never Auto Game capture", label_x, y, label_width);
   make_control(window, L"EDIT", L"", 0, field_x, y, field_width, 26, id_excluded_apps);
   y += 26;
@@ -793,6 +816,17 @@ LRESULT CALLBACK settings_procedure(const HWND window, const UINT message, const
     case WM_COMMAND:
       if (LOWORD(wparam) == id_save && HIWORD(wparam) == BN_CLICKED) {
         save_settings_from_controls(window);
+      } else if (LOWORD(wparam) == id_browse_storage && HIWORD(wparam) == BN_CLICKED) {
+        BROWSEINFOW browse{.hwndOwner = window,
+                            .lpszTitle = L"Choose where Naddle saves new clips",
+                            .ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE};
+        if (const PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse); selected != nullptr) {
+          wchar_t path[MAX_PATH]{};
+          if (SHGetPathFromIDListW(selected, path) != FALSE) {
+            SetWindowTextW(GetDlgItem(window, id_storage_directory), path);
+          }
+          CoTaskMemFree(selected);
+        }
       } else if (LOWORD(wparam) == id_capture_mode && HIWORD(wparam) == CBN_SELCHANGE) {
         populate_capture_targets(window, selected_capture_mode(window));
       } else if (LOWORD(wparam) == id_encoder && HIWORD(wparam) == CBN_SELCHANGE) {
