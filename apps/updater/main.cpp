@@ -1,16 +1,90 @@
 #include <Windows.h>
+#include <TlHelp32.h>
 #include <winhttp.h>
 
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <naddle/update/release.hpp>
+#include <naddle/update/rollback.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
+
+const std::array<std::filesystem::path, 5> application_files = {
+    L"naddle-recorder-host.exe", L"naddle-desktop.exe", L"naddle-library.exe",
+    L"naddle-settings.exe", L"naddle-report.exe"};
+
+[[nodiscard]] std::filesystem::path executable_directory() {
+  std::wstring buffer(32768, L'\0');
+  const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+  if (length == 0 || length == buffer.size()) return {};
+  buffer.resize(length);
+  return std::filesystem::path(buffer).parent_path();
+}
+
+void stop_recorder_host() {
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return;
+  PROCESSENTRY32W process{.dwSize = sizeof(PROCESSENTRY32W)};
+  if (Process32FirstW(snapshot, &process) != FALSE) {
+    do {
+      if (_wcsicmp(process.szExeFile, L"naddle-recorder-host.exe") == 0) {
+        const HANDLE handle = OpenProcess(PROCESS_TERMINATE, FALSE, process.th32ProcessID);
+        if (handle != nullptr) { TerminateProcess(handle, 0); CloseHandle(handle); }
+      }
+    } while (Process32NextW(snapshot, &process) != FALSE);
+  }
+  CloseHandle(snapshot);
+}
+
+void start_recorder_host(const std::filesystem::path& directory) {
+  std::wstring command = L"\"" + (directory / L"naddle-recorder-host.exe").wstring() + L"\" --background";
+  STARTUPINFOW startup{.cb = sizeof(STARTUPINFOW), .dwFlags = STARTF_USESHOWWINDOW, .wShowWindow = SW_HIDE};
+  PROCESS_INFORMATION process{};
+  if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                     directory.c_str(), &startup, &process) != FALSE) {
+    CloseHandle(process.hThread); CloseHandle(process.hProcess);
+  }
+}
+
+[[nodiscard]] bool install_confirmed(const std::filesystem::path& staged) {
+  const auto installed = executable_directory();
+  if (installed.empty() || !std::filesystem::is_directory(staged)) return false;
+  std::error_code error;
+  for (const auto& file : application_files) {
+    if (!std::filesystem::is_regular_file(staged / file, error)) return false;
+    error.clear();
+  }
+  const auto rollback = installed / L".naddle-rollback";
+  if (!naddle::update::create_rollback_snapshot(installed, rollback, application_files)) return false;
+  stop_recorder_host();
+  for (const auto& file : application_files) {
+    std::filesystem::copy_file(staged / file, installed / file,
+                               std::filesystem::copy_options::overwrite_existing, error);
+    if (error) {
+      const bool restored = naddle::update::restore_rollback_snapshot(installed, rollback);
+      static_cast<void>(restored);
+      start_recorder_host(installed);
+      return false;
+    }
+  }
+  start_recorder_host(installed);
+  return true;
+}
+
+[[nodiscard]] bool rollback_confirmed() {
+  const auto installed = executable_directory();
+  if (installed.empty()) return false;
+  stop_recorder_host();
+  const bool restored = naddle::update::restore_rollback_snapshot(installed, installed / L".naddle-rollback");
+  start_recorder_host(installed);
+  return restored;
+}
 
 [[nodiscard]] std::wstring widen(const std::string_view text) {
   if (text.empty()) return {};
@@ -105,6 +179,16 @@ namespace {
 }  // namespace
 
 int main(const int argc, char** argv) {
+  if (argc == 4 && std::string_view(argv[1]) == "--install" && std::string_view(argv[3]) == "--confirm") {
+    if (!install_confirmed(std::filesystem::path(widen(argv[2])))) { std::cerr << "Could not install the confirmed staged update.\n"; return EXIT_FAILURE; }
+    std::cout << "{\"installed\":true}\n";
+    return EXIT_SUCCESS;
+  }
+  if (argc == 3 && std::string_view(argv[1]) == "--rollback" && std::string_view(argv[2]) == "--confirm") {
+    if (!rollback_confirmed()) { std::cerr << "Could not apply the confirmed rollback.\n"; return EXIT_FAILURE; }
+    std::cout << "{\"rolled_back\":true}\n";
+    return EXIT_SUCCESS;
+  }
   if (argc == 4 && std::string_view(argv[1]) == "--download" && std::string_view(argv[3]) == "--confirm") {
     const auto archive = download_confirmed(argv[2]);
     if (!archive) { std::cerr << "Could not download the confirmed HTTPS package.\n"; return EXIT_FAILURE; }
@@ -112,7 +196,7 @@ int main(const int argc, char** argv) {
     return EXIT_SUCCESS;
   }
   if (argc != 2 || std::string_view(argv[1]) != "--check") {
-    std::cerr << "Usage: naddle-updater --check | --download <https-url> --confirm\n";
+    std::cerr << "Usage: naddle-updater --check | --download <https-url> --confirm | --install <staged-dir> --confirm | --rollback --confirm\n";
     return EXIT_FAILURE;
   }
   const std::string body = latest_release();
@@ -127,3 +211,4 @@ int main(const int argc, char** argv) {
             << "\",\"signed\":false,\"warning\":\"This package is unsigned; Windows may show a warning.\"}\n";
   return EXIT_SUCCESS;
 }
+#include <array>
