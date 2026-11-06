@@ -148,11 +148,9 @@ Run naddle-updater --check only when you want to check GitHub Releases. Packages
 are unsigned for now, so Windows may show a warning. Future install, downgrade,
 and rollback actions will always require a separate confirmation.
 
-Note on code signing
---------------------
-These binaries are not code-signed, so Windows SmartScreen will warn the first
-time you run them. Choose More info then Run anyway, or sign the package with
-your own certificate before distributing it.
+Unsigned package
+----------------
+These binaries are unsigned, so Windows may show a warning the first time they run.
 "@ | Set-Content (Join-Path $stage 'README.txt') -Encoding utf8
 
 Copy-Item (Join-Path $repositoryRoot 'docs\PRIVACY.md') -Destination $stage
@@ -175,6 +173,4 @@ Write-Host "  files:   $((Get-ChildItem $stage).Count)"
 if (-not $signed) {
   Write-Host ''
   Write-Host 'WARNING: these binaries are unsigned. Windows SmartScreen will warn users.' -ForegroundColor Yellow
-  Write-Host 'To sign, obtain a code-signing certificate and run, for each .exe:' -ForegroundColor Yellow
-  Write-Host '  signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a <file>' -ForegroundColor Yellow
 }
