@@ -873,7 +873,7 @@ void refresh_library(const HWND window) {
 
   const auto directory = clips_directory();
   std::error_code error;
-  for (const auto& entry : std::filesystem::directory_iterator(directory, error)) {
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(directory, error)) {
     if (entry.is_regular_file(error) && entry.path().extension() == ".mkv") {
       g_library_clips.push_back(entry.path());
     }

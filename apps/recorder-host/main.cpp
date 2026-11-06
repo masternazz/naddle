@@ -697,7 +697,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
 
   // Clips are named for the application that was in the foreground, so the library reads like a
   // list of sessions rather than numbered files.
-  [[nodiscard]] std::string clip_basename(const naddle::recorder::FinalizationJob& job) const {
+  [[nodiscard]] std::string clip_game_label() const {
     std::string label = recorder_stats().active_application;
     std::string sanitized;
     for (const char character : label) {
@@ -715,22 +715,30 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     if (sanitized.empty()) {
       sanitized = "naddle-clip";
     }
-    return sanitized + "-" + std::to_string(job.id);
+    return sanitized;
+  }
+
+  [[nodiscard]] std::string clip_basename(const naddle::recorder::FinalizationJob& job) const {
+    return clip_game_label() + "-" + std::to_string(job.id);
   }
 
   // Job ids restart with each host run, so an existing name gets a numeric suffix rather than
   // colliding; the muxer refuses to overwrite an existing clip.
-  [[nodiscard]] std::filesystem::path unique_clip_path(const std::string& basename) const {
+  [[nodiscard]] std::filesystem::path unique_clip_path(const std::string& game,
+                                                        const std::string& basename) const {
     std::error_code error;
-    auto path = clips_directory_ / (basename + ".mkv");
+    const auto game_directory = clips_directory_ / game;
+    std::filesystem::create_directories(game_directory, error);
+    auto path = game_directory / (basename + ".mkv");
     for (int attempt = 2; std::filesystem::exists(path, error) && attempt < 1'000; ++attempt) {
-      path = clips_directory_ / (basename + "-" + std::to_string(attempt) + ".mkv");
+      path = game_directory / (basename + "-" + std::to_string(attempt) + ".mkv");
     }
     return path;
   }
 
   void run_finalize(const naddle::recorder::FinalizationJob& job) {
-    const auto path = unique_clip_path(clip_basename(job));
+    const std::string game = clip_game_label();
+    const auto path = unique_clip_path(game, clip_basename(job));
     const auto result =
         recorder_->freeze_last(std::chrono::seconds{job.duration_seconds}, path);
     if (result.succeeded) {
