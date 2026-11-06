@@ -17,6 +17,7 @@
 #include <optional>
 #include <naddle/config/configuration_store.hpp>
 #include <naddle/config/settings.hpp>
+#include <naddle/core/version.hpp>
 #include <naddle/capture/source_enumerator.hpp>
 #include <naddle/library/catalog.hpp>
 #include <naddle/library/catalog_store.hpp>
@@ -27,6 +28,7 @@
 #include <naddle/service/ipc.hpp>
 #include <naddle/service/protocol.hpp>
 #include <naddle/system/capabilities.hpp>
+#include <naddle/update/release.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,6 +60,8 @@ constexpr int id_browse_storage = 1021;
 constexpr int id_update_check = 3001;
 constexpr int id_update_status = 3002;
 constexpr int id_update_download = 3003;
+constexpr int id_update_install = 3004;
+constexpr int id_update_rollback = 3005;
 
 constexpr int id_list = 2001;
 constexpr int id_refresh = 2010;
@@ -82,6 +86,7 @@ HWND g_library_window = nullptr;
 HWND g_updates_window = nullptr;
 std::string g_update_version;
 std::string g_update_url;
+std::string g_update_staged;
 HFONT g_font = nullptr;
 std::vector<std::string> g_capture_target_ids;
 
@@ -318,9 +323,14 @@ void build_updates_controls(const HWND window) {
   const HWND download = make_control(window, L"BUTTON", L"Download selected update", BS_PUSHBUTTON, 20,
                                      152, 440, 32, id_update_download);
   EnableWindow(download, FALSE);
-  make_control(window, L"STATIC", L"No check has been run in this Studio session.", SS_LEFT, 20, 198,
+  const HWND install = make_control(window, L"BUTTON", L"Install downloaded update", BS_PUSHBUTTON, 20,
+                                    192, 440, 32, id_update_install);
+  EnableWindow(install, FALSE);
+  make_control(window, L"BUTTON", L"Rollback last installed update", BS_PUSHBUTTON, 20, 232, 440, 32,
+               id_update_rollback);
+  make_control(window, L"STATIC", L"No check has been run in this Studio session.", SS_LEFT, 20, 278,
                440, 56, id_update_status);
-  size_panel_to_content(window, 480, 274);
+  size_panel_to_content(window, 480, 354);
 }
 
 void check_for_update(const HWND window) {
@@ -332,14 +342,18 @@ void check_for_update(const HWND window) {
   if (!response.has_value()) {
     g_update_version.clear();
     g_update_url.clear();
+    g_update_staged.clear();
     EnableWindow(GetDlgItem(window, id_update_download), FALSE);
+    EnableWindow(GetDlgItem(window, id_update_install), FALSE);
     SetWindowTextW(status, L"Could not check GitHub Releases. Your installed Naddle was not changed.");
     return;
   }
   if (!json_true(*response, "available")) {
     g_update_version.clear();
     g_update_url.clear();
+    g_update_staged.clear();
     EnableWindow(GetDlgItem(window, id_update_download), FALSE);
+    EnableWindow(GetDlgItem(window, id_update_install), FALSE);
     const std::string warning = json_field(*response, "warning");
     SetWindowTextW(status, widen(warning.empty() ? "No usable release package is published yet." : warning).c_str());
     return;
@@ -347,6 +361,7 @@ void check_for_update(const HWND window) {
   g_update_version = json_field(*response, "version");
   g_update_url = json_field(*response, "asset_url");
   EnableWindow(GetDlgItem(window, id_update_download), !g_update_url.empty());
+  EnableWindow(GetDlgItem(window, id_update_install), FALSE);
   std::wstring message = L"Version " + widen(g_update_version) +
                          L" is available. It has not been downloaded or installed. "
                          L"Downloading, upgrading, and downgrading will each require your confirmation.";
@@ -371,7 +386,33 @@ void download_selected_update(const HWND window) {
     SetWindowTextW(status, L"Download failed. Your installed Naddle was not changed.");
     return;
   }
-  SetWindowTextW(status, L"The ZIP was downloaded. It has not been installed or applied.");
+  g_update_staged = json_field(*response, "staged");
+  EnableWindow(GetDlgItem(window, id_update_install), !g_update_staged.empty());
+  SetWindowTextW(status, L"The ZIP was downloaded and staged. It has not been installed or applied.");
+}
+
+void install_staged_update(const HWND window) {
+  if (g_update_staged.empty()) return;
+  const auto direction = update::select_direction(naddle::version, g_update_version);
+  const wchar_t* action = direction == update::UpdateDirection::downgrade ? L"Downgrade" : L"Upgrade";
+  const std::wstring message = std::wstring(action) + L" Naddle from " + widen(std::string(naddle::version)) +
+                               L" to " + widen(g_update_version) +
+                               L"?\n\nThe Recorder Host will stop only after you confirm. Naddle will snapshot its application files for rollback. Clips and settings are not changed.";
+  if (MessageBoxW(window, message.c_str(), std::wstring(L"Confirm ").append(action).c_str(),
+                  MB_OKCANCEL | MB_ICONWARNING) != IDOK) return;
+  const auto response = run_updater_command(L"--install \"" + widen(g_update_staged) + L"\" --confirm");
+  SetWindowTextW(GetDlgItem(window, id_update_status), response.has_value()
+      ? L"Update installed. Use Rollback to restore the previous application files."
+      : L"Install failed. Naddle attempted to restore its previous application files.");
+}
+
+void rollback_update(const HWND window) {
+  if (MessageBoxW(window, L"Restore the previous Naddle application files?\n\nThe Recorder Host will stop only after you confirm. Clips and settings are not changed.",
+                  L"Confirm rollback", MB_OKCANCEL | MB_ICONWARNING) != IDOK) return;
+  const auto response = run_updater_command(L"--rollback --confirm");
+  SetWindowTextW(GetDlgItem(window, id_update_status), response.has_value()
+      ? L"Rollback completed. The previous application files were restored."
+      : L"Rollback could not be completed. Your clips and settings were not changed.");
 }
 
 LRESULT CALLBACK updates_procedure(const HWND window, const UINT message, const WPARAM wparam,
@@ -385,6 +426,10 @@ LRESULT CALLBACK updates_procedure(const HWND window, const UINT message, const 
         check_for_update(window);
       } else if (LOWORD(wparam) == id_update_download && HIWORD(wparam) == BN_CLICKED) {
         download_selected_update(window);
+      } else if (LOWORD(wparam) == id_update_install && HIWORD(wparam) == BN_CLICKED) {
+        install_staged_update(window);
+      } else if (LOWORD(wparam) == id_update_rollback && HIWORD(wparam) == BN_CLICKED) {
+        rollback_update(window);
       }
       return 0;
     case WM_CTLCOLORDLG:
@@ -406,6 +451,7 @@ LRESULT CALLBACK updates_procedure(const HWND window, const UINT message, const 
       g_updates_window = nullptr;
       g_update_version.clear();
       g_update_url.clear();
+      g_update_staged.clear();
       return 0;
     default:
       return DefWindowProcW(window, message, wparam, lparam);
@@ -1279,7 +1325,7 @@ void show_library_window(const HINSTANCE instance) {
 
 void show_updates_window(const HINSTANCE instance) {
   show_singleton(g_updates_window, L"NaddleUpdatesWindow", L"Naddle Updates", updates_procedure,
-                 480, 274, instance);
+                 480, 354, instance);
 }
 
 }  // namespace naddle::desktop

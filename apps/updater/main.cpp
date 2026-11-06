@@ -173,7 +173,38 @@ void start_recorder_host(const std::filesystem::path& directory) {
   WinHttpCloseHandle(request); WinHttpCloseHandle(connection); WinHttpCloseHandle(session);
   output.close();
   if (!output || !std::filesystem::is_regular_file(archive)) { std::filesystem::remove_all(folder, error); return std::nullopt; }
-  return archive;
+  const auto staged = folder / L"staged";
+  std::wstring escaped_archive = archive.wstring();
+  std::wstring escaped_staged = staged.wstring();
+  const auto escape_single_quotes = [](std::wstring& value) {
+    std::size_t index = 0;
+    while ((index = value.find(L'\'', index)) != std::wstring::npos) {
+      value.insert(index, 1, L'\'');
+      index += 2;
+    }
+  };
+  escape_single_quotes(escaped_archive);
+  escape_single_quotes(escaped_staged);
+  std::wstring command = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" +
+                         escaped_archive + L"' -DestinationPath '" + escaped_staged + L"' -Force\"";
+  STARTUPINFOW startup{.cb = sizeof(STARTUPINFOW), .dwFlags = STARTF_USESHOWWINDOW, .wShowWindow = SW_HIDE};
+  PROCESS_INFORMATION process{};
+  if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                     folder.c_str(), &startup, &process) == FALSE) {
+    std::filesystem::remove_all(folder, error);
+    return std::nullopt;
+  }
+  WaitForSingleObject(process.hProcess, 30000);
+  DWORD exit_code = EXIT_FAILURE;
+  GetExitCodeProcess(process.hProcess, &exit_code);
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  if (exit_code != EXIT_SUCCESS) { std::filesystem::remove_all(folder, error); return std::nullopt; }
+  for (const auto& entry : std::filesystem::directory_iterator(staged, error)) {
+    if (entry.is_directory(error)) return entry.path();
+  }
+  std::filesystem::remove_all(folder, error);
+  return std::nullopt;
 }
 
 }  // namespace
@@ -192,7 +223,7 @@ int main(const int argc, char** argv) {
   if (argc == 4 && std::string_view(argv[1]) == "--download" && std::string_view(argv[3]) == "--confirm") {
     const auto archive = download_confirmed(argv[2]);
     if (!archive) { std::cerr << "Could not download the confirmed HTTPS package.\n"; return EXIT_FAILURE; }
-    std::cout << "{\"downloaded\":true,\"archive\":\"" << archive->string() << "\"}\n";
+    std::cout << "{\"downloaded\":true,\"staged\":\"" << archive->string() << "\"}\n";
     return EXIT_SUCCESS;
   }
   if (argc != 2 || std::string_view(argv[1]) != "--check") {
