@@ -54,6 +54,7 @@ constexpr int id_cpu_warning = 1019;
 
 constexpr int id_update_check = 3001;
 constexpr int id_update_status = 3002;
+constexpr int id_update_download = 3003;
 
 constexpr int id_list = 2001;
 constexpr int id_refresh = 2010;
@@ -76,6 +77,8 @@ constexpr int id_status = 2020;
 HWND g_settings_window = nullptr;
 HWND g_library_window = nullptr;
 HWND g_updates_window = nullptr;
+std::string g_update_version;
+std::string g_update_url;
 HFONT g_font = nullptr;
 std::vector<std::string> g_capture_target_ids;
 
@@ -226,7 +229,7 @@ void size_panel_to_content(const HWND window, const int content_width, const int
 
 // The updater is invoked only after an explicit button click. Capture its small JSON response so
 // the Studio can show the outcome without opening a command window or changing any files.
-[[nodiscard]] std::optional<std::string> run_update_check() {
+[[nodiscard]] std::optional<std::string> run_updater_command(const std::wstring_view arguments) {
   const auto updater = updater_path();
   if (updater.empty() || !std::filesystem::is_regular_file(updater)) {
     return std::nullopt;
@@ -242,7 +245,7 @@ void size_panel_to_content(const HWND window, const int content_width, const int
     return std::nullopt;
   }
 
-  std::wstring command = L"\"" + updater.wstring() + L"\" --check";
+  std::wstring command = L"\"" + updater.wstring() + L"\" " + std::wstring(arguments);
   STARTUPINFOW startup{.cb = sizeof(STARTUPINFOW), .dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES,
                        .wShowWindow = SW_HIDE, .hStdOutput = write_pipe, .hStdError = write_pipe};
   PROCESS_INFORMATION process{};
@@ -307,31 +310,63 @@ void build_updates_controls(const HWND window) {
   make_label(window, L"Packages are unsigned; Windows may show a warning.", 20, 74, 440);
   make_control(window, L"BUTTON", L"Check GitHub Releases", BS_DEFPUSHBUTTON, 20, 112, 440, 32,
                id_update_check);
-  make_control(window, L"STATIC", L"No check has been run in this Studio session.", SS_LEFT, 20, 158,
+  const HWND download = make_control(window, L"BUTTON", L"Download selected update", BS_PUSHBUTTON, 20,
+                                     152, 440, 32, id_update_download);
+  EnableWindow(download, FALSE);
+  make_control(window, L"STATIC", L"No check has been run in this Studio session.", SS_LEFT, 20, 198,
                440, 56, id_update_status);
-  size_panel_to_content(window, 480, 234);
+  size_panel_to_content(window, 480, 274);
 }
 
 void check_for_update(const HWND window) {
   const HWND status = GetDlgItem(window, id_update_status);
   SetWindowTextW(status, L"Checking GitHub Releases…");
   EnableWindow(GetDlgItem(window, id_update_check), FALSE);
-  const auto response = run_update_check();
+  const auto response = run_updater_command(L"--check");
   EnableWindow(GetDlgItem(window, id_update_check), TRUE);
   if (!response.has_value()) {
+    g_update_version.clear();
+    g_update_url.clear();
+    EnableWindow(GetDlgItem(window, id_update_download), FALSE);
     SetWindowTextW(status, L"Could not check GitHub Releases. Your installed Naddle was not changed.");
     return;
   }
   if (!json_true(*response, "available")) {
+    g_update_version.clear();
+    g_update_url.clear();
+    EnableWindow(GetDlgItem(window, id_update_download), FALSE);
     const std::string warning = json_field(*response, "warning");
     SetWindowTextW(status, widen(warning.empty() ? "No usable release package is published yet." : warning).c_str());
     return;
   }
-  const std::string version = json_field(*response, "version");
-  std::wstring message = L"Version " + widen(version) +
+  g_update_version = json_field(*response, "version");
+  g_update_url = json_field(*response, "asset_url");
+  EnableWindow(GetDlgItem(window, id_update_download), !g_update_url.empty());
+  std::wstring message = L"Version " + widen(g_update_version) +
                          L" is available. It has not been downloaded or installed. "
                          L"Downloading, upgrading, and downgrading will each require your confirmation.";
   SetWindowTextW(status, message.c_str());
+}
+
+void download_selected_update(const HWND window) {
+  if (g_update_url.empty()) return;
+  const std::wstring confirmation = L"Download Naddle " + widen(g_update_version) +
+                                    L" from GitHub Releases?\n\nThis downloads an unsigned ZIP only. "
+                                    L"It will not install, upgrade, downgrade, or stop recording.";
+  if (MessageBoxW(window, confirmation.c_str(), L"Confirm download", MB_OKCANCEL | MB_ICONWARNING) != IDOK) {
+    return;
+  }
+  const HWND status = GetDlgItem(window, id_update_status);
+  SetWindowTextW(status, L"Downloading the selected update…");
+  EnableWindow(GetDlgItem(window, id_update_download), FALSE);
+  const std::wstring arguments = L"--download \"" + widen(g_update_url) + L"\" --confirm";
+  const auto response = run_updater_command(arguments);
+  EnableWindow(GetDlgItem(window, id_update_download), TRUE);
+  if (!response.has_value()) {
+    SetWindowTextW(status, L"Download failed. Your installed Naddle was not changed.");
+    return;
+  }
+  SetWindowTextW(status, L"The ZIP was downloaded. It has not been installed or applied.");
 }
 
 LRESULT CALLBACK updates_procedure(const HWND window, const UINT message, const WPARAM wparam,
@@ -343,6 +378,8 @@ LRESULT CALLBACK updates_procedure(const HWND window, const UINT message, const 
     case WM_COMMAND:
       if (LOWORD(wparam) == id_update_check && HIWORD(wparam) == BN_CLICKED) {
         check_for_update(window);
+      } else if (LOWORD(wparam) == id_update_download && HIWORD(wparam) == BN_CLICKED) {
+        download_selected_update(window);
       }
       return 0;
     case WM_CTLCOLORDLG:
@@ -362,6 +399,8 @@ LRESULT CALLBACK updates_procedure(const HWND window, const UINT message, const 
       return 0;
     case WM_DESTROY:
       g_updates_window = nullptr;
+      g_update_version.clear();
+      g_update_url.clear();
       return 0;
     default:
       return DefWindowProcW(window, message, wparam, lparam);
@@ -1206,7 +1245,7 @@ void show_library_window(const HINSTANCE instance) {
 
 void show_updates_window(const HINSTANCE instance) {
   show_singleton(g_updates_window, L"NaddleUpdatesWindow", L"Naddle Updates", updates_procedure,
-                 480, 234, instance);
+                 480, 274, instance);
 }
 
 }  // namespace naddle::desktop
