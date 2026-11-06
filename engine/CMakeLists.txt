@@ -67,6 +67,7 @@ add_library(
     src/ui_desktop_model.cpp
     src/ui_recorder_controller.cpp
     src/update_release.cpp
+    src/update_rollback.cpp
 )
 
 add_library(Naddle::Engine ALIAS naddle_engine)
