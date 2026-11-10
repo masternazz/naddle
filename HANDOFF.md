@@ -54,34 +54,14 @@
 - Idle resource gate succeeded on this PC: 9.7 MB working set and 0.031 CPU
   seconds over its short sample.
 
-## Important review/testing debt
-
-1. Add a direct regression test for an audio packet spanning
-   live -> black/pause -> live. The implementation conservatively rejects it,
-   and an independent review approved the logic, but the precise packet-boundary
-   test was not added.
-2. The Host focus-policy wiring needs deterministic tests using fake foreground
-   observations/targets. Current focused builds pass but its live Windows loop
-   is not unit-testable yet.
-3. Repeated focus polling currently enqueues idempotent privacy actions. Coalesce
-   the last queued/applied privacy mode before final V2 shipping.
-4. Tray ownership is still in `apps/desktop`, not Recorder Host. Move only
-   essential tray controls into Host before declaring the Studio/Host split
-   complete.
-
 ## Remaining V2 work
 
-1. Complete Host-owned native tray: status, save clip, pause/resume, Lite/Full,
-   quick audio/privacy toggles, open Studio, and non-stealing notifications.
-2. Make desktop Studio strictly on-demand after tray ownership moves; retain
-   settings/library/editor screens but no idle process.
-3. Finish Basic/Advanced settings: profile, capture target, exclusions,
-   encoder/CPU warning, audio/privacy/storage controls, per-game rules.
-4. Voice Clip feasibility spike and implementation (local-only custom phrase,
-   no audio/transcript retention, authenticated local save request).
-5. Updater/rollback/downgrade and installer/first-run flow.
-6. Storage-pressure pause/recovery, recoverable cleanup UI, and final end-to-end
-   installer/host tests.
+1. Add copied-install update, downgrade, and rollback integration tests using
+   fixture directories only.
+2. Finish Studio editing for persisted per-game profiles.
+3. Add the Voice Clip local-capability spike; listening remains unimplemented.
+4. Run the authorized multi-GPU/CPU hardware and sleep/resume checklist before
+   treating the pre-alpha recorder as broadly usable.
 
 ## Key design and plan files
 

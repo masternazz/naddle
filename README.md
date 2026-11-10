@@ -37,13 +37,16 @@ The repository now includes:
 - Rolling replay-buffer experiment
 - Persistent configurable global replay hotkeys
 - Basic system-audio and microphone plumbing
-- Secure per-user named-pipe commands and a native desktop/tray controller
+- Recorder Host-owned tray controls, on-demand Studio, and secure per-user named-pipe commands
 - Atomic settings and clip-catalog recovery
 - Sanitized diagnostic logging
+- User-selected clip roots with per-game clip folders
+- Explicit GitHub Release checks, downloads, install/downgrade confirmation, and rollback snapshots
 
-It will not yet be a production-ready Medal replacement. The polished clip
-library, editor, game-event auto-clipping, cloud sharing, installer, updater,
-and broad hardware testing are later milestones.
+It will not yet be a production-ready Medal replacement. Broad hardware
+validation, game-event auto-clipping, cloud sharing, and Voice Clip listening
+remain later milestones. Packages are unsigned and every update action requires
+explicit confirmation.
 
 ## Build the current foundation
 
