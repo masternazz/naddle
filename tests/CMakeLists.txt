@@ -252,3 +252,23 @@ target_compile_features(naddle_media_mp4_writer_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_media_mp4_writer_tests PRIVATE Naddle::Engine)
 naddle_set_warnings(naddle_media_mp4_writer_tests)
 add_test(NAME naddle_media_mp4_writer_tests COMMAND naddle_media_mp4_writer_tests)
+
+# Compile the same updater entry point with fixture-only process isolation.
+# The shipped naddle_updater target never accepts the application-root switch.
+add_executable(naddle_updater_fixture ../apps/updater/main.cpp)
+target_compile_features(naddle_updater_fixture PRIVATE cxx_std_20)
+target_compile_definitions(naddle_updater_fixture PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE NADDLE_UPDATER_TEST_FIXTURE)
+target_link_libraries(naddle_updater_fixture PRIVATE Naddle::Engine winhttp)
+naddle_set_warnings(naddle_updater_fixture)
+
+add_executable(naddle_update_install_integration_tests update_install_integration_tests.cpp)
+target_compile_features(naddle_update_install_integration_tests PRIVATE cxx_std_20)
+target_compile_definitions(naddle_update_install_integration_tests PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+naddle_set_warnings(naddle_update_install_integration_tests)
+add_dependencies(naddle_update_install_integration_tests naddle_updater_fixture naddle_updater)
+add_test(NAME naddle_update_install_integration_tests
+  COMMAND naddle_update_install_integration_tests
+    $<TARGET_FILE:naddle_updater_fixture> $<TARGET_FILE:naddle_updater>)
+set_tests_properties(naddle_update_install_integration_tests PROPERTIES TIMEOUT 60)

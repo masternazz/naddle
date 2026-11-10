@@ -28,6 +28,7 @@ const std::array<std::filesystem::path, 5> application_files = {
 }
 
 void stop_recorder_host() {
+#ifndef NADDLE_UPDATER_TEST_FIXTURE
   const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snapshot == INVALID_HANDLE_VALUE) return;
   PROCESSENTRY32W process{.dwSize = sizeof(PROCESSENTRY32W)};
@@ -40,9 +41,13 @@ void stop_recorder_host() {
     } while (Process32NextW(snapshot, &process) != FALSE);
   }
   CloseHandle(snapshot);
+#endif
 }
 
 void start_recorder_host(const std::filesystem::path& directory) {
+#ifdef NADDLE_UPDATER_TEST_FIXTURE
+  static_cast<void>(directory);
+#else
   std::wstring command = L"\"" + (directory / L"naddle-recorder-host.exe").wstring() + L"\" --background";
   STARTUPINFOW startup{.cb = sizeof(STARTUPINFOW), .dwFlags = STARTF_USESHOWWINDOW, .wShowWindow = SW_HIDE};
   PROCESS_INFORMATION process{};
@@ -50,10 +55,11 @@ void start_recorder_host(const std::filesystem::path& directory) {
                      directory.c_str(), &startup, &process) != FALSE) {
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
   }
+#endif
 }
 
-[[nodiscard]] bool install_confirmed(const std::filesystem::path& staged) {
-  const auto installed = executable_directory();
+[[nodiscard]] bool install_confirmed(const std::filesystem::path& staged,
+                                     const std::filesystem::path& installed) {
   if (installed.empty() || !std::filesystem::is_directory(staged)) return false;
   std::error_code error;
   for (const auto& file : application_files) {
@@ -77,8 +83,7 @@ void start_recorder_host(const std::filesystem::path& directory) {
   return true;
 }
 
-[[nodiscard]] bool rollback_confirmed() {
-  const auto installed = executable_directory();
+[[nodiscard]] bool rollback_confirmed(const std::filesystem::path& installed) {
   if (installed.empty()) return false;
   stop_recorder_host();
   const bool restored = naddle::update::restore_rollback_snapshot(installed, installed / L".naddle-rollback");
@@ -209,14 +214,46 @@ void start_recorder_host(const std::filesystem::path& directory) {
 
 }  // namespace
 
-int main(const int argc, char** argv) {
+int main(int argc, char** argv) {
+  auto installed = executable_directory();
+#ifdef NADDLE_UPDATER_TEST_FIXTURE
+  // This switch exists only in the test target. Refuse to operate without a
+  // canonical fixture below TEMP, and never stop or launch real recorder hosts.
+  if (argc < 5 || std::string_view(argv[argc - 2]) != "--test-application-root") return EXIT_FAILURE;
+  try {
+    installed = std::filesystem::canonical(std::filesystem::path(widen(argv[argc - 1])));
+    const auto fixture = installed.parent_path();
+    const auto temporary = std::filesystem::canonical(std::filesystem::temp_directory_path());
+    if (installed.filename() != L"installed" || fixture.parent_path() != temporary ||
+        !fixture.filename().wstring().starts_with(L"naddle-update-tests-") ||
+        fixture.filename() == L"naddle-update-tests-") return EXIT_FAILURE;
+    // Reject junctions as well as symbolic links anywhere in the fixture.
+    const auto reparse = [](const std::filesystem::path& path) {
+      const DWORD attributes = GetFileAttributesW(path.c_str());
+      return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    };
+    if (reparse(fixture)) return EXIT_FAILURE;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(fixture)) {
+      if (reparse(entry.path())) return EXIT_FAILURE;
+    }
+    argc -= 2;
+    if (std::string_view(argv[1]) == "--install") {
+      if (argc < 3 || std::filesystem::canonical(std::filesystem::path(widen(argv[2]))) != fixture / L"staged")
+        return EXIT_FAILURE;
+    } else if (std::string_view(argv[1]) != "--rollback") {
+      return EXIT_FAILURE;
+    }
+  } catch (const std::filesystem::filesystem_error&) {
+    return EXIT_FAILURE;
+  }
+#endif
   if (argc == 4 && std::string_view(argv[1]) == "--install" && std::string_view(argv[3]) == "--confirm") {
-    if (!install_confirmed(std::filesystem::path(widen(argv[2])))) { std::cerr << "Could not install the confirmed staged update.\n"; return EXIT_FAILURE; }
+    if (!install_confirmed(std::filesystem::path(widen(argv[2])), installed)) { std::cerr << "Could not install the confirmed staged update.\n"; return EXIT_FAILURE; }
     std::cout << "{\"installed\":true}\n";
     return EXIT_SUCCESS;
   }
   if (argc == 3 && std::string_view(argv[1]) == "--rollback" && std::string_view(argv[2]) == "--confirm") {
-    if (!rollback_confirmed()) { std::cerr << "Could not apply the confirmed rollback.\n"; return EXIT_FAILURE; }
+    if (!rollback_confirmed(installed)) { std::cerr << "Could not apply the confirmed rollback.\n"; return EXIT_FAILURE; }
     std::cout << "{\"rolled_back\":true}\n";
     return EXIT_SUCCESS;
   }
