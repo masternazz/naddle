@@ -68,6 +68,7 @@ add_library(
     src/ui_recorder_controller.cpp
     src/update_release.cpp
     src/update_rollback.cpp
+    src/voice_capability_windows.cpp
 )
 
 add_library(Naddle::Engine ALIAS naddle_engine)

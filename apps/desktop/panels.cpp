@@ -30,6 +30,7 @@
 #include <naddle/service/protocol.hpp>
 #include <naddle/system/capabilities.hpp>
 #include <naddle/update/release.hpp>
+#include <naddle/voice/capability.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -864,7 +865,21 @@ void build_settings_controls(const HWND window) {
   make_control(window, L"BUTTON", L"Profiles...", BS_PUSHBUTTON, label_x, y, label_width, 32,
                id_profiles);
   make_control(window, L"BUTTON", L"Save", BS_DEFPUSHBUTTON, field_x, y, field_width, 32, id_save);
-  size_panel_to_content(window, 440, y + 32 + 20);
+
+  // A read-only future feature surface: inspecting capability never enables a listener or changes
+  // settings. Keep it alongside the existing controls so the Save/Profile buttons stay in place.
+  constexpr int voice_x = 460;
+  constexpr int voice_width = 320;
+  make_label(window, L"Voice Clip - future / opt-in", voice_x, 20, voice_width);
+  make_label(window, L"Off by default - not listening", voice_x, 50, voice_width);
+  make_label(window, L"Local-only; no audio or transcripts saved.", voice_x, 80, voice_width);
+  make_label(window, L"Capability status", voice_x, 120, voice_width);
+  const auto voice_status = widen(voice::format_voice_capability(voice::probe_voice_capability()));
+  make_control(window, L"STATIC", voice_status.c_str(), SS_LEFT, voice_x, 150, voice_width, 180, 0);
+  make_control(window, L"STATIC", L"Voice Clip is not implemented. A future listener would require "
+               L"separate consent. This status does not enable microphone capture.",
+               SS_LEFT, voice_x, 340, voice_width, 100, 0);
+  size_panel_to_content(window, 800, y + 32 + 20);
   load_settings_into_controls(window);
 }
 

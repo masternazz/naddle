@@ -149,6 +149,12 @@ target_link_libraries(naddle_system_recommendation_tests PRIVATE Naddle::Engine)
 naddle_set_warnings(naddle_system_recommendation_tests)
 add_test(NAME naddle_system_recommendation_tests COMMAND naddle_system_recommendation_tests)
 
+add_executable(naddle_voice_capability_tests voice_capability_tests.cpp)
+target_compile_features(naddle_voice_capability_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_voice_capability_tests PRIVATE Naddle::Engine ole32)
+naddle_set_warnings(naddle_voice_capability_tests)
+add_test(NAME naddle_voice_capability_tests COMMAND naddle_voice_capability_tests)
+
 add_executable(naddle_ui_desktop_model_tests ui_desktop_model_tests.cpp)
 target_compile_features(naddle_ui_desktop_model_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_ui_desktop_model_tests PRIVATE Naddle::Engine)
