@@ -347,6 +347,65 @@ void profile_tests() {
          "case-insensitive duplicate filename rejected");
 }
 
+void profile_snapshot_round_trip_tests() {
+  for (const auto capture_mode : {naddle::CaptureMode::automatic_game, naddle::CaptureMode::window,
+                                   naddle::CaptureMode::display}) {
+    for (const auto privacy_mode : {naddle::FocusPrivacyMode::black_video_keep_microphone,
+                                     naddle::FocusPrivacyMode::pause_capture,
+                                     naddle::FocusPrivacyMode::continue_capture}) {
+      auto document = sample_document();
+      // Like Studio's Add, start with the complete global snapshot, then give the profile
+      // different choices to prove profile fields cannot be confused with global fields.
+      auto snapshot = document.settings;
+      snapshot.capture_mode = capture_mode;
+      snapshot.capture_target_id = capture_mode == naddle::CaptureMode::automatic_game
+                                       ? "" : "profile-specific-target";
+      snapshot.focus_privacy_mode = privacy_mode;
+      snapshot.library_budget_bytes = 7ULL * 1024 * 1024 * 1024;
+      snapshot.audio = {.compatibility_mix = false,
+                        .game_track = false,
+                        .microphone_track = true,
+                        .voice_chat_track = true,
+                        .music_track = true,
+                        .remaining_system_track = true,
+                        .microphone_device_id = "Profile microphone Ω",
+                        .voice_chat_process = "ProfileVoice.exe",
+                        .music_process = "ProfileMusic.exe"};
+      snapshot.replay.minimum_free_space_bytes = 3ULL * 1024 * 1024 * 1024;
+      document.profiles[0].settings = snapshot;
+
+      const auto encoded = naddle::config::encode_configuration(document);
+      expect(static_cast<bool>(encoded), "profile snapshot encodes");
+      const auto decoded = naddle::config::decode_configuration(encoded.text);
+      expect(static_cast<bool>(decoded), "profile snapshot decodes");
+      if (!decoded) continue;
+      const auto& actual = decoded.document->profiles[0].settings;
+      expect(actual.capture_mode == capture_mode &&
+                 actual.capture_target_id == snapshot.capture_target_id &&
+                 actual.focus_privacy_mode == privacy_mode &&
+                 actual.library_budget_bytes == snapshot.library_budget_bytes &&
+                 actual.replay.minimum_free_space_bytes == snapshot.replay.minimum_free_space_bytes,
+             "all per-game capture/privacy choices and storage limits round trip");
+      expect(actual.audio.compatibility_mix == snapshot.audio.compatibility_mix &&
+                 actual.audio.game_track == snapshot.audio.game_track &&
+                 actual.audio.microphone_track == snapshot.audio.microphone_track &&
+                 actual.audio.voice_chat_track == snapshot.audio.voice_chat_track &&
+                 actual.audio.music_track == snapshot.audio.music_track &&
+                 actual.audio.remaining_system_track == snapshot.audio.remaining_system_track &&
+                 actual.audio.microphone_device_id == snapshot.audio.microphone_device_id &&
+                 actual.audio.voice_chat_process == snapshot.audio.voice_chat_process &&
+                 actual.audio.music_process == snapshot.audio.music_process,
+             "every per-game audio setting round trips");
+      expect(decoded.document->settings.capture_mode == document.settings.capture_mode &&
+                 decoded.document->settings.capture_target_id == document.settings.capture_target_id &&
+                 decoded.document->settings.library_budget_bytes == document.settings.library_budget_bytes &&
+                 decoded.document->settings.audio.game_track == document.settings.audio.game_track &&
+                 decoded.document->profiles[1].settings.video.frames_per_second == 120,
+             "profile snapshot leaves global settings and other profiles intact");
+    }
+  }
+}
+
 void store_tests() {
   const std::filesystem::path directory = unique_test_directory();
   const std::filesystem::path path = directory / L"settings.naddle";
@@ -378,6 +437,32 @@ void store_tests() {
   expect(loaded.document.settings.video.frames_per_second == 165,
          "rejected save leaves previous configuration intact");
 
+  auto profile_edit = loaded.document;
+  profile_edit.profiles.push_back({.name = "Studio snapshot",
+                                  .match_kind = naddle::config::ProfileMatchKind::filename,
+                                  .executable = L"studio-game.exe",
+                                  .settings = profile_edit.settings});
+  expect(store.save(profile_edit).saved, "profile initialized from global settings is saved");
+  loaded = store.load();
+  expect(loaded.document.profiles.size() == 3 &&
+             loaded.document.profiles.back().settings.capture_mode == profile_edit.settings.capture_mode &&
+             loaded.document.profiles.back().settings.audio.microphone_device_id ==
+                 profile_edit.settings.audio.microphone_device_id &&
+             loaded.document.settings.video.frames_per_second == 165 &&
+             loaded.document.replay_hotkeys.front().chord == document.replay_hotkeys.front().chord,
+         "profile add persists its snapshot and preserves global settings and hotkeys");
+  auto invalid_profile = loaded.document;
+  invalid_profile.profiles.back().executable = L"GAME.EXE";
+  expect(!store.save(invalid_profile).saved, "ambiguous profile cannot replace valid configuration");
+  expect(naddle::config::encode_configuration(store.load().document).text ==
+             naddle::config::encode_configuration(loaded.document).text,
+         "invalid profile save preserves the complete last valid document");
+  profile_edit.profiles.erase(profile_edit.profiles.begin() + 2);
+  expect(store.save(profile_edit).saved, "profile removal is saved");
+  expect(naddle::config::encode_configuration(store.load().document).text ==
+             naddle::config::encode_configuration(document).text,
+         "profile removal restores the document without changing globals or hotkeys");
+
   {
     std::ofstream corrupt(path, std::ios::binary | std::ios::trunc);
     corrupt << "not a Naddle configuration\n";
@@ -400,6 +485,7 @@ void store_tests() {
 int main() {
   codec_tests();
   profile_tests();
+  profile_snapshot_round_trip_tests();
   store_tests();
 
   if (failures == 0) {

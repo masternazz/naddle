@@ -16,6 +16,7 @@
 #include <map>
 #include <optional>
 #include <naddle/config/configuration_store.hpp>
+#include <naddle/config/profiles.hpp>
 #include <naddle/config/settings.hpp>
 #include <naddle/core/version.hpp>
 #include <naddle/capture/source_enumerator.hpp>
@@ -56,6 +57,17 @@ constexpr int id_codec = 1018;
 constexpr int id_cpu_warning = 1019;
 constexpr int id_storage_directory = 1020;
 constexpr int id_browse_storage = 1021;
+constexpr int id_profiles = 1022;
+
+constexpr int id_profile_list = 4001;
+constexpr int id_profile_name = 4002;
+constexpr int id_profile_match = 4003;
+constexpr int id_profile_executable = 4004;
+constexpr int id_profile_add = 4005;
+constexpr int id_profile_save = 4006;
+constexpr int id_profile_remove = 4007;
+constexpr int id_profile_copy_settings = 4008;
+constexpr int id_profile_snapshot = 4009;
 
 constexpr int id_update_check = 3001;
 constexpr int id_update_status = 3002;
@@ -82,6 +94,7 @@ constexpr int id_voice_gain = 2035;
 constexpr int id_status = 2020;
 
 HWND g_settings_window = nullptr;
+HWND g_profiles_window = nullptr;
 HWND g_library_window = nullptr;
 HWND g_updates_window = nullptr;
 std::string g_update_version;
@@ -848,6 +861,8 @@ void build_settings_controls(const HWND window) {
   make_label(window, L"Comma-separated executable names, e.g. browser.exe", label_x, y, 400);
   y += 34;
 
+  make_control(window, L"BUTTON", L"Profiles...", BS_PUSHBUTTON, label_x, y, label_width, 32,
+               id_profiles);
   make_control(window, L"BUTTON", L"Save", BS_DEFPUSHBUTTON, field_x, y, field_width, 32, id_save);
   size_panel_to_content(window, 440, y + 32 + 20);
   load_settings_into_controls(window);
@@ -862,6 +877,8 @@ LRESULT CALLBACK settings_procedure(const HWND window, const UINT message, const
     case WM_COMMAND:
       if (LOWORD(wparam) == id_save && HIWORD(wparam) == BN_CLICKED) {
         save_settings_from_controls(window);
+      } else if (LOWORD(wparam) == id_profiles && HIWORD(wparam) == BN_CLICKED) {
+        show_profiles_window(GetModuleHandleW(nullptr));
       } else if (LOWORD(wparam) == id_browse_storage && HIWORD(wparam) == BN_CLICKED) {
         BROWSEINFOW browse{.hwndOwner = window,
                             .lpszTitle = L"Choose where Naddle saves new clips",
@@ -902,6 +919,227 @@ LRESULT CALLBACK settings_procedure(const HWND window, const UINT message, const
       return 0;
     case WM_DESTROY:
       g_settings_window = nullptr;
+      return 0;
+    default:
+      return DefWindowProcW(window, message, wparam, lparam);
+  }
+}
+
+// ---- Per-game profiles window ------------------------------------------------------------------
+
+std::vector<config::GameProfile> g_profiles;
+std::optional<std::size_t> g_selected_profile;
+AppSettings g_profile_snapshot;
+
+void show_profile_snapshot(const HWND window) {
+  const auto& settings = g_profile_snapshot;
+  const std::wstring summary =
+      L"Saved settings snapshot: " + widen(std::string(to_string(settings.capture_mode))) +
+      L"; privacy: " + widen(std::string(to_string(settings.focus_privacy_mode))) +
+      L"\r\n" + std::to_wstring(settings.video.frames_per_second) + L" FPS; library budget: " +
+      std::to_wstring(settings.library_budget_bytes) + L" bytes" +
+      L"\r\nGame audio: " + (settings.audio.game_track ? L"on" : L"off") +
+      L"; microphone: " + (settings.audio.microphone_track ? L"on" : L"off") +
+      L"; voice chat: " + (settings.audio.voice_chat_track ? L"on" : L"off");
+  SetWindowTextW(GetDlgItem(window, id_profile_snapshot), summary.c_str());
+}
+
+void edit_profile(const HWND window, const std::optional<std::size_t> selected,
+                  const AppSettings& global_settings) {
+  g_selected_profile = selected;
+  const config::GameProfile draft{.settings = global_settings};
+  const auto& profile = selected ? g_profiles[*selected] : draft;
+  g_profile_snapshot = profile.settings;
+  SetWindowTextW(GetDlgItem(window, id_profile_name), widen(profile.name).c_str());
+  SendMessageW(GetDlgItem(window, id_profile_match), CB_SETCURSEL,
+               profile.match_kind == config::ProfileMatchKind::exact_path ? 1 : 0, 0);
+  SetWindowTextW(GetDlgItem(window, id_profile_executable), profile.executable.c_str());
+  EnableWindow(GetDlgItem(window, id_profile_remove), selected.has_value());
+  show_profile_snapshot(window);
+}
+
+void populate_profiles(const HWND window) {
+  const HWND list = GetDlgItem(window, id_profile_list);
+  SendMessageW(list, LB_RESETCONTENT, 0, 0);
+  for (const auto& profile : g_profiles) {
+    const std::wstring label = widen(profile.name) + L" — " + profile.executable.wstring();
+    SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+  }
+  if (g_selected_profile) {
+    SendMessageW(list, LB_SETCURSEL, static_cast<WPARAM>(*g_selected_profile), 0);
+  }
+}
+
+[[nodiscard]] std::optional<config::ConfigurationDocument> load_profile_document(const HWND window) {
+  const auto loaded = config::ConfigurationStore(configuration_path()).load();
+  if (!loaded.can_apply()) {
+    const auto message = L"The configuration could not be loaded. " +
+                         (loaded.error ? widen(loaded.error->message) : std::wstring{});
+    MessageBoxW(window, message.c_str(), L"Naddle Profiles", MB_OK | MB_ICONERROR);
+    return std::nullopt;
+  }
+  return loaded.document;
+}
+
+// Read the latest document for each write so a profile edit never reverts global settings or hotkeys.
+void save_profile(const HWND window, const bool remove) {
+  const auto loaded = load_profile_document(window);
+  if (!loaded || (remove && !g_selected_profile)) {
+    return;
+  }
+  auto document = *loaded;
+  std::size_t index = document.profiles.size();
+  if (g_selected_profile) {
+    const auto& original = g_profiles[*g_selected_profile];
+    const auto found = std::ranges::find_if(document.profiles, [&](const config::GameProfile& profile) {
+      return profile.name == original.name && profile.match_kind == original.match_kind &&
+             profile.executable == original.executable;
+    });
+    if (found == document.profiles.end()) {
+      MessageBoxW(window, L"This profile changed elsewhere. Close and reopen Profiles to reload it.",
+                  L"Naddle Profiles", MB_OK | MB_ICONWARNING);
+      return;
+    }
+    index = static_cast<std::size_t>(found - document.profiles.begin());
+  }
+  if (remove) {
+    document.profiles.erase(document.profiles.begin() + static_cast<std::ptrdiff_t>(index));
+  } else {
+    config::GameProfile profile{
+        .name = narrow(read_text(GetDlgItem(window, id_profile_name))),
+        .match_kind = SendMessageW(GetDlgItem(window, id_profile_match), CB_GETCURSEL, 0, 0) == 1
+                          ? config::ProfileMatchKind::exact_path
+                          : config::ProfileMatchKind::filename,
+        .executable = read_text(GetDlgItem(window, id_profile_executable)),
+        .settings = g_profile_snapshot};
+    if (index == document.profiles.size()) {
+      document.profiles.push_back(std::move(profile));
+    } else {
+      document.profiles[index] = std::move(profile);
+    }
+  }
+
+  const auto issues = config::validate_profiles(document.profiles);
+  const auto error = std::ranges::find_if(issues, [](const ValidationIssue& issue) {
+    return issue.severity == IssueSeverity::error;
+  });
+  if (error != issues.end()) {
+    const auto message = widen(error->field + ": " + error->message);
+    MessageBoxW(window, message.c_str(), L"Naddle Profiles", MB_OK | MB_ICONWARNING);
+    return;
+  }
+  const auto saved = config::ConfigurationStore(configuration_path()).save(document);
+  if (!saved.saved) {
+    const auto message = L"The profiles could not be saved. " +
+                         (saved.error ? widen(saved.error->message) : std::wstring{});
+    MessageBoxW(window, message.c_str(), L"Naddle Profiles", MB_OK | MB_ICONERROR);
+    return;
+  }
+  g_profiles = document.profiles;
+  edit_profile(window, remove ? std::nullopt : std::optional<std::size_t>{index}, document.settings);
+  populate_profiles(window);
+  switch (apply_saved_settings_to_host()) {
+    case ApplySettingsResult::applied:
+      MessageBoxW(window, L"Profiles saved. The recorder has reloaded the configuration.",
+                  L"Naddle Profiles", MB_OK | MB_ICONINFORMATION);
+      break;
+    case ApplySettingsResult::recorder_unavailable:
+      MessageBoxW(window, L"Profiles saved. They will apply when the Naddle recorder starts.",
+                  L"Naddle Profiles", MB_OK | MB_ICONINFORMATION);
+      break;
+    case ApplySettingsResult::rejected:
+      MessageBoxW(window, L"Profiles saved, but the running recorder could not apply them. "
+                          L"Open the Host tray menu and check its status.",
+                  L"Naddle Profiles", MB_OK | MB_ICONWARNING);
+      break;
+  }
+}
+
+LRESULT CALLBACK profiles_procedure(const HWND window, const UINT message, const WPARAM wparam,
+                                    const LPARAM lparam) {
+  switch (message) {
+    case WM_CREATE: {
+      if (g_font == nullptr) ensure_font(window);
+      make_label(window, L"Per-game profiles", 20, 16, 400);
+      make_control(window, L"LISTBOX", L"", LBS_NOTIFY | WS_VSCROLL | WS_BORDER,
+                   20, 46, 550, 126, id_profile_list);
+      make_label(window, L"Display name", 20, 188, 140);
+      make_control(window, L"EDIT", L"", 0, 170, 188, 400, 26, id_profile_name);
+      make_label(window, L"Match", 20, 224, 140);
+      const auto match = make_control(window, L"COMBOBOX", L"", CBS_DROPDOWNLIST,
+                                      170, 224, 400, 100, id_profile_match);
+      SendMessageW(match, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Executable filename"));
+      SendMessageW(match, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Exact executable path"));
+      make_label(window, L"Executable", 20, 260, 140);
+      make_control(window, L"EDIT", L"", ES_AUTOHSCROLL, 170, 260, 400, 26, id_profile_executable);
+      make_control(window, L"STATIC", L"", 0, 20, 302, 550, 76, id_profile_snapshot);
+      make_control(window, L"STATIC",
+                   L"Add copies saved global settings. To change a snapshot, save Settings, then copy them here.",
+                   0, 20, 382, 550, 40, 0);
+      make_control(window, L"BUTTON", L"Copy saved global settings", BS_PUSHBUTTON,
+                   20, 430, 270, 30, id_profile_copy_settings);
+      make_control(window, L"BUTTON", L"Add", BS_PUSHBUTTON, 20, 476, 120, 32, id_profile_add);
+      make_control(window, L"BUTTON", L"Save", BS_DEFPUSHBUTTON, 310, 476, 120, 32, id_profile_save);
+      make_control(window, L"BUTTON", L"Remove", BS_PUSHBUTTON, 450, 476, 120, 32, id_profile_remove);
+      size_panel_to_content(window, 590, 528);
+      const auto document = load_profile_document(window);
+      g_profiles = document ? document->profiles : std::vector<config::GameProfile>{};
+      edit_profile(window, g_profiles.empty() ? std::nullopt : std::optional<std::size_t>{0},
+                   document ? document->settings : AppSettings{});
+      populate_profiles(window);
+      return 0;
+    }
+    case WM_COMMAND:
+      if (LOWORD(wparam) == id_profile_list && HIWORD(wparam) == LBN_SELCHANGE) {
+        const auto selected = SendMessageW(GetDlgItem(window, id_profile_list), LB_GETCURSEL, 0, 0);
+        if (selected != LB_ERR && static_cast<std::size_t>(selected) < g_profiles.size()) {
+          edit_profile(window, static_cast<std::size_t>(selected), {});
+        }
+      } else if (HIWORD(wparam) == BN_CLICKED) {
+        switch (LOWORD(wparam)) {
+          case id_profile_add:
+            if (const auto document = load_profile_document(window)) {
+              edit_profile(window, std::nullopt, document->settings);
+              SendMessageW(GetDlgItem(window, id_profile_list), LB_SETCURSEL, static_cast<WPARAM>(-1), 0);
+              SetFocus(GetDlgItem(window, id_profile_name));
+            }
+            break;
+          case id_profile_copy_settings:
+            if (const auto document = load_profile_document(window)) {
+              g_profile_snapshot = document->settings;
+              show_profile_snapshot(window);
+            }
+            break;
+          case id_profile_save:
+            save_profile(window, false);
+            break;
+          case id_profile_remove:
+            save_profile(window, true);
+            break;
+        }
+      }
+      return 0;
+    case WM_CTLCOLORDLG:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLORBTN:
+      if (const HBRUSH brush = handle_control_colour(message, wparam); brush != nullptr) {
+        return reinterpret_cast<LRESULT>(brush);
+      }
+      return DefWindowProcW(window, message, wparam, lparam);
+    case WM_DRAWITEM:
+      if (const auto* item = reinterpret_cast<const DRAWITEMSTRUCT*>(lparam); item != nullptr) {
+        draw_themed_button(*item);
+      }
+      return TRUE;
+    case WM_CLOSE:
+      DestroyWindow(window);
+      return 0;
+    case WM_DESTROY:
+      g_profiles_window = nullptr;
+      g_profiles.clear();
+      g_selected_profile.reset();
       return 0;
     default:
       return DefWindowProcW(window, message, wparam, lparam);
@@ -1321,6 +1559,11 @@ void show_settings_window(const HINSTANCE instance) {
 void show_library_window(const HINSTANCE instance) {
   show_singleton(g_library_window, L"NaddleLibraryWindow", L"Naddle Clip Library",
                  library_procedure, 710, 400, instance);
+}
+
+void show_profiles_window(const HINSTANCE instance) {
+  show_singleton(g_profiles_window, L"NaddleProfilesWindow", L"Naddle Profiles", profiles_procedure,
+                 590, 560, instance);
 }
 
 void show_updates_window(const HINSTANCE instance) {
