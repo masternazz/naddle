@@ -114,7 +114,7 @@ Global hotkeys:
   Ctrl+Shift+F9    save the last 60 seconds
   Ctrl+Shift+F10   save the last 120 seconds
 
-Clips are saved to Videos\Naddle\clips.
+Clips default to Videos\Naddle\clips, but you can choose another absolute clip root.
 
 Command line tools
 ------------------
@@ -137,16 +137,19 @@ Run uninstall.cmd. Your clips and settings are left in place.
 
 Your data
 ---------
-Naddle has no networking and transmits nothing. Clips, settings, and logs all
-stay in Videos\Naddle under your own account. See PRIVACY.md for detail.
+Clips, settings, and logs stay local. Studio's normal user-initiated update flow
+uses GitHub Releases; the standalone updater makes HTTPS requests only when you
+explicitly invoke it. There are no uploads, telemetry, or accounts. See PRIVACY.md
+for detail.
 Run naddle-recorder-host.exe --no-log to turn off local diagnostic logs.
 
 Updates
 -------
 Naddle never checks, downloads, installs, downgrades, or rolls back automatically.
-Run naddle-updater --check only when you want to check GitHub Releases. Packages
-are unsigned for now, so Windows may show a warning. Future install, downgrade,
-and rollback actions will always require a separate confirmation.
+Run naddle-updater --check only when you want to check GitHub Releases. That
+explicit check authorizes metadata retrieval; download, install, downgrade, and
+rollback each require separate confirmation. Packages are unsigned for now, so
+Windows may show a warning.
 
 Unsigned package
 ----------------
