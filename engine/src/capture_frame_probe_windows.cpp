@@ -249,6 +249,12 @@ class FrameProbe::Impl final {
                  const winrt::Windows::Foundation::IInspectable&) { on_frame_arrived(sender); });
       session_ = pool_.CreateCaptureSession(item);
       session_.IsCursorCaptureEnabled(options_.capture_cursor);
+      // Hide the yellow outline Windows draws around captured content. Older Windows builds lack
+      // the property and keep the outline, which is not a reason to fail capture.
+      try {
+        session_.IsBorderRequired(false);
+      } catch (const winrt::hresult_error&) {
+      }
       session_.StartCapture();
       signal_startup(true);
 
