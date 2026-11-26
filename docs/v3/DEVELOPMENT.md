@@ -14,3 +14,10 @@ cargo build --workspace --release --locked
 
 Design: `docs/superpowers/specs/2026-11-11-v3-rust-tauri-successor-design.md`.
 Plan: `docs/superpowers/plans/2026-11-11-naddle-v3-rust-tauri-successor.md`.
+
+## Host
+
+`cargo run -p naddle-host -- --self-test` checks the pipe, hotkey dispatch and shutdown without
+writing media. Without the flag the Host shows a tray icon, claims Ctrl+Shift+F8 to F10 and keeps
+its files in `%LOCALAPPDATA%\Naddle\v3`. It cannot record yet. V2 uses the same hotkeys, so run
+only one of them.

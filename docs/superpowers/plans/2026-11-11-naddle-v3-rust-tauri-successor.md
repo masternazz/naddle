@@ -211,7 +211,7 @@ git commit -m "feat: add authenticated V3 Host IPC"
 - Produces `HostApp::run()`, `HostLifecycle::{start,stop,reload,shutdown}`, and `RecoveryJournal::{begin,complete,recover}`.
 - Produces tray actions `SaveReplay`, `PauseResume`, `OpenStudio`, `Quit` and hotkey actions mapped to `HostCommand` behavior.
 
-- [ ] **Step 1: Write failing lifecycle tests with fake capture and tray ports.**
+- [x] **Step 1: Write failing lifecycle tests with fake capture and tray ports.**
 
 ```rust
 #[tokio::test]
@@ -222,32 +222,40 @@ async fn studio_disconnect_does_not_stop_buffering() {
 }
 ```
 
-- [ ] **Step 2: Run the lifecycle test.**
+- [x] **Step 2: Run the lifecycle test.**
 
 Run: `cargo test -p naddle-host studio_disconnect_does_not_stop_buffering`
 
 Expected: FAIL because Host lifecycle ports are absent.
 
-- [ ] **Step 3: Implement the state machine and journal.**
+- [x] **Step 3: Implement the state machine and journal.**
 
 Persist a journal entry before a replay transition that can create incomplete media. On next start, reconcile only incomplete artifacts and retain finished clips. Host reload restarts only the replay pipeline when configuration change classification requires it.
 
-- [ ] **Step 4: Implement Windows tray/hotkey adapters behind traits.**
+- [x] **Step 4: Implement Windows tray/hotkey adapters behind traits.**
 
 Tray remains inside Host; Studio opening is a detached process launch request. Keep fake ports for deterministic tests and ensure `Quit` performs an orderly journal completion.
 
-- [ ] **Step 5: Verify.**
+- [x] **Step 5: Verify.**
 
 Run: `cargo test -p naddle-host; cargo run -p naddle-host -- --self-test`
 
 Expected: all fake-port tests pass; self-test proves IPC, hotkey dispatch, and orderly shutdown without media persistence.
 
-- [ ] **Step 6: Commit.**
+- [x] **Step 6: Commit.**
 
 ```powershell
 git add rust/apps/naddle-host rust/crates/naddle-windows
 git commit -m "feat: add resilient V3 Host lifecycle"
 ```
+
+Done 2026-11-26, with these changes:
+
+- `startup.rs` is not created; autostart belongs to `autostart.rs` in Task 6.
+- Added `RecorderPhase::Paused`, which Task 8 needs.
+- The shipped Host uses a capture port that always reports it cannot record. Task 5 replaces it.
+- Task 5 must cover storage-reserve pause, profile resolution and saving outside the lock.
+- Pressing a real hotkey and clicking the tray menu are still unverified.
 
 ### Task 5: Port capture, replay, audio/privacy, and storage-pressure policy behind Windows adapters
 
