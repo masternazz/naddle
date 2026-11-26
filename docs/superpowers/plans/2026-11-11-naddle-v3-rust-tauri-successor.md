@@ -322,14 +322,15 @@ Live on one PC (RTX 3090): 6 s at 3840x2160/60 gave 360 frames, keyframes every 
 a tone began 0.09 s after it was requested; mean colour within 2 levels of a screenshot; the Host
 saved by hotkey, and reported a closed captured window as a fault without crashing.
 
+Added later the same day: Auto Game (a full-screen app, or one with a profile; the captured game
+is kept when focus moves), focus privacy inside the recorder, profile settings, and a processor
+encoder used when no graphics encoder works (about 33 fps at 3840x2160 on a 7950X3D).
+
 Remaining before Step 5 can be ticked:
 
-- Auto Game (the default setting, so a new install reports a fault until a display is chosen),
-  foreground watching, focus privacy and profile resolution.
-- CPU encoder fallback, markers, microphone or output device change.
-- Saving outside the Host lock.
-- Live checks: pause, storage pause, window capture save, long run, minimised and resized windows,
-  AMD hardware.
+- Markers, microphone or output device change, saving outside the Host lock.
+- Live checks: Auto Game and focus privacy, pause, storage pause, long run, minimised and resized
+  windows, AMD hardware.
 
 ### Task 6: Add V2 discovery, previewed migration, in-place autostart switch, and rollback metadata
 
