@@ -47,6 +47,24 @@ profile order. Duplicate exact paths and duplicate filenames are rejected case-i
 they would make the selected settings ambiguous. A full-path profile and a filename profile may both
 exist; the documented precedence makes that result deterministic.
 
+Studio's **Settings → Profiles...** opens the on-demand profile editor. The list contains persisted
+profiles. Select a profile to edit its display name, match kind, or executable. **Add** starts a new
+draft with a complete snapshot of the currently saved global settings; enter a name and matcher,
+then **Save** to persist it. **Remove** deletes only the selected profile, never clips.
+
+Snapshots are independent of later global changes. To replace a profile's snapshot, save the desired
+global settings in Settings, select the profile, click **Copy saved global settings**, then **Save**.
+Unsaved Settings edits are not copied. The editor shows the snapshot's capture mode, focus-loss
+privacy mode, storage budget, and main audio-track choices. All remaining `AppSettings` fields are
+copied and preserved too.
+
+Before saving, Studio validates the complete profile list with `validate_profiles` and shows the
+local validation error for invalid or ambiguous matchers. Invalid edits leave the saved document
+intact. Profile writes load the latest document and update only profiles, preserving global settings
+and hotkeys. `ConfigurationStore` performs the atomic save, then Studio asks the Recorder Host to
+reload through the existing settings IPC. If the Host is stopped, the profiles apply on its next
+start; a reload failure is reported separately from a successful save. Studio never owns capture.
+
 ## Diagnostic
 
 `naddle-config-doctor` uses a unique temporary directory to verify missing-file defaults, atomic

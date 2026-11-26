@@ -370,6 +370,10 @@ class FieldReader final {
     return true;
   }
 
+  [[nodiscard]] bool contains(const std::string& key) const {
+    return fields_.contains(key);
+  }
+
   [[nodiscard]] bool finish() {
     if (failed()) {
       return false;
@@ -428,6 +432,15 @@ void write_bool(std::ostringstream& output, const std::string& key, const bool v
 void encode_settings(std::ostringstream& output, const std::string& prefix,
                      const AppSettings& settings) {
   write_field(output, prefix + "schema_version", std::to_string(settings.schema_version));
+  write_field(output, prefix + "resource_profile", to_string(settings.resource_profile));
+  write_field(output, prefix + "focus_privacy_mode", to_string(settings.focus_privacy_mode));
+  write_field(output, prefix + "library_budget_bytes", std::to_string(settings.library_budget_bytes));
+  write_field(output, prefix + "excluded_executables.count",
+              std::to_string(settings.excluded_executables.size()));
+  for (std::size_t index = 0; index < settings.excluded_executables.size(); ++index) {
+    write_field(output, prefix + "excluded_executables." + std::to_string(index),
+                quote(settings.excluded_executables[index]));
+  }
   write_field(output, prefix + "capture_mode", to_string(settings.capture_mode));
   write_field(output, prefix + "capture_target_id", quote(settings.capture_target_id));
 
@@ -480,6 +493,8 @@ void encode_hotkeys(std::ostringstream& output,
     const auto& binding = bindings[index];
     const std::string prefix = "hotkey." + std::to_string(index) + '.';
     write_field(output, prefix + "action_id", std::to_string(binding.action_id));
+    write_field(output, prefix + "action",
+                binding.action == input::HotkeyAction::add_marker ? "marker" : "save");
     write_field(
         output, prefix + "key",
         std::to_string(static_cast<std::underlying_type_t<input::HotkeyKey>>(binding.chord.key)));
@@ -581,11 +596,68 @@ void encode_hotkeys(std::ostringstream& output,
   return true;
 }
 
+[[nodiscard]] bool decode_policy(FieldReader& reader, const std::string& prefix,
+                                 AppSettings& settings) {
+  std::string profile;
+  std::string mode;
+  if (!reader.read_raw(prefix + "resource_profile", profile) ||
+      !reader.read_raw(prefix + "focus_privacy_mode", mode) ||
+      !reader.read_unsigned(prefix + "library_budget_bytes", settings.library_budget_bytes)) {
+    return false;
+  }
+  if (profile == "lite") {
+    settings.resource_profile = ResourceProfile::lite;
+  } else if (profile == "full") {
+    settings.resource_profile = ResourceProfile::full;
+  } else {
+    reader.invalid(prefix + "resource_profile", 0, "Resource profile is unsupported.");
+    return false;
+  }
+  if (mode == "black_video_keep_microphone") {
+    settings.focus_privacy_mode = FocusPrivacyMode::black_video_keep_microphone;
+  } else if (mode == "pause_capture") {
+    settings.focus_privacy_mode = FocusPrivacyMode::pause_capture;
+  } else if (mode == "continue_capture") {
+    settings.focus_privacy_mode = FocusPrivacyMode::continue_capture;
+  } else {
+    reader.invalid(prefix + "focus_privacy_mode", 0, "Focus privacy mode is unsupported.");
+    return false;
+  }
+
+  std::size_t count = 0;
+  if (!reader.read_unsigned(prefix + "excluded_executables.count", count)) {
+    return false;
+  }
+  settings.excluded_executables.clear();
+  // Do not preallocate from the untrusted count; each entry must exist in the size-limited input.
+  for (std::size_t index = 0; index < count; ++index) {
+    std::string name;
+    if (!reader.read_string(prefix + "excluded_executables." + std::to_string(index), name)) {
+      return false;
+    }
+    settings.excluded_executables.push_back(std::move(name));
+  }
+  return true;
+}
+
 [[nodiscard]] bool decode_settings(FieldReader& reader, const std::string& prefix,
-                                   AppSettings& settings) {
+                                   AppSettings& settings, const std::uint32_t format_version) {
+  if (!reader.read_unsigned(prefix + "schema_version", settings.schema_version)) {
+    return false;
+  }
+  const std::uint32_t expected_schema = format_version < 3 ? 1 : current_settings_schema;
+  if (settings.schema_version != expected_schema) {
+    reader.invalid(prefix + "schema_version", 0,
+                   "Settings schema version is unsupported for this configuration format.");
+    return false;
+  }
+  if (format_version >= 3 && !decode_policy(reader, prefix, settings)) {
+    return false;
+  }
+  // Earlier formats have no policy fields and retain the safe AppSettings defaults.
+  settings.schema_version = current_settings_schema;
   std::string path;
-  return reader.read_unsigned(prefix + "schema_version", settings.schema_version) &&
-         parse_capture_mode(reader, prefix + "capture_mode", settings.capture_mode) &&
+  return parse_capture_mode(reader, prefix + "capture_mode", settings.capture_mode) &&
          reader.read_string(prefix + "capture_target_id", settings.capture_target_id) &&
          reader.read_unsigned(prefix + "video.width", settings.video.width) &&
          reader.read_unsigned(prefix + "video.height", settings.video.height) &&
@@ -622,7 +694,8 @@ void encode_hotkeys(std::ostringstream& output,
 }
 
 [[nodiscard]] bool decode_hotkeys(FieldReader& reader,
-                                  std::vector<input::ReplayHotkeyBinding>& bindings) {
+                                  std::vector<input::ReplayHotkeyBinding>& bindings,
+                                  const std::uint32_t format_version) {
   std::size_t count = 0;
   if (!reader.read_unsigned("hotkeys.count", count)) {
     return false;
@@ -640,6 +713,20 @@ void encode_hotkeys(std::ostringstream& output,
     std::uint16_t key = 0;
     std::uint8_t modifiers = 0;
     std::uint32_t duration_seconds = 0;
+    auto action = input::HotkeyAction::save_replay;
+    // Existing documents omit the action field and retain save semantics.
+    if (format_version == current_configuration_format && reader.contains(prefix + "action")) {
+      std::string value;
+      if (!reader.read_raw(prefix + "action", value)) {
+        return false;
+      }
+      if (value == "marker") {
+        action = input::HotkeyAction::add_marker;
+      } else if (value != "save") {
+        reader.invalid(prefix + "action", 0, "Expected 'save' or 'marker'.");
+        return false;
+      }
+    }
     if (!reader.read_unsigned(prefix + "action_id", action_id) ||
         !reader.read_unsigned(prefix + "key", key) ||
         !reader.read_unsigned(prefix + "modifiers", modifiers) ||
@@ -650,6 +737,7 @@ void encode_hotkeys(std::ostringstream& output,
         .action_id = action_id,
         .chord = {.key = static_cast<input::HotkeyKey>(key),
                   .modifiers = static_cast<input::HotkeyModifier>(modifiers)},
+        .action = action,
         .replay_duration = std::chrono::seconds(duration_seconds),
     });
   }
@@ -657,7 +745,7 @@ void encode_hotkeys(std::ostringstream& output,
 }
 
 [[nodiscard]] bool decode_profile(FieldReader& reader, const std::size_t index,
-                                  GameProfile& profile) {
+                                  GameProfile& profile, const std::uint32_t format_version) {
   const std::string prefix = "profile." + std::to_string(index) + '.';
   std::string match_kind;
   std::string executable;
@@ -675,7 +763,7 @@ void encode_hotkeys(std::ostringstream& output,
     return false;
   }
   profile.executable = utf8_to_path(executable);
-  return decode_settings(reader, prefix + "settings.", profile.settings);
+  return decode_settings(reader, prefix + "settings.", profile.settings, format_version);
 }
 
 void validate_utf8_text(std::vector<ValidationIssue>& issues, const std::string_view field,
@@ -767,12 +855,12 @@ ConfigurationDecodeResult decode_configuration(const std::string_view text) {
   FieldReader reader(std::move(*fields), error);
   ConfigurationDocument document;
   document.format_version = current_configuration_format;
-  if (!decode_settings(reader, "settings.", document.settings)) {
+  if (!decode_settings(reader, "settings.", document.settings, format_version)) {
     return {.error = std::move(error)};
   }
   if (format_version == 1) {
     document.replay_hotkeys = input::default_replay_hotkeys();
-  } else if (!decode_hotkeys(reader, document.replay_hotkeys)) {
+  } else if (!decode_hotkeys(reader, document.replay_hotkeys, format_version)) {
     return {.error = std::move(error)};
   }
 
@@ -786,7 +874,7 @@ ConfigurationDecodeResult decode_configuration(const std::string_view text) {
   }
   document.profiles.resize(profile_count);
   for (std::size_t index = 0; index < profile_count; ++index) {
-    if (!decode_profile(reader, index, document.profiles[index])) {
+    if (!decode_profile(reader, index, document.profiles[index], format_version)) {
       return {.error = std::move(error)};
     }
   }

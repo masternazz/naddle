@@ -1,5 +1,9 @@
 # Naddle roadmap
 
+Status: pre-alpha engine development, not yet a usable recorder. Completed
+automated work does not replace the outstanding hardware validation below. Latest live results:
+`VALIDATION_2026-11-25.md`.
+
 ## Milestone 0: foundation
 
 - Finalize v1 requirements and non-goals.
@@ -93,17 +97,39 @@ Current status: in progress. `naddle-recorder-host` is the background service:
 it runs the named-pipe server, drives the tested recorder coordinator and
 runtime dispatcher, and implements the coordinator's ports against the real
 ReplayRecorder so start, stop, and save commands capture and freeze clips.
-Global replay hotkeys are handled in-process and save clips to the user's
-Videos\Naddle folder. The existing `naddle-desktop` tray UI connects to the
-host over the pipe and its Start, Stop, and Save controls drive real capture;
-a `--self-test` mode exercises the full pipe-to-clip path headlessly. The tray
-app now has a Tools menu with a Settings window (frame rate, bitrate, encoder,
+Global replay hotkeys are handled in-process and save clips in per-game folders
+under the configured absolute clip root (default `Videos\Naddle\clips`). Recorder
+Host owns the tray and its Start, Stop, and Save controls. Studio opens on demand,
+connects over the pipe, and exits on minimize/close without stopping the Host;
+a `--self-test` mode exercises the full pipe-to-clip path headlessly. Studio
+has a Settings window (frame rate, bitrate, encoder,
 audio tracks, and segment length, saved through the configuration store) and a
 Clip Library window for browsing, previewing, playing, trimming, exporting, and
 deleting clips. A missing configuration triggers first-run setup, which probes
 the machine and writes a recommended profile. `scripts/package.ps1` produces a
-distributable folder and archive with install and uninstall scripts. Per-game
-profiles and code signing remain; signing needs a purchased certificate.
+distributable folder and archive with install and uninstall scripts. Settings →
+Profiles now supports persisted per-game profile creation, editing, removal,
+saved-global snapshots, validation, atomic save, and Host reload requests.
+Storage pressure pauses capture below the free-space reserve and resumes after
+recovery, respecting manual pause; it does not automatically delete saved clips
+or enforce the separate library budget.
+
+The updater has copied-install fixture coverage for confirmed installation and
+rollback, rejected unconfirmed operations, and preservation of clips/settings.
+Studio's normal user-initiated flow uses GitHub Releases: clicking Check GitHub
+Releases (or explicitly invoking updater `--check`) authorizes metadata retrieval.
+Download, install/downgrade, and rollback each require a separate Studio
+confirmation dialog (or updater `--confirm` argument). The updater makes HTTPS
+requests only when explicitly invoked; standalone `--download` accepts any HTTPS
+URL. Capture, clips, and settings remain local, with no uploads, telemetry, or
+accounts. Packages remain unsigned, with no cryptographic signature verification
+or auto-update. Paid code signing and
+SmartScreen reputation are intentionally out of scope.
+
+Voice Clip listening is not implemented. The read-only Studio capability gate
+reads installed local Windows desktop speech engine/language metadata only; it
+does not access a microphone, create a recognizer/listener, save audio/transcripts,
+access the network, or download components. Recognition itself is not validated.
 
 Exit condition: a new user can install, configure, and save a first clip without
 editing configuration files.
@@ -137,7 +163,8 @@ Exit condition: users can find, trim, mix, and export clips entirely offline.
 - Test fullscreen, borderless, windowed, HDR, ultrawide, and multiple monitors.
 - Test 30/60/120/144/240 FPS requests where the hardware supports them.
 - Test GPU saturation, low disk space, sleep/resume, crashes, and upgrades.
-- Package and sign the installer and updater.
+- Validate the unsigned package, installer, and user-confirmed updater; paid code
+  signing and SmartScreen reputation remain intentionally out of scope.
 
 Exit condition: private alpha testers can submit a capability report and logs,
 and known unsupported configurations fail with an actionable explanation.

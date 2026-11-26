@@ -32,6 +32,50 @@ int main() {
   expect(!naddle::has_validation_errors(naddle::validate_settings(valid)),
          "default settings are valid");
 
+  expect(valid.resource_profile == naddle::ResourceProfile::lite &&
+             valid.focus_privacy_mode ==
+                 naddle::FocusPrivacyMode::black_video_keep_microphone &&
+             valid.excluded_executables.empty() &&
+             valid.library_budget_bytes == 20ULL * 1024 * 1024 * 1024,
+         "lightweight policy has safe defaults");
+
+  auto policy = valid;
+  policy.resource_profile = naddle::ResourceProfile::full;
+  policy.focus_privacy_mode = naddle::FocusPrivacyMode::continue_capture;
+  policy.excluded_executables = {"launcher.exe", "BROWSER.EXE", "Ωgame.exe"};
+  expect(!naddle::has_validation_errors(naddle::validate_settings(policy)),
+         "explicit policy and Unicode executable filenames validate");
+
+  for (const std::string filename : {"", ".", "..", "C:\\game.exe", "dir/game.exe",
+                                     "dir\\game.exe", "game.exe:stream", "*.exe", "game?.exe",
+                                     "bad<name.exe", "bad>name.exe", "bad|name.exe", "bad\"name.exe",
+                                     "game.exe.", "game.exe ", "bad\nname.exe", "NUL.exe"}) {
+    auto invalid = valid;
+    invalid.excluded_executables = {filename};
+    expect(has_field(naddle::validate_settings(invalid), "excluded_executables",
+                     naddle::IssueSeverity::error),
+           "non-filename executable exclusion rejected");
+  }
+  for (const auto& duplicates : std::vector<std::vector<std::string>>{
+           {"game.exe", "GAME.EXE"}, {"Ωgame.exe", "ωGAME.EXE"}}) {
+    auto invalid = valid;
+    invalid.excluded_executables = duplicates;
+    expect(has_field(naddle::validate_settings(invalid), "excluded_executables",
+                     naddle::IssueSeverity::error),
+           "ordinal case-insensitive duplicate exclusion rejected");
+  }
+  auto invalid_policy = valid;
+  invalid_policy.resource_profile = static_cast<naddle::ResourceProfile>(99);
+  invalid_policy.focus_privacy_mode = static_cast<naddle::FocusPrivacyMode>(99);
+  invalid_policy.library_budget_bytes = 0;
+  const auto policy_issues = naddle::validate_settings(invalid_policy);
+  expect(has_field(policy_issues, "resource_profile", naddle::IssueSeverity::error),
+         "invalid resource profile rejected");
+  expect(has_field(policy_issues, "focus_privacy_mode", naddle::IssueSeverity::error),
+         "invalid focus privacy mode rejected");
+  expect(has_field(policy_issues, "library_budget_bytes", naddle::IssueSeverity::error),
+         "zero library budget rejected");
+
   auto odd_resolution = valid;
   odd_resolution.video.width = 1921;
   odd_resolution.video.height = 1080;

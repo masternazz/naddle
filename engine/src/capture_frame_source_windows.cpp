@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -462,15 +463,35 @@ class FrameSource::Impl final {
                  const winrt::Windows::Foundation::IInspectable&) { on_frame_arrived(sender); });
       session_ = pool_.CreateCaptureSession(item_);
       session_.IsCursorCaptureEnabled(options_.capture_cursor);
+      // Hide the yellow outline Windows draws around captured content. Older Windows builds lack
+      // the property and keep the outline, which is not a reason to fail capture.
+      try {
+        session_.IsBorderRequired(false);
+      } catch (const winrt::hresult_error&) {
+      }
       session_.StartCapture();
 
       queue_.mark_running(adapter->luid, adapter->name);
       active_.store(true, std::memory_order_release);
       signal_startup(true);
 
+      // The item's Closed event is not delivered to this thread (it pumps no messages), so a
+      // destroyed window is also detected by polling.
+      const HWND window =
+          target->kind == FrameSourceTargetKind::Window
+              ? std::bit_cast<HWND>(static_cast<std::uintptr_t>(target->native_handle))
+              : nullptr;
       std::unique_lock lock(lifecycle_mutex_);
-      lifecycle_changed_.wait(lock, stop_token,
-                              [this] { return !active_.load(std::memory_order_acquire); });
+      while (!lifecycle_changed_.wait_for(
+                 lock, stop_token, std::chrono::milliseconds{200},
+                 [this] { return !active_.load(std::memory_order_acquire); }) &&
+             !stop_token.stop_requested()) {
+        if (window != nullptr && IsWindow(window) == FALSE) {
+          lock.unlock();
+          on_target_closed();
+          lock.lock();
+        }
+      }
       lock.unlock();
       release_capture_objects();
     } catch (...) {

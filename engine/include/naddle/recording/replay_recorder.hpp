@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <naddle/recording/capture_control.hpp>
 #include <naddle/encoding/h264_stream_encoder.hpp>
 #include <naddle/media/replay_segments.hpp>
 #include <string>
@@ -26,6 +27,9 @@ struct EncodeDimensions {
                                                      std::uint32_t maximum_height);
 
 struct ReplayRecorderOptions {
+  // Must name a currently available display or freshly enumerated window. The recorder rejects an
+  // invalid target instead of silently selecting the primary display.
+  ReplayCaptureTarget capture_target;
   media::ReplaySegmentConfig segment_config{};
   std::uint32_t frames_per_second{60};
   std::uint32_t bitrate{12'000'000};
@@ -39,6 +43,8 @@ struct ReplayRecorderOptions {
   std::string voice_chat_process;
   encoding::StreamEncoderPreference encoder_preference{
       encoding::StreamEncoderPreference::PreferHardware};
+  // Begin with video and audio paused, so a restart during a manual pause records nothing.
+  bool start_paused{};
 };
 
 struct ReplayRecorderStats {
@@ -53,15 +59,18 @@ struct ReplayRecorderStats {
   std::size_t audio_track_count{};
   std::string encoder_name;
   bool hardware_encoder{};
+  capture::FrameSourceTarget capture_target;
+  ReplayPrivacyMode privacy_mode{ReplayPrivacyMode::live};
+  ReplayCaptureHealth capture_health{ReplayCaptureHealth::stopped};
   // Executable name of the most recent foreground application, used to label saved clips. Empty
   // when nothing recordable has been in the foreground.
   std::string active_application;
 };
 
-// A continuously running instant-replay pipeline: a background thread captures the primary display,
-// encodes it, and cuts a rolling window of keyframe-aligned segments while system and microphone
-// audio accumulate on the same timeline. freeze_last can be called from any thread at any time to
-// save the recent history to a validated clip without interrupting capture.
+// A continuously running instant-replay pipeline: a background thread captures its configured
+// display or window, encodes it, and cuts a rolling window of keyframe-aligned segments while
+// system and microphone audio accumulate on the same timeline. freeze_last can be called from any
+// thread at any time to save the recent history to a validated clip without interrupting capture.
 class ReplayRecorder final {
  public:
   explicit ReplayRecorder(ReplayRecorderOptions options);
@@ -75,6 +84,10 @@ class ReplayRecorder final {
   // Starts capture and blocks until the pipeline is live or has failed.
   [[nodiscard]] bool start();
   void stop() noexcept;
+
+  // Applies a lightweight privacy state to a running recorder. It does not retarget or restart
+  // the pipeline. Returns false after stop or a fatal capture/encoder failure.
+  [[nodiscard]] bool set_privacy_mode(ReplayPrivacyMode mode) noexcept;
 
   // Freezes the last `window` of captured video and audio into a validated .mkv at output_path.
   // Safe to call concurrently with capture; capture is not stopped.

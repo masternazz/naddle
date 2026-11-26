@@ -1,0 +1,6 @@
+add_executable(naddle_updater main.cpp)
+set_target_properties(naddle_updater PROPERTIES OUTPUT_NAME "naddle-updater")
+target_compile_features(naddle_updater PRIVATE cxx_std_20)
+target_compile_definitions(naddle_updater PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_link_libraries(naddle_updater PRIVATE Naddle::Engine winhttp)
+naddle_set_warnings(naddle_updater)

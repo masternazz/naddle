@@ -37,13 +37,39 @@ The repository now includes:
 - Rolling replay-buffer experiment
 - Persistent configurable global replay hotkeys
 - Basic system-audio and microphone plumbing
-- Secure per-user named-pipe commands and a native desktop/tray controller
+- Recorder Host-owned tray controls, on-demand Studio, and secure per-user named-pipe commands
 - Atomic settings and clip-catalog recovery
 - Sanitized diagnostic logging
+- User-selected clip roots with per-game clip folders
+- Persisted per-game profiles managed through Studio Settings → Profiles
+- Storage-pressure pause/resume at the configured free-space reserve, respecting manual pause
+- Explicit GitHub Release checks, downloads, install/downgrade confirmation, and rollback snapshots
+- Copied-install updater fixture tests that preserve clips/settings and restore approved binaries
+- Read-only local Voice Clip capability gate in Studio Settings
 
-It will not yet be a production-ready Medal replacement. The polished clip
-library, editor, game-event auto-clipping, cloud sharing, installer, updater,
-and broad hardware testing are later milestones.
+It will not yet be a production-ready Medal replacement. Broad hardware
+validation, game-event auto-clipping, cloud sharing, and Voice Clip listening
+remain later milestones. Voice Clip listening is not implemented: the capability
+check reads installed local Windows desktop speech engine/language metadata only.
+It does not access a microphone, create a recognizer/listener, save audio or
+transcripts, access the network, or download components. Available metadata does
+not validate recognition.
+
+Packages are unsigned, with no cryptographic signature verification or auto-update.
+Studio's normal user-initiated update flow uses GitHub Releases. Clicking
+Check GitHub Releases (or explicitly invoking updater `--check`) authorizes
+metadata retrieval. Download, install/downgrade, and rollback each require a
+separate Studio confirmation dialog (or updater `--confirm` argument).
+The updater makes HTTPS requests only when explicitly invoked; standalone
+`--download` accepts any HTTPS URL. Capture, clips, and settings remain local,
+with no uploads, telemetry, or accounts.
+
+Default data lives under `Videos\Naddle`, with clips under `clips\`; users can
+select another absolute clip root. Updates do not replace or delete configured
+clips or settings. Low free space pauses capture and restoration of the reserve
+resumes it unless manually paused; an unavailable free-space reading leaves the
+state unchanged. Storage pressure does not automatically delete saved clips or
+enforce the separate library budget.
 
 ## Build the current foundation
 
@@ -87,8 +113,8 @@ Microphone -----------> WASAPI input capture --------------+       |
                                                        local clip library
 ```
 
-The recording engine will run separately from the desktop interface so closing
-or restarting the interface does not destroy the active replay buffer.
+Recorder Host owns capture and tray controls. Studio opens on demand and exits
+on minimize or close, leaving the Host and replay buffer running.
 
 ## Repository layout
 

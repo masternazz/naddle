@@ -4,31 +4,56 @@ Naddle records your screen, your microphone, and the audio your applications pla
 That is inherently sensitive material, so this document states plainly what happens
 to it.
 
-## Nothing is transmitted
+## Local data and explicit update networking
 
-Naddle has no networking. It links no HTTP, socket, or download libraries, and
-contains no code that opens a network connection. This is not a policy that could
-be changed by a setting; there is nothing present that could send data even if
-something asked it to.
+Capture, clip, and settings data stays local. Studio's normal user-initiated
+update flow retrieves GitHub Releases metadata and selected packages. The updater
+makes HTTPS requests only when explicitly invoked; its standalone `--download`
+command accepts any HTTPS URL. It does not upload recordings, settings, or
+diagnostic reports.
 
-There are no accounts, no telemetry, no crash-report uploads, and no update checks.
+There are no accounts, telemetry, crash-report uploads, or automatic updates.
+Clicking Check GitHub Releases (or explicitly invoking updater `--check`)
+authorizes metadata retrieval. Download, install/downgrade, and rollback each
+require a separate Studio confirmation dialog (or updater `--confirm` argument).
+Packages are unsigned; the updater does not perform cryptographic signature
+verification. Updates replace approved
+application binaries only, preserving configured clips and settings. Copied-install
+fixture tests verify byte preservation and rollback, not live recorder stop/start.
 
 ## Where your data lives
 
-Everything stays under your own user profile, in `Videos\Naddle`:
+Default data lives under your user profile in `Videos\Naddle`. Users can select
+another absolute clip root; this relocates clip output, not settings or logs:
 
 | Path | Contents |
 | --- | --- |
-| `clips\` | Recorded clips, thumbnails, and exports |
-| `clips\trash\` | Clips you deleted from the library |
+| `clips\` (or selected clip root) | Recorded clips in per-game folders, thumbnails, and exports |
+| `clips\trash\` (or selected root's `trash\`) | Clips you deleted from the library |
 | `config.naddle` | Your settings |
-| `catalog.naddle` | Clip metadata: title, game, duration, size, timestamps |
+| `<clip root>\catalog.naddle` | Host clip metadata: title, game, duration, size, timestamps |
 | `logs\` | Local diagnostic logs |
 | `session.lock` | Present only while the recorder is running |
 
-Naddle never writes outside this folder, except for the per-user startup entry
-created by `--install`, which lives in the current user's registry hive and is
-removed by `--uninstall`. It never requires administrator rights.
+The selected clip root can be outside the user profile. Update downloads use a
+temporary staging folder, and confirmed install/rollback writes application
+binaries and a local rollback snapshot in the application directory. The per-user
+startup entry created by `--install` lives in the current user's registry hive
+and is removed by `--uninstall`. Installation does not require administrator rights.
+
+When free space falls below the configured reserve, the Host pauses all capture.
+It resumes after space recovers unless manually paused; an unavailable space
+reading leaves the current state unchanged. Storage pressure does not delete
+saved clips or automatically enforce the separate library budget.
+
+## Voice Clip capability check
+
+Voice Clip listening is not implemented and remains off by default. Studio displays
+a read-only capability result from installed local Windows desktop speech
+engine/language metadata. This check does not access a microphone, create a recognizer/listener,
+save audio or transcripts, access the network, or download components. Metadata
+availability does not validate recognition; any future listener needs separate
+consent and microphone/phrase lifecycle design.
 
 ## Diagnostic logs
 

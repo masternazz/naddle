@@ -87,8 +87,10 @@ void add_track(std::vector<std::string>& tracks, const bool enabled, std::string
 
 RecorderRuntimeDispatcher::RecorderRuntimeDispatcher(recorder::RecorderCoordinator& coordinator,
                                                      RuntimeSettingsSource& settings_source,
-                                                     const RuntimeOptions options)
-    : coordinator_(coordinator), settings_source_(settings_source), options_(options) {
+                                                     const RuntimeOptions options,
+                                                     MarkerCallback marker_callback)
+    : coordinator_(coordinator), settings_source_(settings_source), options_(options),
+      marker_callback_(std::move(marker_callback)) {
   if (options_.response_cache_capacity == 0 || options_.response_cache_capacity > 4'096 ||
       options_.maximum_hotkey_duration_seconds == 0 ||
       options_.maximum_hotkey_duration_seconds > 3'600) {
@@ -216,7 +218,37 @@ HotkeyDispatchResult RecorderRuntimeDispatcher::dispatch_hotkey(
     const input::ReplayHotkeyEvent& event) {
   HotkeyDispatchResult result{.action_id = event.action_id};
   const auto duration = event.replay_duration.count();
-  if (event.action_id == 0 || duration <= 0 ||
+  if (event.action_id == 0 ||
+      (event.action != input::HotkeyAction::save_replay &&
+       event.action != input::HotkeyAction::add_marker)) {
+    result.error = recorder::CoordinatorError::InvalidArgument;
+    result.detail = "Hotkey action ID or action is invalid.";
+    return result;
+  }
+
+  if (event.action == input::HotkeyAction::add_marker) {
+    if (duration != 0) {
+      result.error = recorder::CoordinatorError::InvalidArgument;
+      result.detail = "Marker hotkeys must have zero replay duration.";
+      return result;
+    }
+    try {
+      if (marker_callback_ && marker_callback_(event)) {
+        result.accepted = true;
+        result.marker_added = true;
+        return result;
+      }
+    } catch (...) {
+      result.error = recorder::CoordinatorError::InvalidState;
+      result.detail = "Marker persistence failed.";
+      return result;
+    }
+    result.error = recorder::CoordinatorError::InvalidState;
+    result.detail = "Marker persistence is unavailable or rejected this marker.";
+    return result;
+  }
+
+  if (duration <= 0 ||
       duration > static_cast<std::int64_t>(options_.maximum_hotkey_duration_seconds) ||
       duration > static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max())) {
     result.error = recorder::CoordinatorError::InvalidArgument;
@@ -253,6 +285,20 @@ SanitizedRuntimeStatus RecorderRuntimeDispatcher::sanitized_status() const {
       .saved_clip_count = current.counters.saves_completed,
       .failed_clip_count = current.counters.saves_failed,
   };
+
+  switch (current.state) {
+    case recorder::RecorderState::Buffering:
+    case recorder::RecorderState::Saving:
+      result.health = RecorderHealth::buffering;
+      break;
+    case recorder::RecorderState::Faulted:
+      result.health = RecorderHealth::faulted;
+      break;
+    case recorder::RecorderState::Stopped:
+    case recorder::RecorderState::Starting:
+    case recorder::RecorderState::Stopping:
+      break;
+  }
 
   if (current.active_pipeline.has_value()) {
     result.has_active_target = true;

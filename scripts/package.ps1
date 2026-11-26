@@ -40,7 +40,8 @@ $shipped = @(
   @{ Project = 'apps\desktop';        Name = 'naddle-desktop.exe' },
   @{ Project = 'apps\library-cli';    Name = 'naddle-library.exe' },
   @{ Project = 'apps\settings-cli';   Name = 'naddle-settings.exe' },
-  @{ Project = 'apps\report-cli';     Name = 'naddle-report.exe' }
+  @{ Project = 'apps\report-cli';     Name = 'naddle-report.exe' },
+  @{ Project = 'apps\updater';        Name = 'naddle-updater.exe' }
 )
 
 $missing = @()
@@ -64,8 +65,8 @@ set "HERE=%~dp0"
 "%HERE%naddle-recorder-host.exe" --install
 if errorlevel 1 goto failed
 start "" "%HERE%naddle-recorder-host.exe" --background
-start "" "%HERE%naddle-desktop.exe"
 echo Naddle is installed and running. It will start automatically at login.
+echo Use the Naddle tray icon to save a replay or open Studio when you need it.
 goto done
 :failed
 echo Naddle could not register itself to start at login.
@@ -102,16 +103,18 @@ needed.
 
 Using it
 --------
-The tray app shows recording status and follows your Windows light or dark
-theme. Its Settings and Clip Library buttons open windows where you can change
-settings and preview, play, trim, export, and delete clips.
+The Recorder Host owns the Naddle tray icon and keeps recording while Studio is
+closed. Use its menu to save a replay, pause or resume, choose Lite or Full,
+and open Studio. Studio releases its memory when minimized or closed; it is for
+settings and the Clip Library, where you can preview, play, trim, export, and
+move clips to Naddle's recoverable trash.
 
 Global hotkeys:
   Ctrl+Shift+F8    save the last 30 seconds
   Ctrl+Shift+F9    save the last 60 seconds
   Ctrl+Shift+F10   save the last 120 seconds
 
-Clips are saved to Videos\Naddle\clips.
+Clips default to Videos\Naddle\clips, but you can choose another absolute clip root.
 
 Command line tools
 ------------------
@@ -121,6 +124,7 @@ Command line tools
   naddle-library export <clip>          export to a shareable MP4
   naddle-library trim <clip> <in> <out> trim without re-encoding
   naddle-report                         write a compatibility report
+  naddle-updater --check                explicitly check GitHub Releases
 
 Reporting a problem
 -------------------
@@ -133,15 +137,23 @@ Run uninstall.cmd. Your clips and settings are left in place.
 
 Your data
 ---------
-Naddle has no networking and transmits nothing. Clips, settings, and logs all
-stay in Videos\Naddle under your own account. See PRIVACY.md for detail.
+Clips, settings, and logs stay local. Studio's normal user-initiated update flow
+uses GitHub Releases; the standalone updater makes HTTPS requests only when you
+explicitly invoke it. There are no uploads, telemetry, or accounts. See PRIVACY.md
+for detail.
 Run naddle-recorder-host.exe --no-log to turn off local diagnostic logs.
 
-Note on code signing
---------------------
-These binaries are not code-signed, so Windows SmartScreen will warn the first
-time you run them. Choose More info then Run anyway, or sign the package with
-your own certificate before distributing it.
+Updates
+-------
+Naddle never checks, downloads, installs, downgrades, or rolls back automatically.
+Run naddle-updater --check only when you want to check GitHub Releases. That
+explicit check authorizes metadata retrieval; download, install, downgrade, and
+rollback each require separate confirmation. Packages are unsigned for now, so
+Windows may show a warning.
+
+Unsigned package
+----------------
+These binaries are unsigned, so Windows may show a warning the first time they run.
 "@ | Set-Content (Join-Path $stage 'README.txt') -Encoding utf8
 
 Copy-Item (Join-Path $repositoryRoot 'docs\PRIVACY.md') -Destination $stage
@@ -164,6 +176,4 @@ Write-Host "  files:   $((Get-ChildItem $stage).Count)"
 if (-not $signed) {
   Write-Host ''
   Write-Host 'WARNING: these binaries are unsigned. Windows SmartScreen will warn users.' -ForegroundColor Yellow
-  Write-Host 'To sign, obtain a code-signing certificate and run, for each .exe:' -ForegroundColor Yellow
-  Write-Host '  signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a <file>' -ForegroundColor Yellow
 }

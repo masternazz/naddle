@@ -329,6 +329,7 @@ class HotkeyManager::Impl final {
       events_.push_back(ReplayHotkeyEvent{
           .action_id = binding.action_id,
           .chord = binding.chord,
+          .action = binding.action,
           .replay_duration = binding.replay_duration,
           .monotonic_timestamp_nanoseconds = timestamp,
       });

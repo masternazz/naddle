@@ -119,9 +119,12 @@ struct HotkeyChord {
   [[nodiscard]] constexpr bool operator==(const HotkeyChord&) const noexcept = default;
 };
 
+enum class HotkeyAction : std::uint8_t { save_replay, add_marker };
+
 struct ReplayHotkeyBinding {
   std::uint32_t action_id{};
   HotkeyChord chord;
+  HotkeyAction action{HotkeyAction::save_replay};
   std::chrono::seconds replay_duration{};
 };
 
@@ -134,6 +137,7 @@ enum class HotkeyValidationCode : std::uint8_t {
   unsafe_unmodified_key,
   reserved_key,
   invalid_duration,
+  invalid_action,
   duplicate_chord,
   too_many_bindings,
 };

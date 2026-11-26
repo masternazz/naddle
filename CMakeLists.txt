@@ -41,6 +41,7 @@ add_subdirectory(apps/report-cli)
 add_subdirectory(apps/replay-doctor)
 add_subdirectory(apps/replay-live-doctor)
 add_subdirectory(apps/settings-cli)
+add_subdirectory(apps/updater)
 add_subdirectory(apps/recorder-runtime-doctor)
 add_subdirectory(apps/recorder-doctor)
 

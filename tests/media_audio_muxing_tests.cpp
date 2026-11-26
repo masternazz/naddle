@@ -10,6 +10,7 @@ namespace {
 
 using namespace std::chrono_literals;
 using naddle::media::EncodedPacket;
+using naddle::media::append_audio_packet;
 using naddle::media::order_packets_for_muxer;
 using naddle::media::rebase_audio_track;
 using naddle::media::RawAudioPacket;
@@ -135,6 +136,20 @@ void test_ordering_places_video_keyframe_first() {
 
 }  // namespace
 
+void test_append_removes_jitter_overlap_but_keeps_gaps() {
+  std::vector<EncodedPacket> track;
+  const auto packet = [](const std::chrono::nanoseconds at) {
+    return EncodedPacket{.track_id = 2, .timestamp = at, .duration = 10ms, .data = {std::byte{0}}};
+  };
+  append_audio_packet(track, packet(0ms));
+  append_audio_packet(track, packet(9'999'000ns));  // capture-clock jitter
+  append_audio_packet(track, packet(500ms));        // real silence
+
+  expect(track.size() == 3, "every packet is kept");
+  expect(track[1].timestamp == 10ms, "a jittered packet starts where the previous one ends");
+  expect(track[2].timestamp == 500ms, "a real gap is preserved");
+}
+
 int main() {
   test_rebase_shifts_to_video_epoch();
   test_rebase_drops_packets_before_epoch();
@@ -142,6 +157,7 @@ int main() {
   test_rebase_produces_contiguous_non_overlapping_timeline();
   test_slice_audio_drops_before_clip_zero_and_rebases();
   test_ordering_places_video_keyframe_first();
+  test_append_removes_jitter_overlap_but_keeps_gaps();
   if (failures == 0) {
     std::cout << "All Naddle media audio-muxing tests passed.\n";
     return EXIT_SUCCESS;

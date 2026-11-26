@@ -28,6 +28,7 @@ add_library(
     src/encoding_h264_sample_windows.cpp
     src/encoding_h264_stream_windows.cpp
     src/encoding_selection.cpp
+    src/game_capture_policy.cpp
     src/game_foreground_policy.cpp
     src/game_foreground_watcher_windows.cpp
     src/game_foreground_windows.cpp
@@ -54,15 +55,20 @@ add_library(
     src/replay_buffer.cpp
     src/replay_manifest_store_windows.cpp
     src/recorder_coordinator.cpp
+    src/recording_capture_control.cpp
     src/recording_encode_dimensions.cpp
     src/recording_replay_recorder_windows.cpp
     src/runtime_command_dispatcher.cpp
     src/settings.cpp
+    src/storage_pressure_policy.cpp
     src/system_recommendation.cpp
     src/service_named_pipe_windows.cpp
     src/service_protocol.cpp
     src/ui_desktop_model.cpp
     src/ui_recorder_controller.cpp
+    src/update_release.cpp
+    src/update_rollback.cpp
+    src/voice_capability_windows.cpp
 )
 
 add_library(Naddle::Engine ALIAS naddle_engine)

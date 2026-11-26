@@ -19,6 +19,24 @@ naddle_set_warnings(naddle_settings_tests)
 
 add_test(NAME naddle_settings_tests COMMAND naddle_settings_tests)
 
+add_executable(naddle_update_release_tests update_release_tests.cpp)
+target_compile_features(naddle_update_release_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_update_release_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_update_release_tests)
+add_test(NAME naddle_update_release_tests COMMAND naddle_update_release_tests)
+
+add_executable(naddle_update_rollback_tests update_rollback_tests.cpp)
+target_compile_features(naddle_update_rollback_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_update_rollback_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_update_rollback_tests)
+add_test(NAME naddle_update_rollback_tests COMMAND naddle_update_rollback_tests)
+
+add_executable(naddle_storage_pressure_policy_tests storage_pressure_policy_tests.cpp)
+target_compile_features(naddle_storage_pressure_policy_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_storage_pressure_policy_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_storage_pressure_policy_tests)
+add_test(NAME naddle_storage_pressure_policy_tests COMMAND naddle_storage_pressure_policy_tests)
+
 add_executable(naddle_bounded_queue_tests bounded_queue_tests.cpp)
 target_compile_features(naddle_bounded_queue_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_bounded_queue_tests PRIVATE Naddle::Engine)
@@ -113,6 +131,12 @@ target_link_libraries(naddle_game_detection_tests PRIVATE Naddle::Engine)
 naddle_set_warnings(naddle_game_detection_tests)
 add_test(NAME naddle_game_detection_tests COMMAND naddle_game_detection_tests)
 
+add_executable(naddle_game_capture_policy_tests game_capture_policy_tests.cpp)
+target_compile_features(naddle_game_capture_policy_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_game_capture_policy_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_game_capture_policy_tests)
+add_test(NAME naddle_game_capture_policy_tests COMMAND naddle_game_capture_policy_tests)
+
 add_executable(naddle_runtime_dispatcher_tests runtime_dispatcher_tests.cpp)
 target_compile_features(naddle_runtime_dispatcher_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_runtime_dispatcher_tests PRIVATE Naddle::Engine)
@@ -124,6 +148,12 @@ target_compile_features(naddle_system_recommendation_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_system_recommendation_tests PRIVATE Naddle::Engine)
 naddle_set_warnings(naddle_system_recommendation_tests)
 add_test(NAME naddle_system_recommendation_tests COMMAND naddle_system_recommendation_tests)
+
+add_executable(naddle_voice_capability_tests voice_capability_tests.cpp)
+target_compile_features(naddle_voice_capability_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_voice_capability_tests PRIVATE Naddle::Engine ole32)
+naddle_set_warnings(naddle_voice_capability_tests)
+add_test(NAME naddle_voice_capability_tests COMMAND naddle_voice_capability_tests)
 
 add_executable(naddle_ui_desktop_model_tests ui_desktop_model_tests.cpp)
 target_compile_features(naddle_ui_desktop_model_tests PRIVATE cxx_std_20)
@@ -216,8 +246,35 @@ naddle_set_warnings(naddle_recording_encode_dimensions_tests)
 add_test(NAME naddle_recording_encode_dimensions_tests
          COMMAND naddle_recording_encode_dimensions_tests)
 
+add_executable(naddle_recording_capture_control_tests recording_capture_control_tests.cpp)
+target_compile_features(naddle_recording_capture_control_tests PRIVATE cxx_std_20)
+target_link_libraries(naddle_recording_capture_control_tests PRIVATE Naddle::Engine)
+naddle_set_warnings(naddle_recording_capture_control_tests)
+add_test(NAME naddle_recording_capture_control_tests
+         COMMAND naddle_recording_capture_control_tests)
+
 add_executable(naddle_media_mp4_writer_tests media_mp4_writer_tests.cpp)
 target_compile_features(naddle_media_mp4_writer_tests PRIVATE cxx_std_20)
 target_link_libraries(naddle_media_mp4_writer_tests PRIVATE Naddle::Engine)
 naddle_set_warnings(naddle_media_mp4_writer_tests)
 add_test(NAME naddle_media_mp4_writer_tests COMMAND naddle_media_mp4_writer_tests)
+
+# Compile the same updater entry point with fixture-only process isolation.
+# The shipped naddle_updater target never accepts the application-root switch.
+add_executable(naddle_updater_fixture ../apps/updater/main.cpp)
+target_compile_features(naddle_updater_fixture PRIVATE cxx_std_20)
+target_compile_definitions(naddle_updater_fixture PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE NADDLE_UPDATER_TEST_FIXTURE)
+target_link_libraries(naddle_updater_fixture PRIVATE Naddle::Engine winhttp)
+naddle_set_warnings(naddle_updater_fixture)
+
+add_executable(naddle_update_install_integration_tests update_install_integration_tests.cpp)
+target_compile_features(naddle_update_install_integration_tests PRIVATE cxx_std_20)
+target_compile_definitions(naddle_update_install_integration_tests PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+naddle_set_warnings(naddle_update_install_integration_tests)
+add_dependencies(naddle_update_install_integration_tests naddle_updater_fixture naddle_updater)
+add_test(NAME naddle_update_install_integration_tests
+  COMMAND naddle_update_install_integration_tests
+    $<TARGET_FILE:naddle_updater_fixture> $<TARGET_FILE:naddle_updater>)
+set_tests_properties(naddle_update_install_integration_tests PROPERTIES TIMEOUT 60)

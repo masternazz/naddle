@@ -59,6 +59,26 @@ int main() {
   expect(defaults[1].replay_duration == std::chrono::seconds(60), "60-second default");
   expect(defaults[2].replay_duration == std::chrono::seconds(120), "120-second default");
   expect(naddle::input::validate_replay_hotkeys(defaults).empty(), "defaults validate");
+  expect(defaults[0].action == naddle::input::HotkeyAction::save_replay,
+         "existing defaults remain save actions");
+
+  naddle::input::ReplayHotkeyBinding marker{
+      .action_id = 7,
+      .chord = {.key = HotkeyKey::f8},
+      .action = naddle::input::HotkeyAction::add_marker,
+  };
+  expect(naddle::input::validate_replay_hotkeys(std::span(&marker, 1)).empty(),
+         "marker hotkey validates with zero duration");
+  for (const auto duration : {std::chrono::seconds(-1), std::chrono::seconds(1)}) {
+    marker.replay_duration = duration;
+    expect(contains_code(naddle::input::validate_replay_hotkeys(std::span(&marker, 1)),
+                         HotkeyValidationCode::invalid_duration),
+           "marker rejects nonzero duration");
+  }
+  marker.action = static_cast<naddle::input::HotkeyAction>(99);
+  expect(contains_code(naddle::input::validate_replay_hotkeys(std::span(&marker, 1)),
+                       HotkeyValidationCode::invalid_action),
+         "unknown binding action rejected");
 
   expect(
       contains_code(naddle::input::validate_replay_hotkeys({}), HotkeyValidationCode::no_bindings),
