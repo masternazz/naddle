@@ -658,11 +658,18 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
                                                   false, "Capture target unavailable", detail));
       return;
     }
-    recorder_ = std::make_unique<naddle::recording::ReplayRecorder>(
+    auto next = std::make_unique<naddle::recording::ReplayRecorder>(
         recorder_options(settings, *target));
-    const bool ok = recorder_->start();
+    const bool ok = next->start();
+    // Published under the lock because status and the watcher thread read recorder_.
     std::scoped_lock lock(state_mutex_);
+    recorder_ = std::move(next);
     if (ok) {
+      // A restart builds a live recorder; the user's pause must outlive it.
+      if (manual_paused_) {
+        static_cast<void>(
+            recorder_->set_privacy_mode(naddle::recording::ReplayPrivacyMode::pause_all));
+      }
       applied_profile_ = {.initialized = true, .profile_index = effective.profile_index};
       if (settings.capture_mode == naddle::CaptureMode::automatic_game &&
           foreground.application.has_value()) {
@@ -906,14 +913,25 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       bool buffering = false;
       bool manually_paused = false;
       bool storage_paused = false;
+      bool capture_died = false;
       {
         std::scoped_lock lock(state_mutex_);
         buffering = coordinator_.status().state == naddle::recorder::RecorderState::Buffering;
         active = active_capture_target_;
         manually_paused = manual_paused_;
         storage_paused = storage_paused_;
+        capture_died = buffering && recorder_ != nullptr && !recorder_->stats().running;
       }
-      if (buffering && active.has_value()) {
+      // A closed target or lost device stops the recorder without telling the coordinator. Stop
+      // it properly and forget the debounced window so the next eligible one arms again.
+      if (capture_died) {
+        std::scoped_lock lock(state_mutex_);
+        static_cast<void>(dispatcher_.dispatch(naddle::service::make_stop_buffering(next_id())));
+        debouncer.reset();
+        continue;
+      }
+      // The storage reserve applies in every capture mode, not only with an Auto Game target.
+      if (buffering) {
         ULARGE_INTEGER free_bytes{};
         const bool free_space_known =
             GetDiskFreeSpaceExW(clips_directory_.c_str(), &free_bytes, nullptr, nullptr) != FALSE;
@@ -948,7 +966,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         if (storage_paused || manually_paused) {
           continue;
         }
-        if (active->mode == naddle::CaptureMode::automatic_game) {
+        if (active.has_value() && active->mode == naddle::CaptureMode::automatic_game) {
           const auto windows = naddle::capture::enumerate_windows();
           const auto selected = std::ranges::find(windows.sources, active->target_id,
                                                   &naddle::capture::WindowSource::id);
@@ -988,9 +1006,20 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       // With no active buffer, Auto Game owns the start decision. This keeps the host idle (no
       // capture, encoder, or audio sessions) until an eligible foreground application appears.
       bool running = false;
+      bool faulted = false;
       {
         std::scoped_lock lock(state_mutex_);
-        running = coordinator_.status().state == naddle::recorder::RecorderState::Buffering;
+        const auto state = coordinator_.status().state;
+        running = state == naddle::recorder::RecorderState::Buffering;
+        faulted = state == naddle::recorder::RecorderState::Faulted;
+      }
+      // A failed start leaves the coordinator faulted, where start is rejected. Clear it, then
+      // let the same window come round again. A second failure waits for a different window.
+      if (faulted) {
+        std::scoped_lock lock(state_mutex_);
+        static_cast<void>(dispatcher_.dispatch(naddle::service::make_stop_buffering(next_id())));
+        debouncer.reset();
+        continue;
       }
       if (!running) {
         const auto policy = naddle::game::decide_capture_policy(
