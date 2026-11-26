@@ -94,7 +94,7 @@
 ## Live run, 2026-11-25/26
 
 See `docs/VALIDATION_2026-11-25.md`. Live runs found that profile switching stopped replay and
-that clip saving failed; both are fixed and rerun. Further Host fixes are build/test verified only.
+that clip saving failed; both are fixed and rerun. Recovery, privacy, pause and storage checks were also run live.
 The base checkout's uncommitted `main.cpp` change is superseded by `ba720c5`.
 
 ## Remaining V2 work
