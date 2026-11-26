@@ -1,0 +1,236 @@
+//! The Host's tray icon and hotkeys, on a thread that does nothing but pump their messages.
+
+use crate::hotkeys::{self, Hotkey};
+use std::cell::RefCell;
+use std::io;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, GetCursorPos, GetMessageW, HWND_MESSAGE, IDI_APPLICATION, LoadIconW,
+    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+};
+
+const TRAY_MESSAGE: u32 = WM_APP + 1;
+const ICON_ID: u32 = 1;
+const CLASS: &str = "NaddleV3HostWindow";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayAction {
+    SaveReplay,
+    PauseResume,
+    OpenStudio,
+    Quit,
+}
+
+/// Menu order. A command ID is the position plus one, because zero means "dismissed".
+const MENU: [(&str, TrayAction); 4] = [
+    ("Save replay", TrayAction::SaveReplay),
+    ("Pause / resume", TrayAction::PauseResume),
+    ("Open Studio", TrayAction::OpenStudio),
+    ("Quit recorder", TrayAction::Quit),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellEvent {
+    Tray(TrayAction),
+    /// Index into the hotkeys given to [`Shell::start`].
+    Hotkey(usize),
+}
+
+type Sink = Box<dyn Fn(ShellEvent)>;
+
+thread_local! {
+    static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
+}
+
+fn emit(event: ShellEvent) {
+    SINK.with_borrow(|sink| {
+        if let Some(sink) = sink {
+            sink(event);
+        }
+    });
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+
+/// The tray icon and hotkeys live until this is dropped.
+pub struct Shell {
+    window: isize,
+    thread: Option<JoinHandle<()>>,
+    unavailable: Vec<usize>,
+}
+
+impl Shell {
+    /// `on_event` runs on the shell thread and must return quickly.
+    pub fn start(
+        hotkeys: &[Hotkey],
+        on_event: impl Fn(ShellEvent) + Send + 'static,
+    ) -> io::Result<Self> {
+        let hotkeys = hotkeys.to_vec();
+        let (ready, started) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            SINK.set(Some(Box::new(on_event)));
+            let window = match create_window() {
+                Ok(window) => window,
+                Err(error) => {
+                    let _ = ready.send(Err(error));
+                    return;
+                }
+            };
+            let unavailable = hotkeys::register(window, &hotkeys);
+            let mut icon = icon_data(window);
+            // SAFETY: `icon` is fully initialised and names a window owned by this thread. A
+            // failure (no taskbar yet) leaves hotkeys working.
+            unsafe { Shell_NotifyIconW(NIM_ADD, &icon) };
+            let _ = ready.send(Ok((window as isize, unavailable)));
+            // SAFETY: a standard message loop over a zero-initialised, writable MSG.
+            unsafe {
+                let mut message: MSG = std::mem::zeroed();
+                while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                    DispatchMessageW(&message);
+                }
+                icon.uFlags = 0;
+                Shell_NotifyIconW(NIM_DELETE, &icon);
+            }
+        });
+        let (window, unavailable) = started
+            .recv()
+            .map_err(|_| io::Error::other("the tray thread ended during startup"))??;
+        Ok(Self {
+            window,
+            thread: Some(thread),
+            unavailable,
+        })
+    }
+
+    /// Indexes of hotkeys another program already owns.
+    pub fn unavailable_hotkeys(&self) -> &[usize] {
+        &self.unavailable
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        // SAFETY: posting to a window handle is safe even if the window is already gone.
+        let posted = unsafe { PostMessageW(self.window as HWND, WM_CLOSE, 0, 0) } != 0;
+        if let (true, Some(thread)) = (posted, self.thread.take()) {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn create_window() -> io::Result<HWND> {
+    let class = wide(CLASS);
+    let title = wide("Naddle V3 Host");
+    // SAFETY: the strings are NUL-terminated and outlive both calls, and the window procedure has
+    // the required signature. Registering the class twice fails harmlessly.
+    unsafe {
+        let instance = GetModuleHandleW(std::ptr::null());
+        let mut definition: WNDCLASSW = std::mem::zeroed();
+        definition.lpfnWndProc = Some(window_procedure);
+        definition.hInstance = instance;
+        definition.lpszClassName = class.as_ptr();
+        RegisterClassW(&definition);
+        let window = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            title.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null(),
+        );
+        if window.is_null() {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(window)
+        }
+    }
+}
+
+fn icon_data(window: HWND) -> NOTIFYICONDATAW {
+    // SAFETY: an all-zero NOTIFYICONDATAW is valid; LoadIconW with a system ID needs no module.
+    let mut icon: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    icon.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+    icon.hWnd = window;
+    icon.uID = ICON_ID;
+    icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    icon.uCallbackMessage = TRAY_MESSAGE;
+    icon.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
+    for (slot, unit) in icon.szTip.iter_mut().zip(wide("Naddle V3 Host")) {
+        *slot = unit;
+    }
+    icon
+}
+
+fn show_menu(window: HWND) {
+    // SAFETY: the menu is created, used and destroyed here; every label outlives its call.
+    let chosen = unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        for (position, (label, _)) in MENU.iter().enumerate() {
+            AppendMenuW(menu, MF_STRING, position + 1, wide(label).as_ptr());
+        }
+        let mut cursor = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut cursor);
+        // Without these two calls the menu does not close when the user clicks elsewhere.
+        SetForegroundWindow(window);
+        let chosen = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+            cursor.x,
+            cursor.y,
+            0,
+            window,
+            std::ptr::null(),
+        );
+        DestroyMenu(menu);
+        PostMessageW(window, WM_NULL, 0, 0);
+        chosen
+    };
+    if let Some((_, action)) = usize::try_from(chosen - 1).ok().and_then(|i| MENU.get(i)) {
+        emit(ShellEvent::Tray(*action));
+    }
+}
+
+unsafe extern "system" fn window_procedure(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_HOTKEY => emit(ShellEvent::Hotkey(wparam)),
+        TRAY_MESSAGE => {
+            if matches!(lparam as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
+                show_menu(window);
+            }
+        }
+        // SAFETY: called by Windows on the thread that owns `window`.
+        WM_CLOSE => unsafe {
+            DestroyWindow(window);
+        },
+        // SAFETY: ends this thread's message loop.
+        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        // SAFETY: forwards the unchanged arguments Windows supplied.
+        _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+    0
+}

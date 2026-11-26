@@ -1,0 +1,15 @@
+//! The Naddle V3 recorder Host.
+
+mod app;
+mod hotkeys;
+mod journal;
+mod lifecycle;
+mod service;
+mod settings_source;
+
+pub use app::{HostApp, HostPaths};
+pub use hotkeys::{HotkeyAction, default_hotkeys};
+pub use journal::RecoveryJournal;
+pub use lifecycle::{CapturePort, CaptureStart, HostLifecycle};
+pub use service::HostService;
+pub use settings_source::{FileSettings, SettingsSource};

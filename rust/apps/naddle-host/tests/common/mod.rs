@@ -1,0 +1,116 @@
+#![allow(dead_code)]
+use naddle_core::{StoreError, V3Config};
+use naddle_host::{CapturePort, CaptureStart, HostLifecycle, RecoveryJournal, SettingsSource};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+pub struct Capture {
+    pub calls: Vec<String>,
+    pub alive: bool,
+    pub fail_start: bool,
+    pub fail_save: bool,
+}
+
+pub struct FakeCapture(pub Arc<Mutex<Capture>>);
+
+impl CapturePort for FakeCapture {
+    fn start(&mut self, plan: &CaptureStart) -> Result<(), String> {
+        let mut capture = self.0.lock().unwrap();
+        capture.calls.push(format!("start paused={}", plan.paused));
+        if capture.fail_start {
+            return Err("no device".into());
+        }
+        capture.alive = true;
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        let mut capture = self.0.lock().unwrap();
+        capture.alive = false;
+        capture.calls.push("stop".into());
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        self.0
+            .lock()
+            .unwrap()
+            .calls
+            .push(format!("paused={paused}"));
+    }
+
+    fn is_alive(&self) -> bool {
+        self.0.lock().unwrap().alive
+    }
+
+    fn save(&mut self, seconds: u32, partial: &Path, finished: &Path) -> Result<(), String> {
+        let mut capture = self.0.lock().unwrap();
+        capture.calls.push(format!("save {seconds}"));
+        std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
+        std::fs::write(partial, b"clip").unwrap();
+        if capture.fail_save {
+            return Err("disk went away".into());
+        }
+        std::fs::rename(partial, finished).map_err(|e| e.to_string())
+    }
+
+    fn add_marker(&mut self) -> Result<(), String> {
+        self.0.lock().unwrap().calls.push("marker".into());
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct Settings(pub Arc<Mutex<V3Config>>);
+
+impl SettingsSource for Settings {
+    fn load(&self) -> Result<V3Config, StoreError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+pub struct Rig {
+    pub capture: Arc<Mutex<Capture>>,
+    pub settings: Settings,
+    pub dir: PathBuf,
+}
+
+impl Rig {
+    pub fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("naddle-v3-host-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self {
+            capture: Arc::default(),
+            settings: Settings(Arc::new(Mutex::new(V3Config::new(dir.join("clips"))))),
+            dir,
+        }
+    }
+
+    pub fn lifecycle(&self) -> HostLifecycle {
+        HostLifecycle::new(
+            Box::new(FakeCapture(self.capture.clone())),
+            Box::new(self.settings.clone()),
+            RecoveryJournal::open(&self.dir.join("journal.json")).unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// Calls made since the last look.
+    pub fn calls(&self) -> Vec<String> {
+        std::mem::take(&mut self.capture.lock().unwrap().calls)
+    }
+
+    pub fn files(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.dir.join("clips"))
+            .map(|entries| {
+                entries
+                    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+}

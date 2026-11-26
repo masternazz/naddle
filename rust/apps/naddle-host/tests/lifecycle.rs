@@ -1,0 +1,116 @@
+mod common;
+use common::Rig;
+use naddle_core::{FocusPrivacy, RecorderPhase};
+use naddle_host::HostService;
+use naddle_ipc::{AuthenticatedPipeServer, HostCommand, PipeClient, ReplyCode};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn studio_disconnect_does_not_stop_buffering() {
+    let rig = Rig::new("studio");
+    let mut lifecycle = rig.lifecycle();
+    lifecycle.start();
+    let service = Arc::new(HostService::new(lifecycle));
+    let pipe = format!(r"\\.\pipe\naddle-host-test-{}", std::process::id());
+    let server = AuthenticatedPipeServer::bind(&pipe, "t", service.clone()).unwrap();
+    tokio::spawn(server.run());
+
+    let studio = PipeClient::new(&pipe, "t", Duration::from_secs(2));
+    studio.request(HostCommand::GetStatus).await.unwrap();
+    drop(studio);
+
+    assert_eq!(service.status_now().phase, RecorderPhase::Buffering);
+    assert_eq!(rig.calls(), ["start paused=false"]);
+}
+
+#[test]
+fn manual_pause_survives_a_restart_and_starts_paused() {
+    let rig = Rig::new("pause");
+    let mut host = rig.lifecycle();
+    host.start();
+    assert_eq!(host.set_paused(true), ReplyCode::Ok);
+    rig.calls();
+
+    rig.settings.0.lock().unwrap().defaults.frames_per_second = 30;
+    assert_eq!(host.reload(1), ReplyCode::Ok);
+
+    assert_eq!(rig.calls(), ["stop", "start paused=true"]);
+    assert_eq!(host.status().phase, RecorderPhase::Paused);
+}
+
+#[test]
+fn reload_restarts_only_when_capture_settings_change() {
+    let rig = Rig::new("reload");
+    let mut host = rig.lifecycle();
+    host.start();
+    rig.calls();
+
+    rig.settings.0.lock().unwrap().defaults.focus_privacy = FocusPrivacy::PauseCapture;
+    assert_eq!(host.reload(1), ReplyCode::Ok);
+    assert!(rig.calls().is_empty(), "a policy change keeps the buffer");
+    assert_eq!(host.status().revision, 1);
+
+    rig.settings.0.lock().unwrap().defaults.replay_seconds = 120;
+    assert_eq!(host.reload(2), ReplyCode::Ok);
+    assert_eq!(rig.calls(), ["stop", "start paused=false"]);
+}
+
+#[test]
+fn unreadable_new_settings_keep_the_old_ones_running() {
+    let rig = Rig::new("badreload");
+    let mut host = rig.lifecycle();
+    host.start();
+    rig.calls();
+    rig.settings.0.lock().unwrap().defaults.frames_per_second = 0;
+    assert_eq!(host.reload(1), ReplyCode::Rejected);
+    assert!(rig.calls().is_empty());
+    assert_eq!(host.status().revision, 0);
+}
+
+#[test]
+fn failed_start_is_faulted_and_can_be_retried() {
+    let rig = Rig::new("faulted");
+    rig.capture.lock().unwrap().fail_start = true;
+    let mut host = rig.lifecycle();
+    host.start();
+    let status = host.status();
+    assert_eq!(status.phase, RecorderPhase::Faulted);
+    assert_eq!(status.detail.as_deref(), Some("no device"));
+    assert_eq!(host.save_replay(30), ReplyCode::Rejected);
+
+    rig.capture.lock().unwrap().fail_start = false;
+    assert_eq!(host.set_paused(false), ReplyCode::Ok);
+    assert_eq!(host.status().phase, RecorderPhase::Buffering);
+    assert_eq!(host.status().detail, None);
+}
+
+#[test]
+fn dead_capture_is_restarted_by_the_next_tick() {
+    let rig = Rig::new("died");
+    let mut host = rig.lifecycle();
+    host.start();
+    rig.calls();
+    host.tick();
+    assert!(rig.calls().is_empty());
+
+    rig.capture.lock().unwrap().alive = false;
+    host.tick();
+    assert_eq!(rig.calls(), ["stop", "start paused=false"]);
+    assert_eq!(host.status().phase, RecorderPhase::Buffering);
+}
+
+#[test]
+fn save_works_while_buffering_or_paused_and_not_after_shutdown() {
+    let rig = Rig::new("save");
+    let mut host = rig.lifecycle();
+    assert_eq!(host.save_replay(30), ReplyCode::Rejected);
+    host.start();
+    assert_eq!(host.save_replay(30), ReplyCode::Ok);
+    host.set_paused(true);
+    assert_eq!(host.save_replay(30), ReplyCode::Ok);
+    assert_eq!(rig.files().len(), 2, "two saves never share a file name");
+    host.shutdown();
+    assert_eq!(host.status().phase, RecorderPhase::Idle);
+    assert_eq!(host.save_replay(30), ReplyCode::Rejected);
+}

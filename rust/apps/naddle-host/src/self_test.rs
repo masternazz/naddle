@@ -1,0 +1,88 @@
+//! Exercises the pipe, hotkey dispatch and shutdown against a capture that records nothing.
+
+use naddle_core::RecorderPhase;
+use naddle_host::{CapturePort, CaptureStart, HostApp, HostPaths};
+use naddle_ipc::{HostCommand, PipeClient, ReplyCode, load_or_create_token};
+use naddle_windows::{ShellEvent, TrayAction};
+use std::error::Error;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+/// Counts saves and creates no media.
+struct Dry(Arc<AtomicU32>);
+
+impl CapturePort for Dry {
+    fn start(&mut self, _: &CaptureStart) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn stop(&mut self) {}
+    fn set_paused(&mut self, _: bool) {}
+
+    fn is_alive(&self) -> bool {
+        true
+    }
+
+    fn save(&mut self, _: u32, _: &Path, _: &Path) -> Result<(), String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn add_marker(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn expect(condition: bool, what: &str) -> Result<(), Box<dyn Error>> {
+    if condition {
+        println!("self-test: {what}: ok");
+        Ok(())
+    } else {
+        Err(format!("self-test failed: {what}").into())
+    }
+}
+
+pub async fn run() -> Result<(), Box<dyn Error>> {
+    let root = std::env::temp_dir().join(format!("naddle-v3-selftest-{}", std::process::id()));
+    let pipe = format!(r"\\.\pipe\naddle-v3-selftest-{}", std::process::id());
+    let saves = Arc::new(AtomicU32::new(0));
+    let paths = HostPaths {
+        data: root.join("data"),
+        default_clip_root: root.join("clips"),
+    };
+    let app = HostApp::new(paths, &pipe, Box::new(Dry(saves.clone())))?;
+    let service = app.service();
+    let token = load_or_create_token(&root.join(r"data\host.token"))?;
+    let client = PipeClient::new(&pipe, &token, Duration::from_secs(5));
+    let (events, receiver) = tokio::sync::mpsc::channel(8);
+
+    // Owns the sender, so a failure closes the channel and the Host stops.
+    let script = async move {
+        let reply = client
+            .request(HostCommand::SaveReplay { seconds: 30 })
+            .await?;
+        expect(reply.code == ReplyCode::Ok, "save through the pipe")?;
+        events.send(ShellEvent::Hotkey(0)).await?;
+        events
+            .send(ShellEvent::Tray(TrayAction::PauseResume))
+            .await?;
+        events.send(ShellEvent::Tray(TrayAction::Quit)).await?;
+        Ok::<_, Box<dyn Error>>(())
+    };
+    // Started first so the pipe is served while the script runs.
+    let (outcome, scripted) = tokio::join!(app.run(receiver), script);
+    scripted?;
+    outcome?;
+
+    expect(saves.load(Ordering::SeqCst) == 2, "hotkey save dispatched")?;
+    expect(
+        service.status_now().phase == RecorderPhase::Idle,
+        "orderly shutdown",
+    )?;
+    expect(!root.join("clips").exists(), "no media written")?;
+    std::fs::remove_dir_all(&root)?;
+    println!("self-test: PASS");
+    Ok(())
+}

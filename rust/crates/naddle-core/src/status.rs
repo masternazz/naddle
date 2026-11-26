@@ -7,6 +7,8 @@ pub enum RecorderPhase {
     Idle,
     WaitingForGame,
     Buffering,
+    /// Paused by the user. The buffer keeps what it already holds.
+    Paused,
     Saving,
     PrivacyMasking,
     StoragePaused,
