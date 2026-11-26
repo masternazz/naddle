@@ -147,10 +147,12 @@ pub fn get_settings() -> Outcome<V3Config> {
 
 #[tauri::command]
 pub async fn save_settings(mut config: V3Config) -> Outcome<()> {
-    for list in [&mut config.defaults.excluded_executables] {
-        list.retain(|name| !name.trim().is_empty());
-        list.iter_mut().for_each(|name| *name = name.trim().into());
-    }
+    // The text box gives one entry per line, blank lines included.
+    let excluded = &mut config.defaults.excluded_executables;
+    excluded.retain(|name| !name.trim().is_empty());
+    excluded
+        .iter_mut()
+        .for_each(|name| *name = name.trim().into());
     let path = data_dir().map_err(text)?.join("config.json");
     LocalStore::save_atomic(&path, &config).map_err(text)?;
     // A recorder that is not running reads the file when it starts.
