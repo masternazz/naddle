@@ -157,6 +157,28 @@ pub struct Converter {
     processor: ID3D11VideoProcessor,
     width: u32,
     height: u32,
+    /// Where the picture lands: whole, undistorted and centred.
+    area: RECT,
+}
+
+/// The largest centred rectangle of the output with the input's shape.
+fn fit(input: (u32, u32), output: (u32, u32)) -> RECT {
+    let (iw, ih) = (u64::from(input.0.max(1)), u64::from(input.1.max(1)));
+    let (ow, oh) = (u64::from(output.0), u64::from(output.1));
+    let (width, height) = if iw * oh >= ih * ow {
+        (ow, ow * ih / iw)
+    } else {
+        (oh * iw / ih, oh)
+    };
+    // NV12 colour covers pairs of pixels, so the edges stay even.
+    let left = (((ow - width) / 2) & !1) as i32;
+    let top = (((oh - height) / 2) & !1) as i32;
+    RECT {
+        left,
+        top,
+        right: left + width as i32,
+        bottom: top + height as i32,
+    }
 }
 
 impl Converter {
@@ -192,6 +214,17 @@ impl Converter {
                 _bitfield: (1 << 2) | (1 << 4),
             };
             context.VideoProcessorSetOutputColorSpace(&processor, &colour);
+            let black = D3D11_VIDEO_COLOR {
+                Anonymous: D3D11_VIDEO_COLOR_0 {
+                    RGBA: D3D11_VIDEO_COLOR_RGBA {
+                        R: 0.0,
+                        G: 0.0,
+                        B: 0.0,
+                        A: 1.0,
+                    },
+                },
+            };
+            context.VideoProcessorSetOutputBackgroundColor(&processor, false, &black);
             (enumerator, processor)
         };
         Ok(Self {
@@ -202,6 +235,7 @@ impl Converter {
             processor,
             width: output.0,
             height: output.1,
+            area: fit(input, output),
         })
     }
 
@@ -237,14 +271,12 @@ impl Converter {
                 Some(&mut output),
             )?;
             let output = output.ok_or_else(|| CapabilityError("no output view".into()))?;
-            let area = RECT {
-                left: 0,
-                top: 0,
-                right: self.width as i32,
-                bottom: self.height as i32,
-            };
-            self.context
-                .VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&area));
+            self.context.VideoProcessorSetStreamDestRect(
+                &self.processor,
+                0,
+                true,
+                Some(&self.area),
+            );
             let mut streams = [D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
                 pInputSurface: ManuallyDrop::new(input),
@@ -257,5 +289,21 @@ impl Converter {
             result?;
         }
         Ok(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+
+    #[test]
+    fn a_picture_of_another_shape_is_fitted_not_stretched() {
+        let area = |input| {
+            let r = fit(input, (1920, 1080));
+            (r.left, r.top, r.right, r.bottom)
+        };
+        assert_eq!(area((3840, 2160)), (0, 0, 1920, 1080));
+        assert_eq!(area((1000, 1000)), (420, 0, 1500, 1080));
+        assert_eq!(area((2000, 500)), (0, 300, 1920, 780));
     }
 }
