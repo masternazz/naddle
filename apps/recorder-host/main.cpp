@@ -617,7 +617,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
 
   // Chooses the settings for this pipeline: the defaults, or a per-game profile when one matches
   // the executable currently in the foreground.
-  [[nodiscard]] naddle::AppSettings settings_for_this_run() {
+  [[nodiscard]] naddle::config::EffectiveSettings settings_for_this_run() {
     const auto configuration = configuration_snapshot();
     const auto inspection = naddle::game::inspect_foreground_application();
     const std::filesystem::path executable =
@@ -629,13 +629,14 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       std::cout << "profile: " << configuration.profiles[*effective.profile_index].name
                 << " (matched " << executable.filename().string() << ")\n";
     }
-    return effective.settings;
+    return effective;
   }
 
   void run_start(const naddle::recorder::RecorderConfiguration& configuration) {
     // Rebuild the recorder so the matching profile's capture settings take effect.
     const auto foreground = naddle::game::inspect_foreground_application();
-    const naddle::AppSettings settings = settings_for_this_run();
+    const auto effective = settings_for_this_run();
+    const naddle::AppSettings& settings = effective.settings;
     const auto policy = naddle::game::decide_capture_policy(settings, foreground.application,
                                                               std::nullopt);
     const auto target = resolve_capture_target(settings, foreground);
@@ -654,6 +655,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     const bool ok = recorder_->start();
     std::scoped_lock lock(state_mutex_);
     if (ok) {
+      applied_profile_ = {.initialized = true, .profile_index = effective.profile_index};
       if (settings.capture_mode == naddle::CaptureMode::automatic_game &&
           foreground.application.has_value()) {
         active_capture_target_ = naddle::game::ActiveCaptureTarget{
@@ -994,11 +996,16 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
         continue;
       }
 
+      naddle::game::AppliedProfileState applied;
+      {
+        std::scoped_lock lock(state_mutex_);
+        applied = applied_profile_;
+      }
       const auto decision = naddle::game::decide_profile_switch({
           .fallback_settings = configuration.settings,
           .profiles = configuration.profiles,
           .foreground_executable = ready->executable_path,
-          .applied = applied_profile_,
+          .applied = applied,
           .now = now,
       });
       if (decision.action != naddle::game::ProfileSwitchAction::apply_profile &&
@@ -1015,12 +1022,16 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
       log(naddle::LogLevel::info, "Switching capture profile",
           {{"profile", label}, {"executable", ready->executable_path.filename().string()}});
 
-      applied_profile_ = {.initialized = true, .profile_index = decision.profile_index};
-      // A restart is how capture settings change; the coordinator sequences stop then start.
       {
         std::scoped_lock lock(state_mutex_);
-        static_cast<void>(dispatcher_.dispatch(naddle::service::make_stop_buffering(next_id())));
-        static_cast<void>(dispatcher_.dispatch(naddle::service::make_start_buffering(next_id())));
+        applied_profile_ = {.initialized = true, .profile_index = decision.profile_index};
+      }
+      // A restart is how capture settings change. A new revision lets the coordinator sequence it:
+      // a start sent directly after a stop is rejected while the pipeline is still stopping.
+      {
+        std::scoped_lock lock(state_mutex_);
+        static_cast<void>(dispatcher_.dispatch(
+            naddle::service::make_apply_settings(next_id(), next_settings_revision_++)));
       }
     }
   }
