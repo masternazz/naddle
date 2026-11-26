@@ -144,3 +144,16 @@ fn switching_to_a_display_starts_without_waiting_for_a_game() {
     assert_eq!(host.reload(1), ReplyCode::Ok);
     assert_eq!(rig.calls(), ["start paused=false"]);
 }
+
+#[test]
+fn clips_are_filed_under_the_game() {
+    let rig = rig("folders");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    assert_eq!(host.save_replay(30), ReplyCode::Ok);
+    assert_eq!(host.save_replay(30), ReplyCode::Ok);
+    let folder = rig.dir.join("clips").join("game");
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
+    assert!(rig.files()[0].starts_with("game 2"), "{:?}", rig.files());
+}

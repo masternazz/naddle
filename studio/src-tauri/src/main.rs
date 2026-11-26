@@ -1,0 +1,25 @@
+// Release builds open no console window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            commands::get_status,
+            commands::start_recorder,
+            commands::save_replay,
+            commands::set_paused,
+            commands::get_settings,
+            commands::save_settings,
+            commands::list_displays,
+            commands::list_clips,
+            commands::set_favorite,
+            commands::trash_clip,
+            commands::restore_clip,
+            commands::reveal_clip,
+            commands::trim_clip,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Naddle Studio could not start");
+}

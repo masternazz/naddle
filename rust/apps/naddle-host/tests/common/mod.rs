@@ -54,6 +54,10 @@ impl CapturePort for FakeCapture {
         self.0.lock().unwrap().masked
     }
 
+    fn buffered_seconds(&self) -> u32 {
+        500
+    }
+
     fn is_alive(&self) -> bool {
         self.0.lock().unwrap().alive
     }
@@ -120,14 +124,20 @@ impl Rig {
         std::mem::take(&mut self.capture.lock().unwrap().calls)
     }
 
+    /// Every file under the clip folder, by name.
     pub fn files(&self) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(self.dir.join("clips"))
-            .map(|entries| {
-                entries
-                    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        fn walk(folder: &Path, names: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).into_iter().flatten() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, names);
+                } else {
+                    names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                }
+            }
+        }
+        let mut names = Vec::new();
+        walk(&self.dir.join("clips"), &mut names);
         names.sort();
         names
     }

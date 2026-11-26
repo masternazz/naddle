@@ -8,7 +8,6 @@ use naddle_core::{
 };
 use naddle_ipc::ReplyCode;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug)]
 pub struct CaptureStart {
@@ -28,6 +27,8 @@ pub trait CapturePort: Send {
     fn set_focus_privacy(&mut self, policy: FocusPrivacy);
     /// True while privacy is masking or pausing because the game is not in front.
     fn is_masked(&self) -> bool;
+    /// Whole seconds of replay held.
+    fn buffered_seconds(&self) -> u32;
     /// False once the target closed or the device was lost.
     fn is_alive(&self) -> bool;
     /// Writes the clip to `partial`, then renames it to `finished`.
@@ -60,6 +61,27 @@ pub struct HostLifecycle {
     recovered: bool,
     /// A problem that does not stop the buffer, such as a failed save.
     notice: Option<String>,
+}
+
+/// The folder a clip belongs in: the game's program name, or what kind of source was recorded.
+fn clip_group(mode: &CaptureMode, game: Option<&GameWindow>) -> String {
+    let name = match (mode, game) {
+        (CaptureMode::AutoGame, Some(game)) => game
+            .executable
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        (CaptureMode::Display(_), _) => "Desktop".into(),
+        _ => "Window".into(),
+    };
+    let safe: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .collect();
+    match safe.trim() {
+        "" => "Game".into(),
+        safe => safe.into(),
+    }
 }
 
 /// Settings the running pipeline can pick up without losing its buffer are blanked out.
@@ -309,6 +331,10 @@ impl HostLifecycle {
         };
         HostStatus {
             phase,
+            buffered_seconds: match self.state {
+                State::Running => self.capture.buffered_seconds().min(settings.replay_seconds),
+                _ => 0,
+            },
             capture_mode: match settings.capture {
                 CaptureMode::AutoGame => CaptureKind::AutoGame,
                 CaptureMode::Window(_) => CaptureKind::Window,
@@ -345,17 +371,18 @@ impl HostLifecycle {
         ReplyCode::Rejected
     }
 
+    /// `<clips>/<game>/<game> <date time>.mp4`, with the partial file beside it.
     fn next_clip_paths(&self) -> (PathBuf, PathBuf) {
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis());
-        (0u32..)
+        let game = clip_group(&self.config.defaults.capture, self.game.as_ref());
+        let folder = self.config.clip_root.join(&game);
+        let stem = format!("{game} {}", naddle_windows::local_timestamp());
+        (1u32..)
             .map(|n| {
-                let name = format!("naddle-{millis}-{n}.mp4");
-                (
-                    self.config.clip_root.join(format!("{name}.partial")),
-                    self.config.clip_root.join(name),
-                )
+                let name = match n {
+                    1 => format!("{stem}.mp4"),
+                    n => format!("{stem} ({n}).mp4"),
+                };
+                (folder.join(format!("{name}.partial")), folder.join(name))
             })
             .find(|(partial, finished)| !partial.exists() && !finished.exists())
             .expect("an unused clip name exists")

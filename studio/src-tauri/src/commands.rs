@@ -1,0 +1,264 @@
+//! Everything the page can ask for. It has no other access to the computer.
+
+use naddle_core::{
+    ClipFile, Favorites, LocalStore, StoreError, V3Config, clip_inside, clip_key, restore, scan,
+    trash, unused_path,
+};
+use naddle_ipc::{HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token};
+use naddle_windows::capture;
+use serde::Serialize;
+use std::io::ErrorKind;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+use tauri::{AppHandle, Manager};
+
+type Outcome<T> = Result<T, String>;
+
+fn text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+fn default_clip_root() -> Outcome<PathBuf> {
+    let profile = std::env::var_os("USERPROFILE").ok_or("USERPROFILE is not set")?;
+    Ok(PathBuf::from(profile).join(r"Videos\Naddle\clips"))
+}
+
+fn load_config() -> Outcome<V3Config> {
+    match LocalStore::load(&data_dir().map_err(text)?.join("config.json")) {
+        Ok(config) => Ok(config),
+        Err(StoreError::Io(error)) if error.kind() == ErrorKind::NotFound => {
+            Ok(V3Config::new(default_clip_root()?))
+        }
+        Err(error) => Err(text(error)),
+    }
+}
+
+fn favorites_path() -> Outcome<PathBuf> {
+    Ok(data_dir().map_err(text)?.join("favorites.json"))
+}
+
+fn load_favorites() -> Outcome<Favorites> {
+    match LocalStore::load(&favorites_path()?) {
+        Ok(favorites) => Ok(favorites),
+        Err(StoreError::Io(error)) if error.kind() == ErrorKind::NotFound => {
+            Ok(Favorites::default())
+        }
+        // A damaged list has been set aside; the clips themselves are unaffected.
+        Err(StoreError::Corrupt { .. }) => Ok(Favorites::default()),
+        Err(error) => Err(text(error)),
+    }
+}
+
+async fn ask(command: HostCommand, timeout: Duration) -> Outcome<Reply> {
+    let token =
+        load_or_create_token(&data_dir().map_err(text)?.join("host.token")).map_err(text)?;
+    let pipe = naddle_ipc::user_pipe_name().map_err(text)?;
+    PipeClient::new(&pipe, &token, timeout)
+        .request(command)
+        .await
+        .map_err(text)
+}
+
+/// Sends a command and turns a refusal into the recorder's own explanation.
+async fn command(command: HostCommand, timeout: Duration, refused: &str) -> Outcome<()> {
+    let reply = ask(command, timeout).await?;
+    if reply.code == ReplyCode::Ok {
+        return Ok(());
+    }
+    let detail = ask(HostCommand::GetStatus, Duration::from_secs(2))
+        .await
+        .ok()
+        .and_then(|reply| reply.status)
+        .and_then(|status| status.detail);
+    Err(detail.unwrap_or_else(|| refused.into()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    status: Option<naddle_core::HostStatus>,
+    replay_seconds: u32,
+}
+
+#[tauri::command]
+pub async fn get_status(app: AppHandle) -> Outcome<Snapshot> {
+    let config = load_config()?;
+    // Clips may be played from the clip folder and nowhere else.
+    app.asset_protocol_scope()
+        .allow_directory(&config.clip_root, true)
+        .map_err(text)?;
+    let status = ask(HostCommand::GetStatus, Duration::from_millis(600))
+        .await
+        .ok()
+        .and_then(|reply| reply.status);
+    let replay_seconds = status
+        .as_ref()
+        .and_then(|status| status.active_profile.as_ref())
+        .and_then(|name| config.profiles.iter().find(|p| p.name == *name))
+        .and_then(|profile| profile.overrides.replay_seconds)
+        .unwrap_or(config.defaults.replay_seconds);
+    Ok(Snapshot {
+        status,
+        replay_seconds,
+    })
+}
+
+#[tauri::command]
+pub fn start_recorder() -> Outcome<()> {
+    // CREATE_NO_WINDOW: the recorder lives in the tray.
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let recorder = std::env::current_exe()
+        .map_err(text)?
+        .with_file_name("naddle-host.exe");
+    Command::new(&recorder)
+        .creation_flags(NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("could not start {}: {error}", recorder.display()))
+}
+
+#[tauri::command]
+pub async fn save_replay(seconds: u32) -> Outcome<()> {
+    // Long clips take a while to write.
+    command(
+        HostCommand::SaveReplay { seconds },
+        Duration::from_secs(60),
+        "there is nothing to save yet",
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn set_paused(paused: bool) -> Outcome<()> {
+    command(
+        HostCommand::SetPaused { paused },
+        Duration::from_secs(15),
+        "the recorder refused",
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn get_settings() -> Outcome<V3Config> {
+    load_config()
+}
+
+#[tauri::command]
+pub async fn save_settings(mut config: V3Config) -> Outcome<()> {
+    for list in [&mut config.defaults.excluded_executables] {
+        list.retain(|name| !name.trim().is_empty());
+        list.iter_mut().for_each(|name| *name = name.trim().into());
+    }
+    let path = data_dir().map_err(text)?.join("config.json");
+    LocalStore::save_atomic(&path, &config).map_err(text)?;
+    // A recorder that is not running reads the file when it starts.
+    let Ok(reply) = ask(HostCommand::GetStatus, Duration::from_millis(600)).await else {
+        return Ok(());
+    };
+    let revision = reply.status.map_or(1, |status| status.revision + 1);
+    command(
+        HostCommand::ReloadConfiguration { revision },
+        Duration::from_secs(20),
+        "saved, but the recorder did not apply the change",
+    )
+    .await
+}
+
+#[derive(Serialize)]
+pub struct Display {
+    id: String,
+    width: u32,
+    height: u32,
+    primary: bool,
+}
+
+#[tauri::command]
+pub fn list_displays() -> Outcome<Vec<Display>> {
+    Ok(capture::displays()
+        .map_err(text)?
+        .into_iter()
+        .map(|d| Display {
+            id: d.id,
+            width: d.width,
+            height: d.height,
+            primary: d.primary,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn list_clips() -> Outcome<Vec<ClipFile>> {
+    scan(&load_config()?.clip_root, &load_favorites()?).map_err(text)
+}
+
+fn checked(path: &Path) -> Outcome<(PathBuf, PathBuf)> {
+    let root = load_config()?.clip_root;
+    let clip = clip_inside(&root, path).map_err(text)?;
+    Ok((root, clip))
+}
+
+#[tauri::command]
+pub fn set_favorite(path: PathBuf, favorite: bool) -> Outcome<()> {
+    let (_, clip) = checked(&path)?;
+    let mut favorites = load_favorites()?;
+    if favorite {
+        favorites.clips.insert(clip_key(&clip));
+    } else {
+        favorites.clips.remove(&clip_key(&clip));
+    }
+    LocalStore::save_atomic(&favorites_path()?, &favorites).map_err(text)
+}
+
+#[tauri::command]
+pub fn trash_clip(path: PathBuf) -> Outcome<()> {
+    let (root, clip) = checked(&path)?;
+    trash(&root, &clip).map(|_| ()).map_err(text)
+}
+
+#[tauri::command]
+pub fn restore_clip(path: PathBuf) -> Outcome<()> {
+    let (root, clip) = checked(&path)?;
+    restore(&root, &clip).map(|_| ()).map_err(text)
+}
+
+#[tauri::command]
+pub fn reveal_clip(path: PathBuf) -> Outcome<()> {
+    let (_, clip) = checked(&path)?;
+    // Explorer wants the switch and the quoted path as one raw argument.
+    Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", clip.display()))
+        .spawn()
+        .map(|_| ())
+        .map_err(text)
+}
+
+#[tauri::command]
+pub async fn trim_clip(path: PathBuf, start: f64, end: f64) -> Outcome<PathBuf> {
+    let (_, clip) = checked(&path)?;
+    if !(start.is_finite() && end.is_finite() && start >= 0.0 && end > start) {
+        return Err("choose a start before the end".into());
+    }
+    let folder = clip.parent().ok_or("the clip has no folder")?.to_path_buf();
+    let stem = clip.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let name = format!("{} trimmed", stem.unwrap_or_default());
+    let target = unused_path(&folder, &name, "mp4");
+    let written = target.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        naddle_windows::trim_clip(
+            &clip,
+            &written,
+            Duration::from_secs_f64(start),
+            Duration::from_secs_f64(end),
+        )
+        .map_err(|error| {
+            // A half-written copy is of no use; the original is untouched.
+            let _ = std::fs::remove_file(&written);
+            text(error)
+        })
+    })
+    .await
+    .map_err(text)??;
+    Ok(target)
+}

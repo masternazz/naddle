@@ -42,6 +42,8 @@ pub struct StorageHealth {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostStatus {
     pub phase: RecorderPhase,
+    /// How much replay a save could return right now.
+    pub buffered_seconds: u32,
     pub capture_mode: CaptureKind,
     pub active_profile: Option<String>,
     pub storage: StorageHealth,

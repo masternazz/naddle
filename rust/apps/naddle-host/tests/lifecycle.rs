@@ -55,7 +55,7 @@ fn reload_restarts_only_when_capture_settings_change() {
     );
     assert_eq!(host.status().revision, 1);
 
-    rig.settings.0.lock().unwrap().defaults.replay_seconds = 120;
+    rig.settings.0.lock().unwrap().defaults.replay_seconds = 90;
     assert_eq!(host.reload(2), ReplyCode::Ok);
     assert_eq!(rig.calls(), ["stop", "start paused=false"]);
 }

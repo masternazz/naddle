@@ -12,7 +12,7 @@ use std::time::Duration;
 const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor encoder
-       naddle-doctor record [--cpu] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
+       naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
     let displays = capture::displays()?;
@@ -72,12 +72,12 @@ fn encoder_report() -> Result<(), CapabilityError> {
 
 /// Records the primary display, the default output and the default microphone. The file is
 /// deleted afterwards unless a path to keep it was given.
-fn record_report(seconds: &str, keep: Option<&str>, cpu: bool) -> Result<(), CapabilityError> {
+fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), CapabilityError> {
     let seconds: u64 = seconds
         .parse()
         .ok()
-        .filter(|s| (1..=120).contains(s))
-        .ok_or_else(|| CapabilityError("seconds must be 1 to 120".into()))?;
+        .filter(|s| (1..=900).contains(s))
+        .ok_or_else(|| CapabilityError("seconds must be 1 to 900".into()))?;
     let path = keep.map_or_else(
         || std::env::temp_dir().join(format!("naddle-doctor-{}.mp4", std::process::id())),
         PathBuf::from,
@@ -95,10 +95,16 @@ fn record_report(seconds: &str, keep: Option<&str>, cpu: bool) -> Result<(), Cap
         source: display.source(),
         frames_per_second: 60,
         bits_per_second: 20_000_000,
-        retention: Duration::from_secs(seconds),
+        // Longer runs keep the last two minutes, so memory use should level off.
+        retention: Duration::from_secs(seconds.min(120)),
         routes: vec![AudioRoute::System, AudioRoute::Microphone],
         start_paused: false,
-        force_cpu: cpu,
+        force_cpu: on == "--cpu",
+        adapter_vendor: match on {
+            "--amd" => Some(0x1002),
+            "--nvidia" => Some(0x10de),
+            _ => None,
+        },
         focus_privacy: None,
     })?;
     let started = recorder.started.clone();
@@ -113,7 +119,7 @@ fn record_report(seconds: &str, keep: Option<&str>, cpu: bool) -> Result<(), Cap
     if let Some(failure) = recorder.failure() {
         return Err(CapabilityError(failure));
     }
-    let saved = recorder.save(Duration::from_secs(seconds), &path);
+    let saved = recorder.save(Duration::from_secs(seconds.min(120)), &path);
     drop(recorder);
     let size = std::fs::metadata(&path).map_or(0, |file| file.len());
     if keep.is_none() {
@@ -128,24 +134,27 @@ fn record_report(seconds: &str, keep: Option<&str>, cpu: bool) -> Result<(), Cap
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let mut arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let cpu = arguments.starts_with(&["record", "--cpu"]);
-    if cpu {
-        arguments.remove(1);
-    }
+    let on = match arguments[..] {
+        ["record", choice @ ("--cpu" | "--amd" | "--nvidia"), ..] => {
+            arguments.remove(1);
+            choice
+        }
+        _ => "",
+    };
     // Anything unrecognised prints usage and touches nothing.
     let outcome = match arguments[..] {
         ["capture"] => capture_report(false),
         ["capture", "--probe-first-display"] => capture_report(true),
         ["audio", "--list"] => audio_report(),
         ["encoder"] => encoder_report(),
-        ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None, cpu),
+        ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None, on),
         [
             "record",
             "--capture-screen-and-audio",
             seconds,
             "--keep",
             path,
-        ] => record_report(seconds, Some(path), cpu),
+        ] => record_report(seconds, Some(path), on),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

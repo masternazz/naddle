@@ -53,6 +53,7 @@ impl CapturePort for WindowsCapture {
             retention,
             routes,
             force_cpu: settings.encoder == EncoderChoice::Cpu,
+            adapter_vendor: None,
             start_paused: plan.paused,
         })
         .map_err(|error| error.to_string())?;
@@ -83,6 +84,10 @@ impl CapturePort for WindowsCapture {
 
     fn is_masked(&self) -> bool {
         self.recorder.as_ref().is_some_and(Recorder::is_masked)
+    }
+
+    fn buffered_seconds(&self) -> u32 {
+        self.recorder.as_ref().map_or(0, Recorder::buffered_seconds)
     }
 
     fn is_alive(&self) -> bool {

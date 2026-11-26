@@ -4,6 +4,7 @@ mod auto_game;
 mod catalog;
 mod config;
 mod error;
+mod library;
 mod privacy;
 mod profile;
 mod replay;
@@ -15,11 +16,14 @@ pub use auto_game::{GameWindow, Settle, has_profile, is_game};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
 pub use config::{CaptureMode, EncoderChoice, FocusPrivacy, RecorderSettings, V3Config};
 pub use error::StoreError;
+pub use library::{ClipFile, Favorites, clip_inside, clip_key, restore, scan, trash, unused_path};
 pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, VideoOutput};
 pub use profile::{
     EffectiveProfile, ExecutableIdentity, GameProfile, Matcher, Overrides, resolve_profile,
 };
-pub use replay::{AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame, continuous_audio};
+pub use replay::{
+    AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame, continuous_audio, mix_pcm,
+};
 pub use status::{AudioRoute, CaptureKind, HostStatus, RecorderPhase, StorageHealth};
 pub use storage::{Document, LocalStore};
 pub use storage_policy::{StorageDecision, decide_storage};

@@ -1,0 +1,64 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import { api } from "./lib/host";
+import { canSave, clock, size } from "./lib/format";
+import { filterClips } from "./pages/Library";
+import { Replay } from "./pages/Replay";
+
+afterEach(cleanup);
+const run = async () => true;
+
+describe("replay screen", () => {
+  it("does not offer a save while the recorder is not running", () => {
+    render(<Replay snapshot={{ status: null, replaySeconds: 30 }} clips={[]} run={run} open={() => {}} />);
+    expect(screen.getByRole("heading", { name: "Recorder is not running" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save replay" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Start recorder" })).toBeTruthy();
+  });
+
+  it("disables saving when paused for disk space and says why", async () => {
+    const { status } = await api.status();
+    render(
+      <Replay snapshot={{ status: { ...status!, phase: "StoragePaused" }, replaySeconds: 60 }} clips={[]} run={run}
+        open={() => {}} />,
+    );
+    expect(screen.getByRole("button", { name: "Save replay" })).toHaveProperty("disabled", true);
+    expect(screen.getByText(/No clips are deleted/)).toBeTruthy();
+  });
+
+  it("never offers a clip longer than the buffer", async () => {
+    const { status } = await api.status();
+    render(<Replay snapshot={{ status, replaySeconds: 45 }} clips={[]} run={run} open={() => {}} />);
+    const lengths = screen.getAllByRole("radio").map((r) => r.closest("label")!.textContent);
+    expect(lengths).toEqual(["0:15", "0:30", "0:45"]);
+  });
+
+  it("saves the chosen length", async () => {
+    const save = vi.spyOn(api, "saveReplay");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("radio", { name: "1:00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save replay" }));
+    await screen.findByText("Saved the last 1:00.");
+    expect(save).toHaveBeenCalledWith(60);
+  });
+});
+
+describe("rules", () => {
+  it("allows saving only when something is buffered", () => {
+    expect(canSave("Buffering") && canSave("Paused") && canSave("PrivacyMasking")).toBe(true);
+    expect(canSave("WaitingForGame") || canSave("Faulted") || canSave("StoragePaused")).toBe(false);
+  });
+
+  it("formats times and sizes", () => {
+    expect(clock(75)).toBe("1:15");
+    expect(size(3 * 1024 ** 3)).toBe("3.0 GB");
+  });
+
+  it("keeps trashed clips out of every shelf but the trash", async () => {
+    const clips = (await api.clips()).map((c, i) => ({ ...c, trashed: i === 0 }));
+    expect(filterClips(clips, "All", "", "")).toHaveLength(clips.length - 1);
+    expect(filterClips(clips, "Trash", "", "")).toEqual([clips[0]]);
+    expect(filterClips(clips, "All", "Rocket League", "rocket")).toHaveLength(1);
+  });
+});

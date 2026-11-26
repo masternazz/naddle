@@ -1,0 +1,21 @@
+[package]
+name = "naddle-studio"
+version = "0.3.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "naddle-studio"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+naddle-core = { path = "../../rust/crates/naddle-core" }
+naddle-ipc = { path = "../../rust/crates/naddle-ipc" }
+naddle-windows = { path = "../../rust/crates/naddle-windows" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = ["protocol-asset"] }
+
+[workspace]

@@ -1,0 +1,84 @@
+// Mirrors the Rust types. Rust enums arrive as a string, or as { Variant: value }.
+
+export type Phase =
+  | "Idle"
+  | "WaitingForGame"
+  | "Buffering"
+  | "Paused"
+  | "Saving"
+  | "PrivacyMasking"
+  | "StoragePaused"
+  | "Faulted";
+
+export type AudioRoute = "Game" | "Microphone" | "VoiceChat" | "Music" | "System";
+
+export interface HostStatus {
+  phase: Phase;
+  buffered_seconds: number;
+  capture_mode: "AutoGame" | "Window" | "Display";
+  active_profile: string | null;
+  storage: { free_bytes: number | null; reserve_bytes: number };
+  audio_routes: AudioRoute[];
+  revision: number;
+  detail: string | null;
+}
+
+/** `status` is null while the recorder is not running. */
+export interface Snapshot {
+  status: HostStatus | null;
+  replaySeconds: number;
+}
+
+export type CaptureMode = "AutoGame" | { Display: string } | { Window: string };
+export type FocusPrivacy = "MaskVideoKeepMic" | "PauseCapture" | "Continue";
+
+export interface Settings {
+  replay_seconds: number;
+  frames_per_second: number;
+  bitrate_bits_per_second: number;
+  encoder: "PreferHardware" | "Cpu";
+  capture: CaptureMode;
+  focus_privacy: FocusPrivacy;
+  reserve_bytes: number;
+  microphone: boolean;
+  system_audio: boolean;
+  excluded_executables: string[];
+}
+
+export interface Overrides {
+  replay_seconds: number | null;
+  frames_per_second: number | null;
+  bitrate_bits_per_second: number | null;
+  microphone: boolean | null;
+  system_audio: boolean | null;
+}
+
+export interface Profile {
+  name: string;
+  matcher: { FileName: string } | { ExactPath: string };
+  overrides: Overrides;
+}
+
+export interface Config {
+  schema_version: number;
+  clip_root: string;
+  defaults: Settings;
+  profiles: Profile[];
+}
+
+export interface Display {
+  id: string;
+  width: number;
+  height: number;
+  primary: boolean;
+}
+
+export interface Clip {
+  path: string;
+  name: string;
+  game: string;
+  bytes: number;
+  modifiedMs: number;
+  favorite: boolean;
+  trashed: boolean;
+}

@@ -27,6 +27,10 @@ impl CapturePort for Dry {
         false
     }
 
+    fn buffered_seconds(&self) -> u32 {
+        0
+    }
+
     fn is_alive(&self) -> bool {
         true
     }

@@ -1,0 +1,113 @@
+import { useState } from "react";
+import type { Page, Run } from "../App";
+import { api } from "../lib/host";
+import type { Clip, Snapshot } from "../lib/contracts";
+import { ago, canSave, clock, PHASES, size } from "../lib/format";
+
+const LENGTHS = [15, 30, 60, 120, 300];
+
+interface Props {
+  snapshot: Snapshot;
+  clips: Clip[];
+  run: Run;
+  open: (page: Page) => void;
+}
+
+export function Replay({ snapshot, clips, run, open }: Props) {
+  const { status, replaySeconds } = snapshot;
+  const phase = PHASES[status?.phase ?? "Offline"];
+  const lengths = LENGTHS.filter((s) => s < replaySeconds).concat(replaySeconds);
+  const [chosen, setChosen] = useState(30);
+  const length = Math.min(chosen, replaySeconds);
+  const recent = clips.filter((clip) => !clip.trashed).slice(0, 4);
+  const paused = status?.phase === "Paused";
+  const held = status?.buffered_seconds ?? 0;
+  const share = (seconds: number) => `${(100 * Math.min(seconds, replaySeconds)) / replaySeconds}%`;
+
+  return (
+    <div className="replay">
+      <section className={`deck ${phase.tone}`} aria-labelledby="state-title">
+        <h1 id="state-title">{phase.title}</h1>
+        <p>{status?.detail ?? phase.help}</p>
+        {status?.active_profile && <p className="note">Profile: {status.active_profile}</p>}
+
+        {/* The tape: the whole buffer, with the part a save would take marked. */}
+        <div className="tape" role="img"
+          aria-label={`${clock(held)} of ${clock(replaySeconds)} buffered; a save takes the last ${clock(Math.min(length, held))}`}>
+          <div className="held" style={{ width: share(held) }} />
+          {held > 0 && <div className="take" style={{ width: share(Math.min(length, held)) }} />}
+        </div>
+        <div className="scale" aria-hidden="true">
+          <span>-{clock(replaySeconds)}</span>
+          <span>-{clock(replaySeconds / 2)}</span>
+          <span>now</span>
+        </div>
+
+        <fieldset className="lengths">
+          <legend>Clip length</legend>
+          {lengths.map((seconds) => (
+            <label key={seconds}>
+              <input type="radio" name="length" checked={length === seconds} onChange={() => setChosen(seconds)} />
+              <span>{clock(seconds)}</span>
+            </label>
+          ))}
+        </fieldset>
+
+        <div className="actions">
+          {status ? (
+            <>
+              <button
+                className="primary"
+                disabled={!canSave(status.phase)}
+                onClick={() => run(() => api.saveReplay(length), `Saved the last ${clock(length)}.`)}
+              >
+                Save replay
+              </button>
+              <button onClick={() => run(() => api.setPaused(!paused && status.phase !== "Faulted"))}>
+                {paused ? "Resume capture" : status.phase === "Faulted" ? "Try again" : "Pause capture"}
+              </button>
+            </>
+          ) : (
+            <button className="primary" onClick={() => run(() => api.startRecorder())}>
+              Start recorder
+            </button>
+          )}
+        </div>
+        {status && <p className="note" aria-live="off">{clock(held)} of {clock(replaySeconds)} buffered.</p>}
+        <p className="note">Ctrl+Shift+F8, F9 and F10 save 30, 60 and 120 seconds from inside a game.</p>
+      </section>
+
+      <aside>
+        <section aria-labelledby="recent-title">
+          <h2 id="recent-title">Recent clips</h2>
+          {recent.length === 0 && <p className="note">Saved replays appear here.</p>}
+          <ul className="recent">
+            {recent.map((clip) => (
+              <li key={clip.path}>
+                <button onClick={() => open("Library")}>
+                  <strong>{clip.name}</strong>
+                  <span>
+                    {ago(clip.modifiedMs)} · {size(clip.bytes)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+        {status && (
+          <section aria-labelledby="health-title">
+            <h2 id="health-title">Health</h2>
+            <dl>
+              <dt>Source</dt>
+              <dd>{status.capture_mode === "AutoGame" ? "Auto Game" : status.capture_mode}</dd>
+              <dt>Sound</dt>
+              <dd>{status.audio_routes.join(", ") || "None"}</dd>
+              <dt>Free space</dt>
+              <dd>{status.storage.free_bytes === null ? "Unknown" : size(status.storage.free_bytes)}</dd>
+            </dl>
+          </section>
+        )}
+      </aside>
+    </div>
+  );
+}

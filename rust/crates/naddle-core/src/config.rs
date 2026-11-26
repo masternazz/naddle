@@ -42,7 +42,8 @@ pub struct RecorderSettings {
 impl Default for RecorderSettings {
     fn default() -> Self {
         Self {
-            replay_seconds: 30,
+            // Long enough for every default hotkey.
+            replay_seconds: 120,
             frames_per_second: 60,
             bitrate_bits_per_second: 20_000_000,
             encoder: EncoderChoice::PreferHardware,

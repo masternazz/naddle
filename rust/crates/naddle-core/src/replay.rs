@@ -61,6 +61,14 @@ impl ReplayBuffer {
         }
     }
 
+    /// The length of video held.
+    pub fn span(&self) -> Duration {
+        match (self.video.front(), self.video.back()) {
+            (Some(first), Some(last)) => last.start + last.duration - first.start,
+            _ => Duration::ZERO,
+        }
+    }
+
     /// The buffer always begins on a keyframe; frames before the first one are ignored.
     pub fn push_video(&mut self, frame: VideoFrame) -> Result<(), ReplayError> {
         if self
@@ -163,4 +171,20 @@ pub fn continuous_audio(
         pcm.extend_from_slice(&packet.data);
     }
     pcm
+}
+
+/// Adds 16-bit tracks into one, clamping instead of wrapping when loud sounds overlap.
+pub fn mix_pcm(tracks: &[Vec<u8>]) -> Vec<u8> {
+    let length = tracks.iter().map(Vec::len).max().unwrap_or(0) / 2 * 2;
+    let mut mixed = Vec::with_capacity(length);
+    for at in (0..length).step_by(2) {
+        let sum: i32 = tracks
+            .iter()
+            .filter_map(|track| track.get(at..at + 2))
+            .map(|pair| i32::from(i16::from_le_bytes([pair[0], pair[1]])))
+            .sum();
+        let sample = sum.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
+        mixed.extend_from_slice(&sample.to_le_bytes());
+    }
+    mixed
 }

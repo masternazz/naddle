@@ -2,7 +2,7 @@
 
 use crate::CapabilityError;
 use crate::encoder::{
-    EncodedFrame, VideoFormat, encoded_frame, sequence_header, ticks, video_type,
+    EncodedFrame, VideoFormat, encoded_frame, sequence_header, ticks, tune, video_type,
 };
 use crate::nv12;
 use crate::video::create_staging;
@@ -12,8 +12,6 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Variant::VARIANT;
-use windows::core::Interface;
 
 pub(crate) struct SoftwareEncoder {
     transform: IMFTransform,
@@ -41,11 +39,7 @@ impl SoftwareEncoder {
         // SAFETY: standard synchronous transform set-up.
         let transform: IMFTransform = unsafe {
             let transform: IMFTransform = activate.ActivateObject()?;
-            if let Ok(codec) = transform.cast::<ICodecAPI>() {
-                let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
-                let two_seconds = VARIANT::from(format.frames_per_second * 2);
-                let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &two_seconds);
-            }
+            tune(&transform, &format);
             transform.SetOutputType(0, &video_type(&MFVideoFormat_H264, &format)?, 0)?;
             transform.SetInputType(0, &video_type(&MFVideoFormat_NV12, &format)?, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;

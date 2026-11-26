@@ -47,6 +47,13 @@ fn frames_must_move_forward_in_time() {
 }
 
 #[test]
+fn span_grows_with_capture_and_levels_off_at_the_retention() {
+    assert_eq!(ReplayBuffer::new(ms(5_000), 2).span(), ms(0));
+    assert_eq!(filled(2_000).span(), ms(2_000));
+    assert!(filled(60_000).span() <= ms(6_000));
+}
+
+#[test]
 fn nothing_is_kept_before_the_first_keyframe() {
     let mut replay = ReplayBuffer::new(ms(5_000), 2);
     replay.push_video(frame(500)).unwrap();
@@ -129,4 +136,16 @@ fn gaps_become_silence_at_the_right_place() {
     assert!(pcm[40..100].iter().all(|&b| b == 0), "the real gap");
     assert!(pcm[100..].iter().all(|&b| b == 7));
     assert!(continuous_audio(&packets, AudioRoute::System, ms(0), 1_000, 1).is_empty());
+}
+
+#[test]
+fn mixing_adds_samples_clamps_and_keeps_the_longer_tail() {
+    let pcm =
+        |samples: &[i16]| -> Vec<u8> { samples.iter().flat_map(|s| s.to_le_bytes()).collect() };
+    let mixed = naddle_core::mix_pcm(&[
+        pcm(&[100, 30_000, -30_000]),
+        pcm(&[-40, 30_000, -30_000, 7]),
+    ]);
+    assert_eq!(mixed, pcm(&[60, i16::MAX, i16::MIN, 7]));
+    assert!(naddle_core::mix_pcm(&[]).is_empty());
 }

@@ -1,0 +1,48 @@
+import type { Phase } from "./contracts";
+
+export function clock(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+export function size(bytes: number): string {
+  return bytes >= 1024 ** 3
+    ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
+    : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+}
+
+export function ago(ms: number, now = Date.now()): string {
+  const minutes = Math.floor((now - ms) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+/** What each state means and what the user can do about it. */
+export const PHASES: Record<Phase | "Offline", { title: string; help: string; tone: "ready" | "hold" | "fault" }> = {
+  Offline: { title: "Recorder is not running", help: "Start it to keep a replay buffer.", tone: "fault" },
+  Idle: { title: "Recorder is idle", help: "Nothing is being captured.", tone: "hold" },
+  WaitingForGame: {
+    title: "Waiting for a game",
+    help: "Open a full-screen game, or add a profile for a windowed one.",
+    tone: "hold",
+  },
+  Buffering: { title: "Replay is ready", help: "The last moments are being kept.", tone: "ready" },
+  Paused: { title: "Paused", help: "Nothing new is captured. What is buffered can still be saved.", tone: "hold" },
+  Saving: { title: "Saving", help: "Writing the clip.", tone: "ready" },
+  PrivacyMasking: {
+    title: "Privacy is on",
+    help: "The game is not in front, so other apps are kept out of the replay.",
+    tone: "hold",
+  },
+  StoragePaused: {
+    title: "Paused for disk space",
+    help: "Free some space. No clips are deleted for you.",
+    tone: "fault",
+  },
+  Faulted: { title: "Recorder needs attention", help: "Resume to try again.", tone: "fault" },
+};
+
+export const canSave = (phase: Phase) => ["Buffering", "Paused", "Saving", "PrivacyMasking"].includes(phase);

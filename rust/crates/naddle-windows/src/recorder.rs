@@ -8,13 +8,13 @@ use crate::media_foundation::MediaFoundation;
 use crate::mp4::{BLOCK_BYTES, SAMPLE_RATE, write_mp4};
 use crate::screen::{ScreenSource, SourceHandle};
 use crate::software::SoftwareEncoder;
-use crate::video::{Converter, create_black, create_device, create_texture};
+use crate::video::{Converter, create_black, create_device, create_device_on, create_texture};
 use naddle_core::{
     AudioPacket, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
     VideoFrame,
 };
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -31,6 +31,8 @@ pub struct RecorderOptions {
     pub retention: Duration,
     /// `System` records the default output, `Microphone` the default microphone.
     pub routes: Vec<AudioRoute>,
+    /// Record on this maker's graphics card (a PCI vendor number) instead of the default one.
+    pub adapter_vendor: Option<u32>,
     /// Encode on the processor even where a graphics encoder exists.
     pub force_cpu: bool,
     /// Encode nothing, not even a first frame, until unpaused.
@@ -151,6 +153,7 @@ pub struct Recorder {
     thread: Option<JoinHandle<()>>,
     alive: Arc<AtomicBool>,
     masked: Arc<AtomicBool>,
+    buffered: Arc<AtomicU32>,
     failure: Arc<Mutex<Option<String>>>,
     routes: Vec<AudioRoute>,
     pub started: Started,
@@ -178,9 +181,11 @@ impl Recorder {
         let routes = options.routes.clone();
         let masked = Arc::new(AtomicBool::new(false));
         let masking = masked.clone();
+        let buffered = Arc::new(AtomicU32::new(0));
+        let filling = buffered.clone();
         let (running, reason) = (alive.clone(), failure.clone());
         let thread = std::thread::spawn(move || {
-            if let Err(error) = run(options, &inbox, &ready, &masking) {
+            if let Err(error) = run(options, &inbox, &ready, &masking, &filling) {
                 // Before readiness this answers `start`; afterwards nobody is listening.
                 let _ = ready.send(Err(CapabilityError(error.0.clone())));
                 *reason.lock().unwrap_or_else(|p| p.into_inner()) = Some(error.0);
@@ -195,6 +200,7 @@ impl Recorder {
             thread: Some(thread),
             alive,
             masked,
+            buffered,
             failure,
             routes,
             started,
@@ -224,6 +230,11 @@ impl Recorder {
     /// True while privacy is masking or pausing capture.
     pub fn is_masked(&self) -> bool {
         self.masked.load(Ordering::SeqCst)
+    }
+
+    /// Whole seconds of replay held.
+    pub fn buffered_seconds(&self) -> u32 {
+        self.buffered.load(Ordering::SeqCst)
     }
 
     /// Writes the last `window` to `path`. Capture continues while the file is written.
@@ -257,9 +268,13 @@ fn run(
     inbox: &Receiver<Command>,
     ready: &Sender<Result<Started, CapabilityError>>,
     masked: &AtomicBool,
+    buffered: &AtomicU32,
 ) -> Result<(), CapabilityError> {
     let _media = MediaFoundation::start()?;
-    let (device, context) = create_device()?;
+    let (device, context) = match options.adapter_vendor {
+        Some(vendor) => create_device_on(vendor)?,
+        None => create_device()?,
+    };
     let screen = ScreenSource::start(&device, options.source)?;
     // H.264 needs even dimensions.
     let size = (screen.width & !1, screen.height & !1);
@@ -382,20 +397,27 @@ fn run(
                 data: frame.data,
             });
         }
+        buffered.store(replay.span().as_secs() as u32, Ordering::SeqCst);
         let present = now();
         if have_picture && present >= next {
             // Just after a pause the cadence can land almost on the previous picture; two frames
             // that close upset players, so the second one is skipped.
-            if let Some(time) = clock.map(next)
-                && encoder.ready()
-                && last_time.is_none_or(|last| time >= last + interval * 3 / 4)
-            {
-                last_time = Some(time);
-                let masked = policy == Some(FocusPrivacy::MaskVideoKeepMic);
-                let picture = if masked { &black } else { &captured };
-                encoder.submit(picture, time, interval)?;
+            let due = clock
+                .map(next)
+                .filter(|&time| last_time.is_none_or(|last| time >= last + interval * 3 / 4));
+            match due {
+                // A busy encoder is given until the next frame is due before this one is dropped.
+                Some(_) if !encoder.ready() && present < next + interval => {}
+                due => {
+                    if let Some(time) = due.filter(|_| encoder.ready()) {
+                        last_time = Some(time);
+                        let masked = policy == Some(FocusPrivacy::MaskVideoKeepMic);
+                        let picture = if masked { &black } else { &captured };
+                        encoder.submit(picture, time, interval)?;
+                    }
+                    next += interval;
+                }
             }
-            next += interval;
             // After a stall, resume at the present rather than encoding a burst.
             if present > next + interval * 4 {
                 next = present;

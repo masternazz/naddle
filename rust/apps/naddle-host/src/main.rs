@@ -13,14 +13,12 @@ fn variable(name: &str) -> Result<PathBuf, String> {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let paths = HostPaths {
-        data: variable("LOCALAPPDATA")?.join(r"Naddle\v3"),
+        data: naddle_ipc::data_dir()?,
         default_clip_root: variable("USERPROFILE")?.join(r"Videos\Naddle\clips"),
     };
-    // Pipe names are machine wide, so each account gets its own.
-    let user = std::env::var("USERNAME")?;
     let app = HostApp::new(
         paths,
-        &format!(r"\\.\pipe\naddle-v3-host-{user}"),
+        &naddle_ipc::user_pipe_name()?,
         Box::new(WindowsCapture::default()),
     )?;
     let hotkeys = default_hotkeys().map(|(hotkey, _)| hotkey);

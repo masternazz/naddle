@@ -14,7 +14,9 @@ mod nv12;
 mod recorder;
 mod screen;
 mod software;
+mod time;
 mod tray;
+mod trim;
 mod video;
 pub mod wasapi;
 
@@ -24,4 +26,6 @@ pub use free_space::free_bytes;
 pub use hotkeys::Hotkey;
 pub use recorder::{Recorder, RecorderOptions, Started};
 pub use screen::SourceHandle;
+pub use time::local_timestamp;
 pub use tray::{Shell, ShellEvent, TrayAction};
+pub use trim::trim_clip;

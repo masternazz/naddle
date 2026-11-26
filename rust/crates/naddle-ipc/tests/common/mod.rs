@@ -26,6 +26,7 @@ impl HostHandler for Fake {
     fn status(&self) -> HostStatus {
         HostStatus {
             phase: self.phase,
+            buffered_seconds: 0,
             capture_mode: CaptureKind::AutoGame,
             active_profile: None,
             storage: StorageHealth {

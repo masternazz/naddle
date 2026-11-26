@@ -3,7 +3,7 @@
 use crate::CapabilityError;
 use crate::encoder::{VideoFormat, ticks, video_type};
 use crate::media_foundation::MediaFoundation;
-use naddle_core::{AudioRoute, ClipJob, continuous_audio};
+use naddle_core::{AudioRoute, ClipJob, continuous_audio, mix_pcm};
 use std::path::Path;
 use std::time::Duration;
 use windows::Win32::Media::MediaFoundation::*;
@@ -62,7 +62,8 @@ fn sample(data: &[u8], time: Duration, duration: Duration) -> Result<IMFSample, 
     }
 }
 
-/// Writes `job` to `path`, whatever its extension. Each audio route becomes its own track.
+/// Writes `job` to `path`, whatever its extension. With several audio routes the first track is
+/// their mix, which is the one ordinary players use; each route follows on its own track.
 pub fn write_mp4(
     path: &Path,
     format: &VideoFormat,
@@ -70,7 +71,7 @@ pub fn write_mp4(
     routes: &[AudioRoute],
 ) -> Result<(), CapabilityError> {
     let _started = MediaFoundation::start()?;
-    let tracks: Vec<Vec<u8>> = routes
+    let mut tracks: Vec<Vec<u8>> = routes
         .iter()
         .map(|&route| {
             continuous_audio(
@@ -83,6 +84,9 @@ pub fn write_mp4(
         })
         .filter(|pcm| !pcm.is_empty())
         .collect();
+    if tracks.len() > 1 {
+        tracks.insert(0, mix_pcm(&tracks));
+    }
     // SAFETY: the writer is configured before BeginWriting and used only on this thread.
     unsafe {
         let mut attributes = None;

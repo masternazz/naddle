@@ -4,12 +4,13 @@ use crate::CapabilityError;
 use std::mem::ManuallyDrop;
 use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP,
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP,
 };
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
 use windows::core::Interface;
 
 /// A hardware device that capture, conversion and encoding can share across threads.
@@ -17,13 +18,34 @@ pub fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), Capability
     // A machine without a graphics driver, such as a plain virtual machine, gets Windows'
     // software rasteriser, which has no video features.
     device_of(
+        None,
         D3D_DRIVER_TYPE_HARDWARE,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
     )
-    .or_else(|_| device_of(D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+    .or_else(|_| device_of(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+}
+
+/// A device on the graphics card made by `vendor` (a PCI vendor number).
+pub(crate) fn create_device_on(
+    vendor: u32,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), CapabilityError> {
+    // SAFETY: a factory and its adapters are only read; enumeration ends with an error.
+    let adapter = unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        (0..)
+            .map_while(|index| factory.EnumAdapters1(index).ok())
+            .find(|adapter| adapter.GetDesc1().is_ok_and(|d| d.VendorId == vendor))
+    }
+    .ok_or_else(|| CapabilityError(format!("no graphics card from vendor {vendor:#06x}")))?;
+    device_of(
+        Some(&adapter.cast()?),
+        D3D_DRIVER_TYPE_UNKNOWN,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    )
 }
 
 fn device_of(
+    adapter: Option<&IDXGIAdapter>,
     driver: D3D_DRIVER_TYPE,
     flags: D3D11_CREATE_DEVICE_FLAG,
 ) -> Result<(ID3D11Device, ID3D11DeviceContext), CapabilityError> {
@@ -32,7 +54,7 @@ fn device_of(
     // SAFETY: the output pointers are valid; the other arguments request the default adapter.
     unsafe {
         D3D11CreateDevice(
-            None,
+            adapter,
             driver,
             HMODULE::default(),
             flags,

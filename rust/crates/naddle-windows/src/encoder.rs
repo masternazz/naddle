@@ -99,6 +99,25 @@ pub(crate) fn sequence_header(
     Ok(format)
 }
 
+/// Settings every encoder is asked for. Each is optional on some drivers.
+pub(crate) fn tune(transform: &IMFTransform, format: &VideoFormat) {
+    let Ok(codec) = transform.cast::<ICodecAPI>() else {
+        return;
+    };
+    let rate = eAVEncCommonRateControlMode_CBR.0 as u32;
+    // SAFETY: each value is a plain number or flag read during the call.
+    unsafe {
+        // No B-frames keeps decode order equal to time order.
+        let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+        let two_seconds = VARIANT::from(format.frames_per_second * 2);
+        let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &two_seconds);
+        // Without a rate mode some drivers spend far more than the requested bitrate.
+        let _ = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &VARIANT::from(rate));
+        let bits = VARIANT::from(format.bits_per_second);
+        let _ = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bits);
+    }
+}
+
 pub struct H264Encoder {
     transform: IMFTransform,
     events: IMFMediaEventGenerator,
@@ -158,12 +177,7 @@ impl H264Encoder {
                 .GetAttributes()?
                 .SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
             transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
-            if let Ok(codec) = transform.cast::<ICodecAPI>() {
-                // Optional on some drivers. No B-frames keeps decode order equal to time order.
-                let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
-                let two_seconds = VARIANT::from(format.frames_per_second * 2);
-                let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &two_seconds);
-            }
+            tune(&transform, format);
             transform.SetOutputType(0, &video_type(&MFVideoFormat_H264, format)?, 0)?;
             transform.SetInputType(0, &video_type(&MFVideoFormat_NV12, format)?, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;

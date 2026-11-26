@@ -1,0 +1,69 @@
+// Sample data for running the page in an ordinary browser. Never used in the desktop app.
+import type { Clip, Config, Phase } from "./contracts";
+import type { Api } from "./host";
+
+export function demoApi(): Api {
+  let phase: Phase = "Buffering";
+  let config: Config = {
+    schema_version: 1,
+    clip_root: "C:\\Users\\you\\Videos\\Naddle\\clips",
+    defaults: {
+      replay_seconds: 120,
+      frames_per_second: 60,
+      bitrate_bits_per_second: 20_000_000,
+      encoder: "PreferHardware",
+      capture: "AutoGame",
+      focus_privacy: "MaskVideoKeepMic",
+      reserve_bytes: 2 * 1024 ** 3,
+      microphone: true,
+      system_audio: true,
+      excluded_executables: [],
+    },
+    profiles: [],
+  };
+  const hour = 3_600_000;
+  let clips: Clip[] = ["Deadlock", "Deadlock", "Rocket League", "Desktop"].map((game, index) => ({
+    path: `${config.clip_root}\\${game}\\clip-${index}.mp4`,
+    name: `${game} clip ${index + 1}`,
+    game,
+    bytes: (40 + index * 23) * 1024 ** 2,
+    modifiedMs: Date.now() - (index + 1) * 5 * hour,
+    favorite: index === 0,
+    trashed: false,
+  }));
+  const change = (path: string, edit: Partial<Clip>) => {
+    clips = clips.map((clip) => (clip.path === path ? { ...clip, ...edit } : clip));
+  };
+  return {
+    status: async () => ({
+      replaySeconds: config.defaults.replay_seconds,
+      status: {
+        phase,
+        buffered_seconds: 90,
+        capture_mode: "AutoGame",
+        active_profile: null,
+        storage: { free_bytes: 212 * 1024 ** 3, reserve_bytes: config.defaults.reserve_bytes },
+        audio_routes: ["System", "Microphone"],
+        revision: 0,
+        detail: null,
+      },
+    }),
+    startRecorder: async () => {},
+    saveReplay: async () => {},
+    setPaused: async (paused) => {
+      phase = paused ? "Paused" : "Buffering";
+    },
+    settings: async () => structuredClone(config),
+    saveSettings: async (next) => {
+      config = structuredClone(next);
+    },
+    displays: async () => [{ id: "display:\\\\.\\DISPLAY1", width: 2560, height: 1440, primary: true }],
+    clips: async () => clips,
+    setFavorite: async (path, favorite) => change(path, { favorite }),
+    trash: async (path) => change(path, { trashed: true }),
+    restore: async (path) => change(path, { trashed: false }),
+    reveal: async () => {},
+    trim: async (path) => path,
+    mediaUrl: () => "",
+  };
+}

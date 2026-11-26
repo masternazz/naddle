@@ -1,0 +1,182 @@
+//! The clip folder: listing, favorites and a trash that never deletes.
+//!
+//! Layout: `<root>/<game>/<clip>.mp4`, with trashed clips under `<root>/.trash/<game>/`.
+
+use crate::Document;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+const TRASH: &str = ".trash";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub game: String,
+    pub bytes: u64,
+    pub modified_ms: u64,
+    pub favorite: bool,
+    pub trashed: bool,
+}
+
+/// Favorites, remembered by `game/file` so they follow a moved clip folder.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Favorites {
+    pub schema_version: u64,
+    pub clips: BTreeSet<String>,
+}
+
+impl Default for Favorites {
+    fn default() -> Self {
+        Self {
+            schema_version: Self::SCHEMA_VERSION,
+            clips: BTreeSet::new(),
+        }
+    }
+}
+
+impl Document for Favorites {
+    const SCHEMA_VERSION: u64 = 1;
+
+    fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn is_clip(path: &Path) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+        && path.is_file()
+}
+
+fn name_of(path: Option<&OsStr>) -> String {
+    path.map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The favorite key of a clip, whether or not it is in the trash.
+pub fn clip_key(path: &Path) -> String {
+    let game = name_of(path.parent().and_then(Path::file_name));
+    format!("{game}/{}", name_of(path.file_name()))
+}
+
+/// Newest first. Clips directly in the root are listed under "Other".
+pub fn scan(root: &Path, favorites: &Favorites) -> io::Result<Vec<ClipFile>> {
+    let mut found = Vec::new();
+    if !root.exists() {
+        return Ok(found);
+    }
+    let mut add = |path: PathBuf, game: &str, trashed: bool| {
+        if !is_clip(&path) {
+            return;
+        }
+        let Ok(metadata) = path.metadata() else {
+            return;
+        };
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |since| since.as_millis() as u64);
+        found.push(ClipFile {
+            name: name_of(path.file_stem()),
+            game: game.into(),
+            bytes: metadata.len(),
+            modified_ms,
+            favorite: favorites.clips.contains(&clip_key(&path)),
+            trashed,
+            path,
+        });
+    };
+    for (base, trashed) in [(root.to_path_buf(), false), (root.join(TRASH), true)] {
+        if !base.is_dir() {
+            continue;
+        }
+        for entry in fs::read_dir(&base)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                let game = name_of(path.file_name());
+                if game != TRASH {
+                    for clip in fs::read_dir(&path)? {
+                        add(clip?.path(), &game, trashed);
+                    }
+                }
+            } else {
+                add(path, "Other", trashed);
+            }
+        }
+    }
+    found.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    Ok(found)
+}
+
+/// Checks that `path` is an existing clip inside `root`, resolving links and `..`. Anything a
+/// page asks to change goes through this.
+pub fn clip_inside(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    let refused = || {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "that file is not a clip in the clip folder",
+        )
+    };
+    let root = root.canonicalize()?;
+    let real = path.canonicalize()?;
+    if real.starts_with(&root) && is_clip(&real) {
+        Ok(path.to_path_buf())
+    } else {
+        Err(refused())
+    }
+}
+
+/// A path in `folder` that nothing occupies, numbering the name if needed.
+pub fn unused_path(folder: &Path, name: &str, extension: &str) -> PathBuf {
+    let plain = folder.join(format!("{name}.{extension}"));
+    if !plain.exists() {
+        return plain;
+    }
+    (2u32..)
+        .map(|n| folder.join(format!("{name} ({n}).{extension}")))
+        .find(|candidate| !candidate.exists())
+        .expect("an unused name exists")
+}
+
+fn move_to(path: &Path, folder: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(folder)?;
+    let target = unused_path(folder, &name_of(path.file_stem()), "mp4");
+    fs::rename(path, &target)?;
+    Ok(target)
+}
+
+pub fn trash(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    let path = clip_inside(root, path)?;
+    let parent = path.parent().unwrap_or(root);
+    if path.starts_with(root.join(TRASH)) {
+        return Ok(path);
+    }
+    let game = if parent == root {
+        OsStr::new("Other")
+    } else {
+        parent.file_name().unwrap_or(OsStr::new("Other"))
+    };
+    move_to(&path, &root.join(TRASH).join(game))
+}
+
+pub fn restore(root: &Path, path: &Path) -> io::Result<PathBuf> {
+    let path = clip_inside(root, path)?;
+    if !path.starts_with(root.join(TRASH)) {
+        return Ok(path);
+    }
+    let game = path.parent().and_then(Path::file_name).unwrap_or_default();
+    move_to(&path, &root.join(game))
+}
