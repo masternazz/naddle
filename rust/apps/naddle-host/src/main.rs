@@ -1,33 +1,9 @@
 mod self_test;
 
-use naddle_host::{CapturePort, CaptureStart, HostApp, HostPaths, default_hotkeys};
+use naddle_host::{HostApp, HostPaths, WindowsCapture, default_hotkeys};
 use naddle_windows::Shell;
 use std::error::Error;
-use std::path::{Path, PathBuf};
-
-/// Honest stand-in until the Windows capture adapters exist.
-struct NoCapture;
-
-impl CapturePort for NoCapture {
-    fn start(&mut self, _: &CaptureStart) -> Result<(), String> {
-        Err("this V3 build cannot record yet; keep using V2".into())
-    }
-
-    fn stop(&mut self) {}
-    fn set_paused(&mut self, _: bool) {}
-
-    fn is_alive(&self) -> bool {
-        false
-    }
-
-    fn save(&mut self, _: u32, _: &Path, _: &Path) -> Result<(), String> {
-        Err("nothing is being captured".into())
-    }
-
-    fn add_marker(&mut self) -> Result<(), String> {
-        Err("nothing is being captured".into())
-    }
-}
+use std::path::PathBuf;
 
 fn variable(name: &str) -> Result<PathBuf, String> {
     std::env::var_os(name)
@@ -45,7 +21,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let app = HostApp::new(
         paths,
         &format!(r"\\.\pipe\naddle-v3-host-{user}"),
-        Box::new(NoCapture),
+        Box::new(WindowsCapture::default()),
     )?;
     let hotkeys = default_hotkeys().map(|(hotkey, _)| hotkey);
     let (sender, events) = tokio::sync::mpsc::channel(16);
@@ -56,7 +32,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     for index in shell.unavailable_hotkeys() {
         eprintln!("hotkey {} is in use by another program", hotkeys[*index]);
     }
-    println!("Naddle V3 Host is running. It does not record yet. Quit from the tray icon.");
+    println!("Naddle V3 Host is running (experimental). Quit from the tray icon.");
+    if let Some(detail) = app.service().status_now().detail {
+        println!("{detail}");
+    }
     let outcome = app.run(events).await;
     drop(shell);
     outcome

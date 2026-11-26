@@ -7,9 +7,7 @@ use windows::Win32::Media::Audio::{
     eCapture, eRender,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
-use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ,
-};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -26,10 +24,7 @@ pub struct Endpoint {
 }
 
 pub fn endpoints() -> Result<Vec<Endpoint>, CapabilityError> {
-    // SAFETY: a repeated or conflicting initialisation is reported by the calls that follow.
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
+    crate::com::initialise()?;
     // SAFETY: creating a system COM class with no aggregation.
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };

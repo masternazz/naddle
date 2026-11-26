@@ -312,21 +312,24 @@ git add rust/crates/naddle-core rust/crates/naddle-windows rust/apps/naddle-host
 git commit -m "feat: add V3 replay and Windows capture adapters"
 ```
 
-Progress 2026-11-26: policies and doctors only. V3 still records nothing.
+Progress 2026-11-26: V3 records a chosen display or window.
 
-Done: replay buffer, privacy, storage and audio-route policies with tests; storage pause wired into
-the Host; doctors for display capture (one frame, unread), audio endpoints and H.264 encoder listing.
+Done: replay, privacy, storage and audio policies; doctors; WGC capture; BGRA to NV12 conversion;
+hardware H.264; WASAPI system and microphone capture; MP4 with one AAC track per route that
+captured anything; the real `CapturePort`.
+
+Live on one PC (RTX 3090): 6 s at 3840x2160/60 gave 360 frames, keyframes every 2 s, clean decode;
+a tone began 0.09 s after it was requested; mean colour within 2 levels of a screenshot; the Host
+saved by hotkey, and reported a closed captured window as a fault without crashing.
 
 Remaining before Step 5 can be ticked:
 
-1. Frame source: window and display capture, paced output, closed-window detection by polling
-   `IsWindow` (the item's Closed event does not arrive), border hidden.
-2. WASAPI capture per route. Feed `ReplayBuffer::push_audio`, which already absorbs clock jitter.
-3. Media Foundation H.264 encoding that produces keyframe-aligned `Segment`s.
-4. MP4 writer with audio, saving a `ClipJob` through `.partial` then rename.
-5. A real `CapturePort`: paused start must encode nothing; foreground watching for Auto Game,
-   profile resolution and focus privacy; saving outside the Host lock.
-6. Live checks equal to V2's `docs/VALIDATION_2026-11-25.md`.
+- Auto Game (the default setting, so a new install reports a fault until a display is chosen),
+  foreground watching, focus privacy and profile resolution.
+- CPU encoder fallback, markers, microphone or output device change.
+- Saving outside the Host lock.
+- Live checks: pause, storage pause, window capture save, long run, minimised and resized windows,
+  AMD hardware.
 
 ### Task 6: Add V2 discovery, previewed migration, in-place autostart switch, and rollback metadata
 

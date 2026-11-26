@@ -5,15 +5,17 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Encoded video beginning on a keyframe, timed on the replay clock.
+/// One encoded picture, timed on the replay clock.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Segment {
+pub struct VideoFrame {
     pub start: Duration,
     pub duration: Duration,
+    /// Decodable on its own, so a clip may begin here.
+    pub keyframe: bool,
     pub data: Vec<u8>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioPacket {
     pub route: AudioRoute,
     pub start: Duration,
@@ -34,14 +36,14 @@ pub enum ReplayError {
 pub struct ClipJob {
     pub id: u64,
     pub zero: Duration,
-    pub video: Vec<Arc<Segment>>,
+    pub video: Vec<Arc<VideoFrame>>,
     pub audio: Vec<Arc<AudioPacket>>,
 }
 
 pub struct ReplayBuffer {
     retention: Duration,
     maximum_jobs: usize,
-    video: VecDeque<Arc<Segment>>,
+    video: VecDeque<Arc<VideoFrame>>,
     audio: VecDeque<Arc<AudioPacket>>,
     jobs: BTreeSet<u64>,
     next_job: u64,
@@ -59,28 +61,40 @@ impl ReplayBuffer {
         }
     }
 
-    pub fn push_video(&mut self, segment: Segment) -> Result<(), ReplayError> {
+    /// The buffer always begins on a keyframe; frames before the first one are ignored.
+    pub fn push_video(&mut self, frame: VideoFrame) -> Result<(), ReplayError> {
         if self
             .video
             .back()
-            .is_some_and(|last| segment.start < last.start + last.duration)
+            .is_some_and(|last| frame.start <= last.start)
         {
             return Err(ReplayError::OutOfOrder);
         }
-        let horizon = (segment.start + segment.duration).saturating_sub(self.retention);
-        self.video.push_back(Arc::new(segment));
-        while self
-            .video
-            .front()
-            .is_some_and(|old| old.start + old.duration <= horizon)
-        {
-            self.video.pop_front();
+        if self.video.is_empty() && !frame.keyframe {
+            return Ok(());
         }
-        if let Some(oldest) = self.video.front().map(|segment| segment.start) {
-            self.audio
-                .retain(|packet| packet.start + packet.duration > oldest);
+        let keyframe = frame.keyframe;
+        let horizon = (frame.start + frame.duration).saturating_sub(self.retention);
+        self.video.push_back(Arc::new(frame));
+        if keyframe {
+            self.evict(horizon);
         }
         Ok(())
+    }
+
+    /// Drops whole groups of pictures that the retention window no longer needs.
+    fn evict(&mut self, horizon: Duration) {
+        let Some(keep) = self
+            .video
+            .iter()
+            .rposition(|frame| frame.keyframe && frame.start <= horizon)
+        else {
+            return;
+        };
+        self.video.drain(..keep);
+        let oldest = self.video[0].start;
+        self.audio
+            .retain(|packet| packet.start + packet.duration > oldest);
     }
 
     /// Capture-clock stamps jitter by a fraction of a buffer, so a packet never starts before the
@@ -92,7 +106,7 @@ impl ReplayBuffer {
         self.audio.push_back(Arc::new(packet));
     }
 
-    /// Freezes at least the last `window`, from the segment that covers its start.
+    /// Freezes at least the last `window`, from the keyframe that covers its start.
     pub fn save_last(&mut self, window: Duration) -> Result<ClipJob, ReplayError> {
         if self.jobs.len() >= self.maximum_jobs {
             return Err(ReplayError::Busy);
@@ -102,7 +116,7 @@ impl ReplayBuffer {
         let first = self
             .video
             .iter()
-            .rposition(|segment| segment.start <= cutoff)
+            .rposition(|frame| frame.keyframe && frame.start <= cutoff)
             .unwrap_or(0);
         let zero = self.video[first].start;
         let id = self.next_job;
@@ -125,4 +139,28 @@ impl ReplayBuffer {
     pub fn finished(&mut self, job: u64) {
         self.jobs.remove(&job);
     }
+}
+
+/// One route's packets on a timeline starting at `zero`, with every gap filled with silence.
+/// Encoders join packets end to end, so an unfilled gap would shift later sound earlier.
+/// `bytes_per_second` and `block` describe the PCM format.
+pub fn continuous_audio(
+    packets: &[Arc<AudioPacket>],
+    route: AudioRoute,
+    zero: Duration,
+    bytes_per_second: u32,
+    block: usize,
+) -> Vec<u8> {
+    let mut pcm = Vec::new();
+    for packet in packets.iter().filter(|packet| packet.route == route) {
+        let offset = packet.start.saturating_sub(zero).as_nanos();
+        let wanted =
+            (offset * u128::from(bytes_per_second) / 1_000_000_000) as usize / block * block;
+        // Rounding leaves at most one block of difference between contiguous packets.
+        if wanted > pcm.len() + block {
+            pcm.resize(wanted, 0);
+        }
+        pcm.extend_from_slice(&packet.data);
+    }
+    pcm
 }

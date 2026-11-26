@@ -54,6 +54,7 @@ impl HostApp {
         service.lifecycle().start();
         let mut serving = tokio::spawn(server.run());
         let mut tick = tokio::time::interval(Duration::from_millis(500));
+        let mut reported = None;
         let outcome = loop {
             tokio::select! {
                 event = events.recv() => match event {
@@ -62,7 +63,15 @@ impl HostApp {
                 },
                 _ = tick.tick() => {
                     let service = service.clone();
-                    tokio::task::spawn_blocking(move || check_health(&service)).await?;
+                    let status = tokio::task::spawn_blocking(move || {
+                        check_health(&service);
+                        service.status_now()
+                    })
+                    .await?;
+                    if reported.as_ref() != Some(&(status.phase, status.detail.clone())) {
+                        println!("{:?} {}", status.phase, status.detail.as_deref().unwrap_or(""));
+                        reported = Some((status.phase, status.detail));
+                    }
                 }
                 result = &mut serving => break Err(format!("the pipe server stopped: {result:?}").into()),
                 result = tokio::signal::ctrl_c() => break result.map_err(Into::into),

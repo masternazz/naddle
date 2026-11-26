@@ -17,7 +17,7 @@ pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, Vi
 pub use profile::{
     EffectiveProfile, ExecutableIdentity, GameProfile, Matcher, Overrides, resolve_profile,
 };
-pub use replay::{AudioPacket, ClipJob, ReplayBuffer, ReplayError, Segment};
+pub use replay::{AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame, continuous_audio};
 pub use status::{AudioRoute, CaptureKind, HostStatus, RecorderPhase, StorageHealth};
 pub use storage::{Document, LocalStore};
 pub use storage_policy::{StorageDecision, decide_storage};

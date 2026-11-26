@@ -1,24 +1,14 @@
 //! Capture targets and a Windows Graphics Capture probe that never reads a pixel.
 
 use crate::CapabilityError;
+use crate::screen::{ScreenSource, SourceHandle};
+use crate::video::{create_device, create_texture};
 use std::time::{Duration, Instant};
-use windows::Graphics::Capture::{
-    Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
-};
-use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
-use windows::Graphics::DirectX::DirectXPixelFormat;
-use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, RECT};
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
-};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
-use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
-use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
@@ -26,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowTextLengthW, IsWindowVisible,
     MONITORINFOF_PRIMARY, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, Interface, factory};
+use windows::core::BOOL;
 
 #[derive(Clone, Debug)]
 pub struct Display {
@@ -35,6 +25,12 @@ pub struct Display {
     pub height: u32,
     pub primary: bool,
     handle: isize,
+}
+
+impl Display {
+    pub fn source(&self) -> SourceHandle {
+        SourceHandle::Monitor(self.handle)
+    }
 }
 
 pub fn displays() -> Result<Vec<Display>, CapabilityError> {
@@ -108,67 +104,25 @@ pub struct FrameProbe {
     pub height: u32,
 }
 
-/// Waits for one frame from `display` and reports its size. The frame is dropped unread.
+/// Waits for one frame from `display` and reports its size. The pixels are never read.
 pub fn probe_frame(display: &Display, timeout: Duration) -> Result<FrameProbe, CapabilityError> {
-    // SAFETY: initialising the runtime twice on a thread is permitted; a conflicting apartment is
-    // reported by the calls that follow.
-    unsafe {
-        let _ = RoInitialize(RO_INIT_MULTITHREADED);
-    }
-    if !GraphicsCaptureSession::IsSupported()? {
-        return Err(CapabilityError(
-            "Windows Graphics Capture is not supported on this system".into(),
-        ));
-    }
-    let mut device = None;
-    // SAFETY: the output pointer is valid and the other arguments request a default hardware device.
-    unsafe {
-        D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            None,
-        )?;
-    }
-    let device = device.ok_or_else(|| CapabilityError("no Direct3D device".into()))?;
-    let dxgi: IDXGIDevice = device.cast()?;
-    // SAFETY: `dxgi` is a live device.
-    let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
-    let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-    // SAFETY: the monitor handle came from enumeration; a stale one returns an error.
-    let item: GraphicsCaptureItem =
-        unsafe { interop.CreateForMonitor(HMONITOR(display.handle as *mut _))? };
-    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+    let (device, context) = create_device()?;
+    let screen = ScreenSource::start(&device, display.source())?;
+    let target = create_texture(
         &device,
-        DirectXPixelFormat::B8G8R8A8UIntNormalized,
-        1,
-        item.Size()?,
+        screen.width,
+        screen.height,
+        DXGI_FORMAT_B8G8R8A8_UNORM,
     )?;
-    let session = pool.CreateCaptureSession(&item)?;
-    // Hides the yellow outline; older Windows lacks the setting.
-    let _ = session.SetIsBorderRequired(false);
-    session.StartCapture()?;
     let deadline = Instant::now() + timeout;
-    let result = loop {
-        if let Ok(frame) = pool.TryGetNextFrame() {
-            let size = frame.ContentSize();
-            let _ = frame.Close();
-            break size.map_err(CapabilityError::from);
-        }
+    while !screen.copy_latest(&context, &target)? {
         if Instant::now() >= deadline {
-            break Err(CapabilityError("no frame arrived in time".into()));
+            return Err(CapabilityError("no frame arrived in time".into()));
         }
         std::thread::sleep(Duration::from_millis(5));
-    };
-    let _ = session.Close();
-    let _ = pool.Close();
-    result.map(|size| FrameProbe {
-        width: size.Width.unsigned_abs(),
-        height: size.Height.unsigned_abs(),
+    }
+    Ok(FrameProbe {
+        width: screen.width,
+        height: screen.height,
     })
 }

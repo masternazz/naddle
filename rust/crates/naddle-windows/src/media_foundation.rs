@@ -1,4 +1,4 @@
-//! Lists the H.264 encoders Windows reports. Listing one does not prove it can encode.
+//! Media Foundation start-up and the H.264 encoders Windows reports.
 
 use crate::CapabilityError;
 use windows::Win32::Media::MediaFoundation::{
@@ -7,7 +7,7 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_FRIENDLY_NAME_Attribute,
     MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264,
 };
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::core::PWSTR;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,39 +16,67 @@ pub struct Encoder {
     pub hardware: bool,
 }
 
-struct Started;
+/// Media Foundation stays started while this lives. Starts nest.
+pub struct MediaFoundation(());
 
-impl Drop for Started {
+impl MediaFoundation {
+    pub fn start() -> Result<Self, CapabilityError> {
+        crate::com::initialise()?;
+        // SAFETY: a start-up call with no pointers.
+        unsafe {
+            MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
+        }
+        Ok(Self(()))
+    }
+}
+
+impl Drop for MediaFoundation {
     fn drop(&mut self) {
-        // SAFETY: balances the successful MFStartup that created this guard.
+        // SAFETY: balances the successful MFStartup that created this value.
         unsafe {
             let _ = MFShutdown();
         }
     }
 }
 
+/// Listing an encoder does not prove it can encode.
 pub fn h264_encoders() -> Result<Vec<Encoder>, CapabilityError> {
-    // SAFETY: start-up calls with no pointers; the guard balances Media Foundation.
-    let _started = unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
-        Started
-    };
+    let _started = MediaFoundation::start()?;
     let mut found = Vec::new();
     for (flags, hardware) in [
         (MFT_ENUM_FLAG_HARDWARE, true),
         (MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT, false),
     ] {
-        enumerate(flags | MFT_ENUM_FLAG_SORTANDFILTER, hardware, &mut found)?;
+        for activate in enumerate(flags)? {
+            let name = friendly_name(&activate);
+            found.push(Encoder { name, hardware });
+        }
     }
     Ok(found)
 }
 
-fn enumerate(
-    flags: MFT_ENUM_FLAG,
-    hardware: bool,
-    found: &mut Vec<Encoder>,
-) -> Result<(), CapabilityError> {
+pub(crate) fn hardware_h264() -> Result<Vec<IMFActivate>, CapabilityError> {
+    enumerate(MFT_ENUM_FLAG_HARDWARE)
+}
+
+pub(crate) fn friendly_name(activate: &IMFActivate) -> String {
+    let mut text = PWSTR::null();
+    let mut length = 0;
+    // SAFETY: Windows allocates the string, which is copied once and freed.
+    unsafe {
+        if activate
+            .GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut text, &mut length)
+            .is_err()
+        {
+            return "unnamed encoder".into();
+        }
+        let name = text.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(text.0.cast()));
+        name
+    }
+}
+
+fn enumerate(flags: MFT_ENUM_FLAG) -> Result<Vec<IMFActivate>, CapabilityError> {
     let output = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
         guidSubtype: MFVideoFormat_H264,
@@ -56,35 +84,20 @@ fn enumerate(
     let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0;
     // SAFETY: `output` outlives the call. On success Windows allocates `count` entries, each of
-    // which is taken (releasing it on drop) before the array itself is freed.
+    // which is moved out before the array itself is freed.
     unsafe {
         MFTEnumEx(
             MFT_CATEGORY_VIDEO_ENCODER,
-            flags,
+            flags | MFT_ENUM_FLAG_SORTANDFILTER,
             None,
             Some(&output),
             &mut list,
             &mut count,
         )?;
-        for index in 0..count as usize {
-            let Some(activate) = (*list.add(index)).take() else {
-                continue;
-            };
-            let mut text = PWSTR::null();
-            let mut length = 0;
-            let name = if activate
-                .GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut text, &mut length)
-                .is_ok()
-            {
-                let name = text.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(text.0.cast()));
-                name
-            } else {
-                "unnamed encoder".into()
-            };
-            found.push(Encoder { name, hardware });
-        }
+        let found = (0..count as usize)
+            .filter_map(|index| (*list.add(index)).take())
+            .collect();
         CoTaskMemFree(Some(list.cast()));
+        Ok(found)
     }
-    Ok(())
 }

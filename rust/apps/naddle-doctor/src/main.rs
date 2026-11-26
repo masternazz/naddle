@@ -1,12 +1,18 @@
-//! Capability checks. They report metadata only and keep no frame or audio.
+//! Capability checks. They report metadata only and keep no frame or audio, except `record`
+//! when asked to keep its file.
 
-use naddle_windows::{CapabilityError, capture, media_foundation, wasapi};
+use naddle_core::AudioRoute;
+use naddle_windows::{
+    CapabilityError, Recorder, RecorderOptions, capture, media_foundation, wasapi,
+};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
-       naddle-doctor encoder";
+       naddle-doctor encoder
+       naddle-doctor record --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
     let displays = capture::displays()?;
@@ -64,6 +70,59 @@ fn encoder_report() -> Result<(), CapabilityError> {
     Ok(())
 }
 
+/// Records the primary display, the default output and the default microphone. The file is
+/// deleted afterwards unless a path to keep it was given.
+fn record_report(seconds: &str, keep: Option<&str>) -> Result<(), CapabilityError> {
+    let seconds: u64 = seconds
+        .parse()
+        .ok()
+        .filter(|s| (1..=120).contains(s))
+        .ok_or_else(|| CapabilityError("seconds must be 1 to 120".into()))?;
+    let path = keep.map_or_else(
+        || std::env::temp_dir().join(format!("naddle-doctor-{}.mp4", std::process::id())),
+        PathBuf::from,
+    );
+    if path.exists() {
+        return Err(CapabilityError("that file already exists".into()));
+    }
+    let displays = capture::displays()?;
+    let display = displays
+        .iter()
+        .find(|display| display.primary)
+        .or(displays.first())
+        .ok_or_else(|| CapabilityError("no display to record".into()))?;
+    let recorder = Recorder::start(RecorderOptions {
+        source: display.source(),
+        frames_per_second: 60,
+        bits_per_second: 20_000_000,
+        retention: Duration::from_secs(seconds),
+        routes: vec![AudioRoute::System, AudioRoute::Microphone],
+        start_paused: false,
+    })?;
+    let started = recorder.started.clone();
+    println!(
+        "recording {}x{} with {} for {seconds} s",
+        started.width, started.height, started.encoder
+    );
+    for missing in &started.missing_audio {
+        println!("audio not captured: {missing}");
+    }
+    std::thread::sleep(Duration::from_secs(seconds));
+    if let Some(failure) = recorder.failure() {
+        return Err(CapabilityError(failure));
+    }
+    let saved = recorder.save(Duration::from_secs(seconds), &path);
+    drop(recorder);
+    let size = std::fs::metadata(&path).map_or(0, |file| file.len());
+    if keep.is_none() {
+        let _ = std::fs::remove_file(&path);
+    }
+    saved?;
+    let fate = if keep.is_some() { "kept" } else { "deleted" };
+    println!("clip written: {size} bytes, {fate}");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -73,6 +132,14 @@ fn main() -> ExitCode {
         ["capture", "--probe-first-display"] => capture_report(true),
         ["audio", "--list"] => audio_report(),
         ["encoder"] => encoder_report(),
+        ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None),
+        [
+            "record",
+            "--capture-screen-and-audio",
+            seconds,
+            "--keep",
+            path,
+        ] => record_report(seconds, Some(path)),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

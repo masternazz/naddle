@@ -107,6 +107,7 @@ dependencies = [
 name = "naddle-windows"
 version = "0.3.0"
 dependencies = [
+ "naddle-core",
  "windows",
  "windows-sys",
 ]

@@ -13,7 +13,7 @@ GPU-vendor independence, and editable multi-track audio.
 > validated hardware-only H.264 elementary stream on supported GPUs.
 
 A Rust successor is being built in `rust/`; see [V3 development](docs/v3/DEVELOPMENT.md).
-It does not record yet.
+It is experimental and does not replace V2 yet.
 
 ## Product goals
 

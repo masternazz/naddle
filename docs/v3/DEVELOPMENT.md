@@ -1,7 +1,7 @@
 # V3 development
 
-V3 is the Rust successor in `rust/`. It does not capture anything yet; V2 (CMake, repository
-root) is still the recorder.
+V3 is the Rust successor in `rust/`. It is experimental; V2 (CMake, repository root) is still
+the recorder to use.
 
 Run from `rust/`. The toolchain is pinned by `rust-toolchain.toml`.
 
@@ -19,8 +19,10 @@ Plan: `docs/superpowers/plans/2026-11-11-naddle-v3-rust-tauri-successor.md`.
 
 `cargo run -p naddle-host -- --self-test` checks the pipe, hotkey dispatch and shutdown without
 writing media. Without the flag the Host shows a tray icon, claims Ctrl+Shift+F8 to F10 and keeps
-its files in `%LOCALAPPDATA%\Naddle\v3`. It cannot record yet. V2 uses the same hotkeys, so run
-only one of them.
+its files in `%LOCALAPPDATA%\Naddle\v3`. V2 uses the same hotkeys, so run only one of them.
+
+To record, set `defaults.capture` in `config.json` to a display ID from the capture doctor, for
+example `{"Display": "display:\\\\.\\DISPLAY2"}`. Auto Game, the default, is not built yet.
 
 ## Doctors
 
@@ -32,3 +34,6 @@ cargo run -p naddle-doctor -- encoder
 
 They report metadata only. The frame probe drops its one frame unread and no audio stream is
 opened. A listed encoder has not been test-encoded.
+
+`record --capture-screen-and-audio <seconds>` records the primary display, system sound and the
+microphone, then deletes the file. `--keep <new file.mp4>` keeps it.
