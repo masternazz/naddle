@@ -43,6 +43,8 @@ struct ReplayRecorderOptions {
   std::string voice_chat_process;
   encoding::StreamEncoderPreference encoder_preference{
       encoding::StreamEncoderPreference::PreferHardware};
+  // Begin with video and audio paused, so a restart during a manual pause records nothing.
+  bool start_paused{};
 };
 
 struct ReplayRecorderStats {

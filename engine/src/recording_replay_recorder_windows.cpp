@@ -200,6 +200,12 @@ class ReplayRecorder::Impl final {
     }
     start_audio();
 
+    // Queued at time zero, which the capture loop clamps to the first frame, before it is encoded.
+    if (options_.start_paused && privacy_control_.set_mode(ReplayPrivacyMode::pause_all)) {
+      std::scoped_lock transition_lock(privacy_transition_mutex_);
+      privacy_transitions_.push_back({.mode = ReplayPrivacyMode::pause_all});
+    }
+
     running_.store(true);
     set_health(ReplayCaptureHealth::running);
     worker_ = std::thread([this] { capture_loop(); });

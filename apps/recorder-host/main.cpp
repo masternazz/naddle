@@ -658,8 +658,13 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
                                                   false, "Capture target unavailable", detail));
       return;
     }
-    auto next = std::make_unique<naddle::recording::ReplayRecorder>(
-        recorder_options(settings, *target));
+    auto options = recorder_options(settings, *target);
+    {
+      std::scoped_lock lock(state_mutex_);
+      // A restart must not capture even its first frame while the user has paused.
+      options.start_paused = manual_paused_;
+    }
+    auto next = std::make_unique<naddle::recording::ReplayRecorder>(std::move(options));
     const bool ok = next->start();
     // Published under the lock because status and the watcher thread read recorder_.
     std::scoped_lock lock(state_mutex_);
@@ -1153,7 +1158,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
     std::this_thread::sleep_for(250ms);
     std::error_code error;
     for (const auto& entry :
-         std::filesystem::directory_iterator(host.clips_directory_path(), error)) {
+         std::filesystem::recursive_directory_iterator(host.clips_directory_path(), error)) {
       if (entry.is_regular_file(error) && entry.path().extension() == ".mkv" &&
           entry.file_size(error) > 100'000) {
         clip_seen = true;
