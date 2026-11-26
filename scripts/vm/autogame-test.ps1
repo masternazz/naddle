@@ -75,7 +75,7 @@ try {
   Write-Host ("t={0,5:N1} close the game" -f $clock.Elapsed.TotalSeconds)
   $game.CloseMainWindow() | Out-Null
   Start-Sleep 5
-  $window = [N.U]::FindWindowExW([IntPtr](-3), [IntPtr]::Zero, 'NaddleV3HostWindow', [IntPtr]::Zero)
+  $window = [N.U]::FindWindowExW([IntPtr]::Zero, [IntPtr]::Zero, 'NaddleV3HostWindow', [IntPtr]::Zero)
   [N.U]::PostMessageW($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
   if (-not $hostProcess.WaitForExit(15000)) { Write-Host 'host did not exit' } else { Write-Host "host exit code $($hostProcess.ExitCode)" }
   Write-Host '--- host output'; Write-Host $out.Result; Write-Host $err.Result
