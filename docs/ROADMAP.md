@@ -1,7 +1,8 @@
 # Naddle roadmap
 
 Status: pre-alpha engine development, not yet a usable recorder. Completed
-automated work does not replace the outstanding hardware validation below.
+automated work does not replace the outstanding hardware validation below. Latest live results:
+`VALIDATION_2026-11-25.md`.
 
 ## Milestone 0: foundation
 

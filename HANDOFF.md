@@ -91,6 +91,12 @@
   and real updater process stop/start remain unverified by these task runs.
 - Reports: `.superpowers/sdd/2026-11-10-v2-completion/task-{1,2,3}-report.md`.
 
+## Live run, 2026-11-25/26
+
+See `docs/VALIDATION_2026-11-25.md`. Live runs found that profile switching stopped replay and
+that clip saving failed; both are fixed and rerun. Further Host fixes are build/test verified only.
+The base checkout's uncommitted `main.cpp` change is superseded by `ba720c5`.
+
 ## Remaining V2 work
 
 1. Run the authorized multi-GPU/CPU hardware and sleep/resume checklist before
