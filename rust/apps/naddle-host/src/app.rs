@@ -3,13 +3,14 @@
 use crate::{
     CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal, default_hotkeys,
 };
+use naddle_core::{GameWindow, Settle};
 use naddle_ipc::{AuthenticatedPipeServer, load_or_create_token};
 use naddle_windows::{ShellEvent, TrayAction};
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::Receiver;
 
 pub struct HostPaths {
@@ -55,6 +56,8 @@ impl HostApp {
         let mut serving = tokio::spawn(server.run());
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let mut reported = None;
+        let started = Instant::now();
+        let mut front = Settle::new(Duration::from_secs(2));
         let outcome = loop {
             tokio::select! {
                 event = events.recv() => match event {
@@ -63,8 +66,11 @@ impl HostApp {
                 },
                 _ = tick.tick() => {
                     let service = service.clone();
+                    // A window must stay in front for a moment before Auto Game takes it.
+                    let game = front.observe(naddle_windows::foreground(), started.elapsed());
                     let status = tokio::task::spawn_blocking(move || {
                         check_health(&service);
+                        observe(&service, game.as_ref());
                         service.status_now()
                     })
                     .await?;
@@ -81,6 +87,10 @@ impl HostApp {
         service.lifecycle().shutdown();
         outcome
     }
+}
+
+fn observe(service: &HostService, game: Option<&GameWindow>) {
+    service.lifecycle().observe_foreground(game);
 }
 
 fn check_health(service: &HostService) {

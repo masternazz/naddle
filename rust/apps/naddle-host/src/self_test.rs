@@ -1,6 +1,6 @@
 //! Exercises the pipe, hotkey dispatch and shutdown against a capture that records nothing.
 
-use naddle_core::RecorderPhase;
+use naddle_core::{CaptureMode, FocusPrivacy, LocalStore, RecorderPhase, V3Config};
 use naddle_host::{CapturePort, CaptureStart, HostApp, HostPaths};
 use naddle_ipc::{HostCommand, PipeClient, ReplyCode, load_or_create_token};
 use naddle_windows::{ShellEvent, TrayAction};
@@ -20,6 +20,12 @@ impl CapturePort for Dry {
 
     fn stop(&mut self) {}
     fn set_paused(&mut self, _: bool) {}
+
+    fn set_focus_privacy(&mut self, _: FocusPrivacy) {}
+
+    fn is_masked(&self) -> bool {
+        false
+    }
 
     fn is_alive(&self) -> bool {
         true
@@ -52,6 +58,10 @@ pub async fn run() -> Result<(), Box<dyn Error>> {
         data: root.join("data"),
         default_clip_root: root.join("clips"),
     };
+    // A fixed target, so the test does not depend on a game being open.
+    let mut config = V3Config::new(root.join("clips"));
+    config.defaults.capture = CaptureMode::Display("self-test".into());
+    LocalStore::save_atomic(&paths.data.join("config.json"), &config)?;
     let app = HostApp::new(paths, &pipe, Box::new(Dry(saves.clone())))?;
     let service = app.service();
     let token = load_or_create_token(&root.join(r"data\host.token"))?;

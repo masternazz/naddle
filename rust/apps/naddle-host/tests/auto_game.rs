@@ -1,0 +1,146 @@
+mod common;
+use common::Rig;
+use naddle_core::{
+    CaptureMode, FocusPrivacy, GameProfile, GameWindow, Matcher, Overrides, RecorderPhase,
+};
+use naddle_ipc::ReplyCode;
+
+fn window(id: isize, exe: &str) -> GameWindow {
+    GameWindow {
+        window: id,
+        executable: format!(r"C:\Games\{exe}").into(),
+        fills_monitor: true,
+    }
+}
+
+/// Auto Game with one profile, for `special.exe`.
+fn rig(name: &str) -> Rig {
+    let rig = Rig::new(name);
+    {
+        let mut config = rig.settings.0.lock().unwrap();
+        config.defaults.capture = CaptureMode::AutoGame;
+        config.profiles.push(GameProfile {
+            name: "Special".into(),
+            matcher: Matcher::FileName("special.exe".into()),
+            overrides: Overrides {
+                frames_per_second: Some(30),
+                microphone: Some(false),
+                ..Overrides::default()
+            },
+        });
+    }
+    rig
+}
+
+#[test]
+fn waits_for_a_game_then_records_it() {
+    let rig = rig("wait");
+    let mut host = rig.lifecycle();
+    host.start();
+    assert_eq!(host.status().phase, RecorderPhase::WaitingForGame);
+    assert_eq!(host.save_replay(30), ReplyCode::Rejected);
+    let mut ordinary = window(9, "chat.exe");
+    ordinary.fills_monitor = false;
+    host.observe_foreground(Some(&ordinary));
+    host.observe_foreground(None);
+    assert!(rig.calls().is_empty());
+
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    assert_eq!(rig.calls(), ["start paused=false window=1 fps=60"]);
+    assert_eq!(host.status().phase, RecorderPhase::Buffering);
+}
+
+#[test]
+fn stays_with_the_game_when_another_app_comes_forward() {
+    let rig = rig("sticky");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    rig.calls();
+    host.observe_foreground(Some(&window(2, "video.exe")));
+    host.observe_foreground(None);
+    assert!(rig.calls().is_empty(), "the buffer is not thrown away");
+}
+
+#[test]
+fn a_profiled_game_takes_over_and_applies_its_settings() {
+    let rig = rig("profile");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    rig.calls();
+
+    host.observe_foreground(Some(&window(2, "special.exe")));
+    assert_eq!(rig.calls(), ["stop", "start paused=false window=2 fps=30"]);
+    let status = host.status();
+    assert_eq!(status.active_profile.as_deref(), Some("Special"));
+    assert_eq!(status.audio_routes.len(), 1);
+
+    host.observe_foreground(Some(&window(2, "special.exe")));
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    assert!(rig.calls().is_empty(), "no takeover back");
+}
+
+#[test]
+fn a_closed_game_returns_to_waiting_and_the_next_one_arms() {
+    let rig = rig("closed");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    rig.calls();
+    rig.capture.lock().unwrap().alive = false;
+    host.tick(None);
+    assert_eq!(rig.calls(), ["stop"]);
+    assert_eq!(host.status().phase, RecorderPhase::WaitingForGame);
+    host.observe_foreground(Some(&window(2, "next.exe")));
+    assert_eq!(rig.calls(), ["start paused=false window=2 fps=60"]);
+}
+
+#[test]
+fn a_failed_window_is_not_retried_until_another_comes() {
+    let rig = rig("failed");
+    rig.capture.lock().unwrap().fail_start = true;
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    assert_eq!(rig.calls().len(), 1);
+    rig.capture.lock().unwrap().fail_start = false;
+    host.observe_foreground(Some(&window(2, "next.exe")));
+    assert_eq!(host.status().phase, RecorderPhase::Buffering);
+}
+
+#[test]
+fn nothing_arms_after_shutdown() {
+    let rig = rig("shutdown");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.shutdown();
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    assert!(rig.calls().is_empty());
+}
+
+#[test]
+fn masking_is_reported_and_a_privacy_change_applies_without_a_restart() {
+    let rig = rig("privacy");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    rig.calls();
+    rig.capture.lock().unwrap().masked = true;
+    assert_eq!(host.status().phase, RecorderPhase::PrivacyMasking);
+
+    rig.settings.0.lock().unwrap().defaults.focus_privacy = FocusPrivacy::Continue;
+    assert_eq!(host.reload(1), ReplyCode::Ok);
+    assert_eq!(rig.calls(), ["privacy Continue"]);
+}
+
+#[test]
+fn switching_to_a_display_starts_without_waiting_for_a_game() {
+    let rig = rig("modes");
+    let mut host = rig.lifecycle();
+    host.start();
+    rig.settings.0.lock().unwrap().defaults.capture = CaptureMode::Display("d".into());
+    assert_eq!(host.reload(1), ReplyCode::Ok);
+    assert_eq!(rig.calls(), ["start paused=false"]);
+}

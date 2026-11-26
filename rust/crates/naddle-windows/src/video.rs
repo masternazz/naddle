@@ -3,7 +3,9 @@
 use crate::CapabilityError;
 use std::mem::ManuallyDrop;
 use windows::Win32::Foundation::{HMODULE, RECT};
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP,
+};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
@@ -12,15 +14,28 @@ use windows::core::Interface;
 
 /// A hardware device that capture, conversion and encoding can share across threads.
 pub fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), CapabilityError> {
+    // A machine without a graphics driver, such as a plain virtual machine, gets Windows'
+    // software rasteriser, which has no video features.
+    device_of(
+        D3D_DRIVER_TYPE_HARDWARE,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    )
+    .or_else(|_| device_of(D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+}
+
+fn device_of(
+    driver: D3D_DRIVER_TYPE,
+    flags: D3D11_CREATE_DEVICE_FLAG,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), CapabilityError> {
     let mut device = None;
     let mut context = None;
     // SAFETY: the output pointers are valid; the other arguments request the default adapter.
     unsafe {
         D3D11CreateDevice(
             None,
-            D3D_DRIVER_TYPE_HARDWARE,
+            driver,
             HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            flags,
             None,
             D3D11_SDK_VERSION,
             Some(&mut device),
@@ -66,6 +81,51 @@ pub fn create_texture(
     texture.ok_or_else(|| CapabilityError("no texture".into()))
 }
 
+/// A BGRA texture the processor can read back.
+pub(crate) fn create_staging(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+) -> Result<ID3D11Texture2D, CapabilityError> {
+    let description = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_STAGING,
+        BindFlags: 0,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        MiscFlags: 0,
+    };
+    let mut texture = None;
+    // SAFETY: the description is complete and the output pointer valid.
+    unsafe { device.CreateTexture2D(&description, None, Some(&mut texture))? };
+    texture.ok_or_else(|| CapabilityError("no staging texture".into()))
+}
+
+/// A black picture the same size as the captured one.
+pub(crate) fn create_black(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+) -> Result<ID3D11Texture2D, CapabilityError> {
+    let black = create_texture(device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+    // SAFETY: the view is created for a render-target texture on this device.
+    unsafe {
+        let mut view = None;
+        device.CreateRenderTargetView(&black, None, Some(&mut view))?;
+        let view = view.ok_or_else(|| CapabilityError("no render target".into()))?;
+        let immediate = device.GetImmediateContext()?;
+        immediate.ClearRenderTargetView(&view, &[0.0, 0.0, 0.0, 1.0]);
+    }
+    Ok(black)
+}
+
 /// Converts and scales a BGRA picture to the NV12 the encoder takes.
 pub struct Converter {
     device: ID3D11Device,
@@ -73,8 +133,6 @@ pub struct Converter {
     context: ID3D11VideoContext,
     enumerator: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
-    /// The picture to convert. Capture copies into it.
-    pub source: ID3D11Texture2D,
     width: u32,
     height: u32,
 }
@@ -115,7 +173,6 @@ impl Converter {
             (enumerator, processor)
         };
         Ok(Self {
-            source: create_texture(device, input.0, input.1, DXGI_FORMAT_B8G8R8A8_UNORM)?,
             device: device.clone(),
             video,
             context,
@@ -126,10 +183,10 @@ impl Converter {
         })
     }
 
-    /// A new NV12 texture of the current source picture.
+    /// A new NV12 texture of `picture`.
     // ponytail: a texture per frame, because the encoder holds them for an unknown time. Pool
     // them if allocation shows up in a profile.
-    pub fn convert(&self) -> Result<ID3D11Texture2D, CapabilityError> {
+    pub fn convert(&self, picture: &ID3D11Texture2D) -> Result<ID3D11Texture2D, CapabilityError> {
         let target = create_texture(&self.device, self.width, self.height, DXGI_FORMAT_NV12)?;
         let input_description = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
             FourCC: 0,
@@ -145,7 +202,7 @@ impl Converter {
         unsafe {
             let mut input = None;
             self.video.CreateVideoProcessorInputView(
-                &self.source,
+                picture,
                 &self.enumerator,
                 &input_description,
                 Some(&mut input),

@@ -59,6 +59,46 @@ pub(crate) fn video_type(
     }
 }
 
+pub(crate) fn encoded_frame(sample: &IMFSample) -> Result<EncodedFrame, CapabilityError> {
+    // SAFETY: the locked pointer is valid for `length` bytes until Unlock.
+    unsafe {
+        let buffer = sample.ConvertToContiguousBuffer()?;
+        let mut start = std::ptr::null_mut();
+        let mut length = 0;
+        buffer.Lock(&mut start, None, Some(&mut length))?;
+        let data = std::slice::from_raw_parts(start, length as usize).to_vec();
+        buffer.Unlock()?;
+        Ok(EncodedFrame {
+            time: Duration::from_nanos(sample.GetSampleTime()?.unsigned_abs() * 100),
+            keyframe: sample
+                .GetUINT32(&MFSampleExtension_CleanPoint)
+                .is_ok_and(|v| v != 0),
+            data,
+        })
+    }
+}
+
+pub(crate) fn sequence_header(
+    transform: &IMFTransform,
+    configured: &VideoFormat,
+) -> Result<VideoFormat, CapabilityError> {
+    let mut format = configured.clone();
+    // SAFETY: the blob is allocated by Windows, copied once and freed.
+    unsafe {
+        let current = transform.GetOutputCurrentType(0)?;
+        let mut start = std::ptr::null_mut();
+        let mut length = 0;
+        if current
+            .GetAllocatedBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut start, &mut length)
+            .is_ok()
+        {
+            format.sequence_header = std::slice::from_raw_parts(start, length as usize).to_vec();
+            CoTaskMemFree(Some(start.cast()));
+        }
+    }
+    Ok(format)
+}
+
 pub struct H264Encoder {
     transform: IMFTransform,
     events: IMFMediaEventGenerator,
@@ -202,43 +242,13 @@ impl H264Encoder {
             other => other?,
         }
         let sample = sample.ok_or_else(|| CapabilityError("the encoder gave no sample".into()))?;
-        // SAFETY: the locked pointer is valid for `length` bytes until Unlock.
-        unsafe {
-            let buffer = sample.ConvertToContiguousBuffer()?;
-            let mut start = std::ptr::null_mut();
-            let mut length = 0;
-            buffer.Lock(&mut start, None, Some(&mut length))?;
-            let data = std::slice::from_raw_parts(start, length as usize).to_vec();
-            buffer.Unlock()?;
-            output.push(EncodedFrame {
-                time: Duration::from_nanos(sample.GetSampleTime()?.unsigned_abs() * 100),
-                keyframe: sample
-                    .GetUINT32(&MFSampleExtension_CleanPoint)
-                    .is_ok_and(|v| v != 0),
-                data,
-            });
-        }
+        output.push(encoded_frame(&sample)?);
         Ok(())
     }
 
     /// The format including the sequence header, which exists once output has started.
     pub fn format(&self) -> Result<VideoFormat, CapabilityError> {
-        let mut format = self.format.clone();
-        // SAFETY: the blob is allocated by Windows, copied once and freed.
-        unsafe {
-            let current = self.transform.GetOutputCurrentType(0)?;
-            let mut start = std::ptr::null_mut();
-            let mut length = 0;
-            if current
-                .GetAllocatedBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut start, &mut length)
-                .is_ok()
-            {
-                format.sequence_header =
-                    std::slice::from_raw_parts(start, length as usize).to_vec();
-                CoTaskMemFree(Some(start.cast()));
-            }
-        }
-        Ok(format)
+        sequence_header(&self.transform, &self.format)
     }
 }
 

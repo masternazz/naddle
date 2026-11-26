@@ -12,7 +12,7 @@ use std::time::Duration;
 const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor encoder
-       naddle-doctor record --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
+       naddle-doctor record [--cpu] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
     let displays = capture::displays()?;
@@ -72,7 +72,7 @@ fn encoder_report() -> Result<(), CapabilityError> {
 
 /// Records the primary display, the default output and the default microphone. The file is
 /// deleted afterwards unless a path to keep it was given.
-fn record_report(seconds: &str, keep: Option<&str>) -> Result<(), CapabilityError> {
+fn record_report(seconds: &str, keep: Option<&str>, cpu: bool) -> Result<(), CapabilityError> {
     let seconds: u64 = seconds
         .parse()
         .ok()
@@ -98,6 +98,8 @@ fn record_report(seconds: &str, keep: Option<&str>) -> Result<(), CapabilityErro
         retention: Duration::from_secs(seconds),
         routes: vec![AudioRoute::System, AudioRoute::Microphone],
         start_paused: false,
+        force_cpu: cpu,
+        focus_privacy: None,
     })?;
     let started = recorder.started.clone();
     println!(
@@ -125,21 +127,25 @@ fn record_report(seconds: &str, keep: Option<&str>) -> Result<(), CapabilityErro
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let mut arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let cpu = arguments.starts_with(&["record", "--cpu"]);
+    if cpu {
+        arguments.remove(1);
+    }
     // Anything unrecognised prints usage and touches nothing.
     let outcome = match arguments[..] {
         ["capture"] => capture_report(false),
         ["capture", "--probe-first-display"] => capture_report(true),
         ["audio", "--list"] => audio_report(),
         ["encoder"] => encoder_report(),
-        ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None),
+        ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None, cpu),
         [
             "record",
             "--capture-screen-and-audio",
             seconds,
             "--keep",
             path,
-        ] => record_report(seconds, Some(path)),
+        ] => record_report(seconds, Some(path), cpu),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

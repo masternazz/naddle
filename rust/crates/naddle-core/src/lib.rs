@@ -1,5 +1,6 @@
 //! Platform-independent Naddle V3 types and policies.
 
+mod auto_game;
 mod catalog;
 mod config;
 mod error;
@@ -10,6 +11,7 @@ mod status;
 mod storage;
 mod storage_policy;
 
+pub use auto_game::{GameWindow, Settle, has_profile, is_game};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
 pub use config::{CaptureMode, EncoderChoice, FocusPrivacy, RecorderSettings, V3Config};
 pub use error::StoreError;

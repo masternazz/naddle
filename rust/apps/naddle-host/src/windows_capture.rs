@@ -1,7 +1,7 @@
 //! The Host's capture port, backed by the Windows recorder.
 
 use crate::{CapturePort, CaptureStart};
-use naddle_core::{AudioRoute, CaptureMode, EncoderChoice};
+use naddle_core::{AudioRoute, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow};
 use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture};
 use std::path::Path;
 use std::time::Duration;
@@ -14,7 +14,7 @@ pub struct WindowsCapture {
 }
 
 /// Turns saved settings into a live handle. Window handles are only valid for this session.
-fn source(mode: &CaptureMode) -> Result<SourceHandle, String> {
+fn source(mode: &CaptureMode, game: Option<&GameWindow>) -> Result<SourceHandle, String> {
     match mode {
         CaptureMode::Display(id) => capture::displays()
             .map_err(|error| error.to_string())?
@@ -27,18 +27,15 @@ fn source(mode: &CaptureMode) -> Result<SourceHandle, String> {
             .and_then(|hex| isize::from_str_radix(hex, 16).ok())
             .map(SourceHandle::Window)
             .ok_or_else(|| "the chosen window is not valid".into()),
-        CaptureMode::AutoGame => {
-            Err("Auto Game is not built in V3 yet; choose a display or window".into())
-        }
+        CaptureMode::AutoGame => game
+            .map(|game| SourceHandle::Window(game.window))
+            .ok_or_else(|| "no game has been chosen".into()),
     }
 }
 
 impl CapturePort for WindowsCapture {
     fn start(&mut self, plan: &CaptureStart) -> Result<(), String> {
         let settings = &plan.settings;
-        if settings.encoder == EncoderChoice::Cpu {
-            return Err("CPU encoding is not built in V3 yet".into());
-        }
         let mut routes = Vec::new();
         if settings.system_audio {
             routes.push(AudioRoute::System);
@@ -48,14 +45,18 @@ impl CapturePort for WindowsCapture {
         }
         let retention = Duration::from_secs(settings.replay_seconds.into());
         let recorder = Recorder::start(RecorderOptions {
-            source: source(&settings.capture)?,
+            source: source(&settings.capture, plan.game.as_ref())?,
+            // An explicitly chosen target is recorded whatever is in front.
+            focus_privacy: plan.game.is_some().then_some(settings.focus_privacy),
             frames_per_second: settings.frames_per_second,
             bits_per_second: settings.bitrate_bits_per_second,
             retention,
             routes,
+            force_cpu: settings.encoder == EncoderChoice::Cpu,
             start_paused: plan.paused,
         })
         .map_err(|error| error.to_string())?;
+        println!("encoding with {}", recorder.started.encoder);
         for missing in &recorder.started.missing_audio {
             eprintln!("audio not captured: {missing}");
         }
@@ -72,6 +73,16 @@ impl CapturePort for WindowsCapture {
         if let Some(recorder) = &self.recorder {
             recorder.set_paused(paused);
         }
+    }
+
+    fn set_focus_privacy(&mut self, policy: FocusPrivacy) {
+        if let Some(recorder) = &self.recorder {
+            recorder.set_focus_privacy(policy);
+        }
+    }
+
+    fn is_masked(&self) -> bool {
+        self.recorder.as_ref().is_some_and(Recorder::is_masked)
     }
 
     fn is_alive(&self) -> bool {

@@ -48,7 +48,11 @@ fn reload_restarts_only_when_capture_settings_change() {
 
     rig.settings.0.lock().unwrap().defaults.focus_privacy = FocusPrivacy::PauseCapture;
     assert_eq!(host.reload(1), ReplyCode::Ok);
-    assert!(rig.calls().is_empty(), "a policy change keeps the buffer");
+    assert_eq!(
+        rig.calls(),
+        ["privacy PauseCapture"],
+        "a policy change keeps the buffer"
+    );
     assert_eq!(host.status().revision, 1);
 
     rig.settings.0.lock().unwrap().defaults.replay_seconds = 120;

@@ -2,18 +2,25 @@
 
 use crate::CapabilityError;
 use crate::audio::{AudioChunk, AudioStream};
-use crate::encoder::{H264Encoder, VideoFormat};
+use crate::encoder::{EncodedFrame, H264Encoder, VideoFormat};
+use crate::foreground::is_foreground;
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::{BLOCK_BYTES, SAMPLE_RATE, write_mp4};
 use crate::screen::{ScreenSource, SourceHandle};
-use crate::video::{Converter, create_device};
-use naddle_core::{AudioPacket, AudioRoute, ClipJob, ReplayBuffer, ReplayClock, VideoFrame};
+use crate::software::SoftwareEncoder;
+use crate::video::{Converter, create_black, create_device, create_texture};
+use naddle_core::{
+    AudioPacket, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
+    VideoFrame,
+};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 #[derive(Clone, Debug)]
@@ -24,8 +31,12 @@ pub struct RecorderOptions {
     pub retention: Duration,
     /// `System` records the default output, `Microphone` the default microphone.
     pub routes: Vec<AudioRoute>,
+    /// Encode on the processor even where a graphics encoder exists.
+    pub force_cpu: bool,
     /// Encode nothing, not even a first frame, until unpaused.
     pub start_paused: bool,
+    /// What to do while the captured window is not in front. `None` records regardless.
+    pub focus_privacy: Option<FocusPrivacy>,
 }
 
 #[derive(Clone, Debug)]
@@ -44,15 +55,102 @@ struct Frozen {
 
 enum Command {
     Pause(bool),
+    Privacy(FocusPrivacy),
     Save(Duration, Sender<Result<Frozen, String>>),
     Finished(u64),
     Stop,
+}
+
+/// Whichever way pictures are turned into H.264.
+enum Video {
+    Graphics(Box<(Converter, H264Encoder)>),
+    Processor(Box<SoftwareEncoder>),
+}
+
+impl Video {
+    /// The graphics encoder, or the processor if that is unavailable or not wanted.
+    fn open(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        source: (u32, u32),
+        format: VideoFormat,
+        force_cpu: bool,
+    ) -> Result<Self, CapabilityError> {
+        let graphics = || {
+            let size = (format.width, format.height);
+            let rate = format.frames_per_second;
+            let converter = Converter::new(device, context, source, size, rate)?;
+            let encoder = H264Encoder::new(device, format.clone())?;
+            Ok::<_, CapabilityError>(Self::Graphics(Box::new((converter, encoder))))
+        };
+        let refused = if force_cpu {
+            None
+        } else {
+            match graphics() {
+                Ok(video) => return Ok(video),
+                Err(error) => Some(error),
+            }
+        };
+        SoftwareEncoder::new(device, context, source, format.clone())
+            .map(|encoder| Self::Processor(Box::new(encoder)))
+            .map_err(|error| match refused {
+                Some(first) => CapabilityError(format!("{first}; and on the processor: {error}")),
+                None => error,
+            })
+    }
+
+    fn name(&self) -> String {
+        match self {
+            Self::Graphics(parts) => parts.1.name.clone(),
+            Self::Processor(encoder) => format!("{} (processor)", encoder.name),
+        }
+    }
+
+    fn ready(&self) -> bool {
+        match self {
+            Self::Graphics(parts) => parts.1.ready(),
+            Self::Processor(_) => true,
+        }
+    }
+
+    fn submit(
+        &mut self,
+        picture: &ID3D11Texture2D,
+        time: Duration,
+        duration: Duration,
+    ) -> Result<(), CapabilityError> {
+        match self {
+            Self::Graphics(parts) => {
+                let converted = parts.0.convert(picture)?;
+                parts.1.submit(&converted, time, duration)
+            }
+            Self::Processor(encoder) => encoder.submit(picture, time, duration),
+        }
+    }
+
+    fn poll(&mut self, output: &mut Vec<EncodedFrame>) -> Result<(), CapabilityError> {
+        match self {
+            Self::Graphics(parts) => parts.1.poll(output),
+            Self::Processor(encoder) => {
+                encoder.poll(output);
+                Ok(())
+            }
+        }
+    }
+
+    fn format(&self) -> Result<VideoFormat, CapabilityError> {
+        match self {
+            Self::Graphics(parts) => parts.1.format(),
+            Self::Processor(encoder) => encoder.format(),
+        }
+    }
 }
 
 pub struct Recorder {
     commands: Sender<Command>,
     thread: Option<JoinHandle<()>>,
     alive: Arc<AtomicBool>,
+    masked: Arc<AtomicBool>,
     failure: Arc<Mutex<Option<String>>>,
     routes: Vec<AudioRoute>,
     pub started: Started,
@@ -78,9 +176,11 @@ impl Recorder {
         let alive = Arc::new(AtomicBool::new(true));
         let failure = Arc::new(Mutex::new(None));
         let routes = options.routes.clone();
+        let masked = Arc::new(AtomicBool::new(false));
+        let masking = masked.clone();
         let (running, reason) = (alive.clone(), failure.clone());
         let thread = std::thread::spawn(move || {
-            if let Err(error) = run(options, &inbox, &ready) {
+            if let Err(error) = run(options, &inbox, &ready, &masking) {
                 // Before readiness this answers `start`; afterwards nobody is listening.
                 let _ = ready.send(Err(CapabilityError(error.0.clone())));
                 *reason.lock().unwrap_or_else(|p| p.into_inner()) = Some(error.0);
@@ -94,6 +194,7 @@ impl Recorder {
             commands,
             thread: Some(thread),
             alive,
+            masked,
             failure,
             routes,
             started,
@@ -114,6 +215,15 @@ impl Recorder {
 
     pub fn set_paused(&self, paused: bool) {
         let _ = self.commands.send(Command::Pause(paused));
+    }
+
+    pub fn set_focus_privacy(&self, policy: FocusPrivacy) {
+        let _ = self.commands.send(Command::Privacy(policy));
+    }
+
+    /// True while privacy is masking or pausing capture.
+    pub fn is_masked(&self) -> bool {
+        self.masked.load(Ordering::SeqCst)
     }
 
     /// Writes the last `window` to `path`. Capture continues while the file is written.
@@ -146,21 +256,24 @@ fn run(
     options: RecorderOptions,
     inbox: &Receiver<Command>,
     ready: &Sender<Result<Started, CapabilityError>>,
+    masked: &AtomicBool,
 ) -> Result<(), CapabilityError> {
     let _media = MediaFoundation::start()?;
     let (device, context) = create_device()?;
     let screen = ScreenSource::start(&device, options.source)?;
     // H.264 needs even dimensions.
     let size = (screen.width & !1, screen.height & !1);
-    let converter = Converter::new(
+    let captured = create_texture(
+        &device,
+        screen.width,
+        screen.height,
+        DXGI_FORMAT_B8G8R8A8_UNORM,
+    )?;
+    let black = create_black(&device, screen.width, screen.height)?;
+    let mut encoder = Video::open(
         &device,
         &context,
         (screen.width, screen.height),
-        size,
-        options.frames_per_second,
-    )?;
-    let mut encoder = H264Encoder::new(
-        &device,
         VideoFormat {
             width: size.0,
             height: size.1,
@@ -168,6 +281,7 @@ fn run(
             bits_per_second: options.bits_per_second,
             sequence_header: Vec::new(),
         },
+        options.force_cpu,
     )?;
     let (sink, sound) = mpsc::channel::<AudioChunk>();
     let mut streams = Vec::new();
@@ -183,13 +297,19 @@ fn run(
     let mut replay = ReplayBuffer::new(options.retention, 2);
     let epoch = now();
     let mut clock = ReplayClock::new(epoch);
-    if options.start_paused {
+    let mut paused = options.start_paused;
+    if paused {
         clock.pause(epoch);
     }
+    let mut privacy = PrivacyTimeline::new(options.routes.iter().copied().collect());
+    let mut focus_privacy = options.focus_privacy;
+    // What is in force now because the window is not in front.
+    let mut policy = None;
+    let mut holding = paused;
     let _ = ready.send(Ok(Started {
         width: size.0,
         height: size.1,
-        encoder: encoder.name.clone(),
+        encoder: encoder.name(),
         missing_audio,
     }));
 
@@ -199,10 +319,10 @@ fn run(
     loop {
         loop {
             match inbox.try_recv() {
-                Ok(Command::Pause(true)) => clock.pause(now()),
-                Ok(Command::Pause(false)) => {
-                    clock.resume(now());
-                    next = now();
+                Ok(Command::Pause(pause)) => paused = pause,
+                // Only a recorder that follows focus has a policy to change.
+                Ok(Command::Privacy(chosen)) => {
+                    focus_privacy = focus_privacy.map(|_| chosen);
                 }
                 Ok(Command::Save(window, reply)) => {
                     let frozen = encoder.format().map_err(|e| e.0).and_then(|format| {
@@ -221,9 +341,35 @@ fn run(
         if screen.closed() {
             return Err(CapabilityError("the captured window closed".into()));
         }
+        // Decided before any audio or picture from this moment is handled.
+        let wanted = match options.source {
+            SourceHandle::Window(window) if !is_foreground(window) => focus_privacy,
+            _ => None,
+        };
+        if wanted != policy {
+            policy = wanted;
+            privacy.change(now(), policy);
+            masked.store(
+                matches!(
+                    policy,
+                    Some(FocusPrivacy::MaskVideoKeepMic | FocusPrivacy::PauseCapture)
+                ),
+                Ordering::SeqCst,
+            );
+        }
+        let hold = paused || policy == Some(FocusPrivacy::PauseCapture);
+        if hold != holding {
+            holding = hold;
+            if hold {
+                clock.pause(now());
+            } else {
+                clock.resume(now());
+                next = now();
+            }
+        }
         // Windows delivers a frame only when something changes, so the last one is re-encoded
         // to keep a steady frame rate.
-        have_picture |= screen.copy_latest(&context, &converter.source)?;
+        have_picture |= screen.copy_latest(&context, &captured)?;
         encoder.poll(&mut encoded)?;
         for frame in encoded.drain(..) {
             // An out-of-order frame would corrupt the file; it is left out.
@@ -239,7 +385,9 @@ fn run(
             if let Some(time) = clock.map(next)
                 && encoder.ready()
             {
-                encoder.submit(&converter.convert()?, time, interval)?;
+                let masked = policy == Some(FocusPrivacy::MaskVideoKeepMic);
+                let picture = if masked { &black } else { &captured };
+                encoder.submit(picture, time, interval)?;
             }
             next += interval;
             // After a stall, resume at the present rather than encoding a burst.
@@ -250,6 +398,11 @@ fn run(
         for chunk in sound.try_iter() {
             let blocks = chunk.data.len() as u64 / u64::from(BLOCK_BYTES);
             let duration = Duration::from_nanos(blocks * 1_000_000_000 / u64::from(SAMPLE_RATE));
+            // Judged by when it was captured, not by when it arrived here.
+            let until = chunk.captured_at + duration;
+            if !privacy.allows(chunk.route, chunk.captured_at, until) {
+                continue;
+            }
             // A buffer that touches a pause is dropped whole.
             let (Some(start), Some(end)) = (
                 clock.map(chunk.captured_at),

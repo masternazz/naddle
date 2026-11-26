@@ -1,0 +1,85 @@
+//! Which window Auto Game may record.
+
+use crate::{ExecutableIdentity, GameProfile, RecorderSettings, resolve_profile};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// Parts of Windows and of Naddle that are never recorded as games.
+const NEVER: [&str; 11] = [
+    "applicationframehost.exe",
+    "dwm.exe",
+    "explorer.exe",
+    "lockapp.exe",
+    "searchhost.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "taskhostw.exe",
+    "textinputhost.exe",
+    "naddle-host.exe",
+    "naddle-studio.exe",
+];
+
+/// A window that is in front.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameWindow {
+    pub window: isize,
+    pub executable: PathBuf,
+    /// Covers its whole monitor, as full-screen and borderless games do.
+    pub fills_monitor: bool,
+}
+
+/// An ordinary window is recorded only if the user made a profile for it, so a chat or browser
+/// that happens to be in front is not captured.
+pub fn is_game(candidate: &GameWindow, profiles: &[GameProfile], excluded: &[String]) -> bool {
+    let path = candidate.executable.to_string_lossy();
+    let name = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    if NEVER
+        .iter()
+        .copied()
+        .chain(excluded.iter().map(String::as_str))
+        .any(|never| never.eq_ignore_ascii_case(name))
+    {
+        return false;
+    }
+    candidate.fills_monitor || has_profile(candidate, profiles)
+}
+
+pub fn has_profile(candidate: &GameWindow, profiles: &[GameProfile]) -> bool {
+    let identity = ExecutableIdentity {
+        path: candidate.executable.clone(),
+    };
+    resolve_profile(&RecorderSettings::default(), profiles, &identity)
+        .profile_name
+        .is_some()
+}
+
+/// Passes a value on only once it has stayed the same for `delay`.
+pub struct Settle<T> {
+    delay: Duration,
+    current: Option<(T, Duration)>,
+}
+
+impl<T: Clone + PartialEq> Settle<T> {
+    pub fn new(delay: Duration) -> Self {
+        Self {
+            delay,
+            current: None,
+        }
+    }
+
+    pub fn observe(&mut self, value: Option<T>, now: Duration) -> Option<T> {
+        match (value, &self.current) {
+            (None, _) => {
+                self.current = None;
+                None
+            }
+            (Some(value), Some((held, since))) if *held == value => {
+                (now.saturating_sub(*since) >= self.delay).then_some(value)
+            }
+            (Some(value), _) => {
+                self.current = Some((value, now));
+                None
+            }
+        }
+    }
+}

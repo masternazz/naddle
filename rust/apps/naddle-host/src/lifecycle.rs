@@ -2,8 +2,9 @@
 
 use crate::{RecoveryJournal, SettingsSource};
 use naddle_core::{
-    AudioRoute, CaptureKind, CaptureMode, Document, HostStatus, RecorderPhase, RecorderSettings,
-    StorageDecision, StorageHealth, StoreError, V3Config, decide_storage,
+    AudioRoute, CaptureKind, CaptureMode, Document, ExecutableIdentity, FocusPrivacy, GameWindow,
+    HostStatus, RecorderPhase, RecorderSettings, StorageDecision, StorageHealth, StoreError,
+    V3Config, decide_storage, has_profile, is_game, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
 use std::path::{Path, PathBuf};
@@ -11,16 +12,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug)]
 pub struct CaptureStart {
+    /// The settings in force, with any game profile already applied.
     pub settings: RecorderSettings,
     /// Capture nothing, not even a first frame, until unpaused.
     pub paused: bool,
+    /// The window to record in Auto Game.
+    pub game: Option<GameWindow>,
 }
 
-/// The replay pipeline. The Windows implementation arrives with the capture adapters.
+/// The replay pipeline.
 pub trait CapturePort: Send {
     fn start(&mut self, plan: &CaptureStart) -> Result<(), String>;
     fn stop(&mut self);
     fn set_paused(&mut self, paused: bool);
+    fn set_focus_privacy(&mut self, policy: FocusPrivacy);
+    /// True while privacy is masking or pausing because the game is not in front.
+    fn is_masked(&self) -> bool;
     /// False once the target closed or the device was lost.
     fn is_alive(&self) -> bool;
     /// Writes the clip to `partial`, then renames it to `finished`.
@@ -31,6 +38,8 @@ pub trait CapturePort: Send {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum State {
     Stopped,
+    /// Auto Game has no game to record.
+    Waiting,
     Running,
     Faulted(String),
 }
@@ -41,6 +50,8 @@ pub struct HostLifecycle {
     journal: RecoveryJournal,
     config: V3Config,
     state: State,
+    /// The Auto Game window being recorded, or the one that last failed.
+    game: Option<GameWindow>,
     /// The user's choice. It outlives every restart.
     paused: bool,
     storage_paused: bool,
@@ -57,7 +68,22 @@ fn pipeline_settings(settings: &RecorderSettings) -> RecorderSettings {
     RecorderSettings {
         focus_privacy: defaults.focus_privacy,
         reserve_bytes: defaults.reserve_bytes,
+        excluded_executables: defaults.excluded_executables,
         ..settings.clone()
+    }
+}
+
+/// The defaults, or the profile of the game being recorded.
+fn effective(config: &V3Config, game: Option<&GameWindow>) -> (RecorderSettings, Option<String>) {
+    match game {
+        Some(game) if config.defaults.capture == CaptureMode::AutoGame => {
+            let identity = ExecutableIdentity {
+                path: game.executable.clone(),
+            };
+            let found = resolve_profile(&config.defaults, &config.profiles, &identity);
+            (found.settings, found.profile_name)
+        }
+        _ => (config.defaults.clone(), None),
     }
 }
 
@@ -75,6 +101,7 @@ impl HostLifecycle {
             journal,
             config,
             state: State::Stopped,
+            game: None,
             paused: false,
             storage_paused: false,
             free_bytes: None,
@@ -94,9 +121,14 @@ impl HostLifecycle {
         if self.state == State::Running {
             return;
         }
+        if self.auto_game() && self.game.is_none() {
+            self.state = State::Waiting;
+            return;
+        }
         let plan = CaptureStart {
-            settings: self.config.defaults.clone(),
+            settings: effective(&self.config, self.game.as_ref()).0,
             paused: self.holding(),
+            game: self.game.clone().filter(|_| self.auto_game()),
         };
         self.state = match self.capture.start(&plan) {
             Ok(()) => State::Running,
@@ -133,6 +165,43 @@ impl HostLifecycle {
         self.apply_hold(was_holding);
         if self.state == State::Running && !self.capture.is_alive() {
             self.stop();
+            // Auto Game waits for the next game rather than reopening a window that has gone.
+            self.game = None;
+            self.start();
+        }
+    }
+
+    /// Auto Game's choice of window, given the one that has stayed in front. The game being
+    /// recorded is kept, so looking at something else does not discard its buffer; only an app
+    /// with a profile takes over from one without.
+    pub fn observe_foreground(&mut self, front: Option<&GameWindow>) {
+        if !self.auto_game() {
+            return;
+        }
+        let excluded = &self.config.defaults.excluded_executables;
+        let Some(front) = front.filter(|w| is_game(w, &self.config.profiles, excluded)) else {
+            return;
+        };
+        let new_window = self
+            .game
+            .as_ref()
+            .is_none_or(|game| game.window != front.window);
+        let switch = match &self.state {
+            State::Stopped => false,
+            State::Waiting => true,
+            State::Faulted(_) => new_window,
+            State::Running => {
+                new_window
+                    && has_profile(front, &self.config.profiles)
+                    && self
+                        .game
+                        .as_ref()
+                        .is_some_and(|game| !has_profile(game, &self.config.profiles))
+            }
+        };
+        if switch {
+            self.stop();
+            self.game = Some(front.clone());
             self.start();
         }
     }
@@ -146,8 +215,13 @@ impl HostLifecycle {
         if let Err(reason) = config.validate() {
             return self.refuse(reason);
         }
+        let before = effective(&self.config, self.game.as_ref()).0;
+        let after = effective(&config, self.game.as_ref()).0;
         let restart = config.clip_root != self.config.clip_root
-            || pipeline_settings(&config.defaults) != pipeline_settings(&self.config.defaults);
+            || pipeline_settings(&before) != pipeline_settings(&after);
+        if config.defaults.capture != self.config.defaults.capture {
+            self.game = None;
+        }
         self.config = config;
         self.revision = revision;
         self.notice = None;
@@ -156,7 +230,10 @@ impl HostLifecycle {
                 self.stop();
                 self.start();
             }
-            State::Faulted(_) => self.start(),
+            State::Running if before.focus_privacy != after.focus_privacy => {
+                self.capture.set_focus_privacy(after.focus_privacy);
+            }
+            State::Waiting | State::Faulted(_) => self.start(),
             _ => {}
         }
         ReplyCode::Ok
@@ -205,7 +282,7 @@ impl HostLifecycle {
     }
 
     pub fn status(&self) -> HostStatus {
-        let settings = &self.config.defaults;
+        let (settings, active_profile) = effective(&self.config, self.game.as_ref());
         let mut audio_routes = Vec::new();
         if settings.system_audio {
             audio_routes.push(AudioRoute::System);
@@ -215,11 +292,18 @@ impl HostLifecycle {
         }
         let (phase, detail) = match &self.state {
             State::Stopped => (RecorderPhase::Idle, self.notice.clone()),
+            State::Waiting => (
+                RecorderPhase::WaitingForGame,
+                Some("open a full-screen game, or one that has a profile".into()),
+            ),
             State::Running if self.storage_paused => (
                 RecorderPhase::StoragePaused,
                 Some("free space is below the reserve; no clips were deleted".into()),
             ),
             State::Running if self.paused => (RecorderPhase::Paused, self.notice.clone()),
+            State::Running if self.capture.is_masked() => {
+                (RecorderPhase::PrivacyMasking, self.notice.clone())
+            }
             State::Running => (RecorderPhase::Buffering, self.notice.clone()),
             State::Faulted(reason) => (RecorderPhase::Faulted, Some(reason.clone())),
         };
@@ -230,7 +314,7 @@ impl HostLifecycle {
                 CaptureMode::Window(_) => CaptureKind::Window,
                 CaptureMode::Display(_) => CaptureKind::Display,
             },
-            active_profile: None,
+            active_profile,
             storage: StorageHealth {
                 free_bytes: self.free_bytes,
                 reserve_bytes: settings.reserve_bytes,
@@ -239,6 +323,10 @@ impl HostLifecycle {
             revision: self.revision,
             detail,
         }
+    }
+
+    fn auto_game(&self) -> bool {
+        self.config.defaults.capture == CaptureMode::AutoGame
     }
 
     /// True while either the user or the storage reserve keeps capture paused.

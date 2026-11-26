@@ -59,6 +59,10 @@ pub(crate) fn hardware_h264() -> Result<Vec<IMFActivate>, CapabilityError> {
     enumerate(MFT_ENUM_FLAG_HARDWARE)
 }
 
+pub(crate) fn software_h264() -> Result<Vec<IMFActivate>, CapabilityError> {
+    enumerate(MFT_ENUM_FLAG_SYNCMFT)
+}
+
 pub(crate) fn friendly_name(activate: &IMFActivate) -> String {
     let mut text = PWSTR::null();
     let mut length = 0;

@@ -34,6 +34,9 @@ pub struct RecorderSettings {
     pub reserve_bytes: u64,
     pub microphone: bool,
     pub system_audio: bool,
+    /// Programs Auto Game must never record.
+    #[serde(default)]
+    pub excluded_executables: Vec<String>,
 }
 
 impl Default for RecorderSettings {
@@ -48,6 +51,7 @@ impl Default for RecorderSettings {
             reserve_bytes: 2 << 30,
             microphone: true,
             system_audio: true,
+            excluded_executables: Vec::new(),
         }
     }
 }

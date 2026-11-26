@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use naddle_core::{StoreError, V3Config};
+use naddle_core::{CaptureMode, FocusPrivacy, StoreError, V3Config};
 use naddle_host::{CapturePort, CaptureStart, HostLifecycle, RecoveryJournal, SettingsSource};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -10,6 +10,7 @@ pub struct Capture {
     pub alive: bool,
     pub fail_start: bool,
     pub fail_save: bool,
+    pub masked: bool,
 }
 
 pub struct FakeCapture(pub Arc<Mutex<Capture>>);
@@ -17,7 +18,12 @@ pub struct FakeCapture(pub Arc<Mutex<Capture>>);
 impl CapturePort for FakeCapture {
     fn start(&mut self, plan: &CaptureStart) -> Result<(), String> {
         let mut capture = self.0.lock().unwrap();
-        capture.calls.push(format!("start paused={}", plan.paused));
+        let mut call = format!("start paused={}", plan.paused);
+        if let Some(game) = &plan.game {
+            let fps = plan.settings.frames_per_second;
+            call += &format!(" window={} fps={fps}", game.window);
+        }
+        capture.calls.push(call);
         if capture.fail_start {
             return Err("no device".into());
         }
@@ -37,6 +43,15 @@ impl CapturePort for FakeCapture {
             .unwrap()
             .calls
             .push(format!("paused={paused}"));
+    }
+
+    fn set_focus_privacy(&mut self, policy: FocusPrivacy) {
+        let call = format!("privacy {policy:?}");
+        self.0.lock().unwrap().calls.push(call);
+    }
+
+    fn is_masked(&self) -> bool {
+        self.0.lock().unwrap().masked
     }
 
     fn is_alive(&self) -> bool {
@@ -81,9 +96,12 @@ impl Rig {
             std::env::temp_dir().join(format!("naddle-v3-host-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let mut config = V3Config::new(dir.join("clips"));
+        // Most tests are about the lifecycle, so capture needs no game to appear.
+        config.defaults.capture = CaptureMode::Display("d".into());
         Self {
             capture: Arc::default(),
-            settings: Settings(Arc::new(Mutex::new(V3Config::new(dir.join("clips"))))),
+            settings: Settings(Arc::new(Mutex::new(config))),
             dir,
         }
     }
