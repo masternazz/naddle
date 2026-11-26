@@ -24,7 +24,7 @@ pub use capability::CapabilityError;
 pub use foreground::foreground;
 pub use free_space::free_bytes;
 pub use hotkeys::Hotkey;
-pub use recorder::{Recorder, RecorderOptions, Started};
+pub use recorder::{Clip, Recorder, RecorderOptions, Started};
 pub use screen::SourceHandle;
 pub use time::local_timestamp;
 pub use tray::{Shell, ShellEvent, TrayAction};

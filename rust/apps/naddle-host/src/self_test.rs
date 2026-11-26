@@ -1,7 +1,7 @@
 //! Exercises the pipe, hotkey dispatch and shutdown against a capture that records nothing.
 
 use naddle_core::{CaptureMode, FocusPrivacy, LocalStore, RecorderPhase, V3Config};
-use naddle_host::{CapturePort, CaptureStart, HostApp, HostPaths};
+use naddle_host::{CapturePort, CaptureStart, ClipWriter, HostApp, HostPaths};
 use naddle_ipc::{HostCommand, PipeClient, ReplyCode, load_or_create_token};
 use naddle_windows::{ShellEvent, TrayAction};
 use std::error::Error;
@@ -35,9 +35,12 @@ impl CapturePort for Dry {
         true
     }
 
-    fn save(&mut self, _: u32, _: &Path, _: &Path) -> Result<(), String> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+    fn freeze(&mut self, _: u32, _: &Path, _: &Path) -> Result<ClipWriter, String> {
+        let saves = self.0.clone();
+        Ok(Box::new(move || {
+            saves.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }))
     }
 
     fn add_marker(&mut self) -> Result<(), String> {

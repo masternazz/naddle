@@ -90,10 +90,18 @@ fn a_closed_game_returns_to_waiting_and_the_next_one_arms() {
     rig.calls();
     rig.capture.lock().unwrap().alive = false;
     host.tick(None);
-    assert_eq!(rig.calls(), ["stop"]);
+    assert!(rig.calls().is_empty(), "the replay is not thrown away");
     assert_eq!(host.status().phase, RecorderPhase::WaitingForGame);
+    assert!(host.status().buffered_seconds > 0);
+    assert_eq!(host.save_replay(30), ReplyCode::Ok);
+    assert_eq!(rig.calls(), ["save 30"]);
+    assert!(
+        rig.files()[0].starts_with("game "),
+        "filed under the closed game"
+    );
     host.observe_foreground(Some(&window(2, "next.exe")));
-    assert_eq!(rig.calls(), ["start paused=false window=2 fps=60"]);
+    assert_eq!(rig.calls(), ["stop", "start paused=false window=2 fps=60"]);
+    host.shutdown();
 }
 
 #[test]

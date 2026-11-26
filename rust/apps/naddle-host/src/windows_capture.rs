@@ -1,6 +1,6 @@
 //! The Host's capture port, backed by the Windows recorder.
 
-use crate::{CapturePort, CaptureStart};
+use crate::{CapturePort, CaptureStart, ClipWriter};
 use naddle_core::{AudioRoute, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow};
 use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture};
 use std::path::Path;
@@ -94,16 +94,23 @@ impl CapturePort for WindowsCapture {
         self.recorder.as_ref().is_some_and(Recorder::is_alive)
     }
 
-    fn save(&mut self, seconds: u32, partial: &Path, finished: &Path) -> Result<(), String> {
+    fn freeze(
+        &mut self,
+        seconds: u32,
+        partial: &Path,
+        finished: &Path,
+    ) -> Result<ClipWriter, String> {
         let recorder = self.recorder.as_ref().ok_or("nothing is being captured")?;
         if let Some(folder) = partial.parent() {
             std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
         let window = Duration::from_secs(seconds.into()).min(self.retention);
-        recorder
-            .save(window, partial)
-            .map_err(|error| error.to_string())?;
-        std::fs::rename(partial, finished).map_err(|error| error.to_string())
+        let clip = recorder.freeze(window).map_err(|error| error.to_string())?;
+        let (partial, finished) = (partial.to_path_buf(), finished.to_path_buf());
+        Ok(Box::new(move || {
+            clip.write(&partial).map_err(|error| error.to_string())?;
+            std::fs::rename(&partial, &finished).map_err(|error| error.to_string())
+        }))
     }
 
     fn add_marker(&mut self) -> Result<(), String> {

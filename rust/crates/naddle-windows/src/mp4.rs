@@ -71,6 +71,12 @@ pub fn write_mp4(
     routes: &[AudioRoute],
 ) -> Result<(), CapabilityError> {
     let _started = MediaFoundation::start()?;
+    let end = job.video.last().map_or(Duration::ZERO, |f| {
+        (f.start + f.duration).saturating_sub(job.zero)
+    });
+    let end_bytes = (end.as_nanos() * u128::from(PCM_BYTES_PER_SECOND) / 1_000_000_000) as usize
+        / BLOCK_BYTES as usize
+        * BLOCK_BYTES as usize;
     let mut tracks: Vec<Vec<u8>> = routes
         .iter()
         .map(|&route| {
@@ -83,6 +89,12 @@ pub fn write_mp4(
             )
         })
         .filter(|pcm| !pcm.is_empty())
+        // Every track must reach the end of the picture. The writer waits for a lagging stream,
+        // and Windows delivers nothing while the computer is silent.
+        .map(|mut pcm| {
+            pcm.resize(end_bytes, 0);
+            pcm
+        })
         .collect();
     if tracks.len() > 1 {
         tracks.insert(0, mix_pcm(&tracks));
@@ -90,10 +102,12 @@ pub fn write_mp4(
     // SAFETY: the writer is configured before BeginWriting and used only on this thread.
     unsafe {
         let mut attributes = None;
-        MFCreateAttributes(&mut attributes, 1)?;
+        MFCreateAttributes(&mut attributes, 2)?;
         let attributes = attributes.ok_or_else(|| CapabilityError("no attributes".into()))?;
         // The path ends in `.partial`, so the container cannot be inferred from it.
         attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+        // A file is written as fast as the disk allows; there is no live source to pace.
+        attributes.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
         let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attributes)?;
         let video = video_type(&MFVideoFormat_H264, format)?;
         let video_stream = writer.AddStream(&video)?;
@@ -107,10 +121,6 @@ pub fn write_mp4(
         writer.BeginWriting()?;
 
         let mut written = vec![0usize; tracks.len()];
-        let end = job
-            .video
-            .last()
-            .map_or(Duration::ZERO, |f| f.start + f.duration - job.zero);
         // Interleaved by time, so the writer never has to hold a whole stream back.
         let mut write_audio_until = |limit: Duration| -> Result<(), CapabilityError> {
             for (index, pcm) in tracks.iter().enumerate() {
@@ -144,4 +154,92 @@ pub fn write_mp4(
         writer.Finalize()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_mp4;
+    use crate::encoder::VideoFormat;
+    use crate::media_foundation::MediaFoundation;
+    use crate::software::SoftwareEncoder;
+    use crate::video::{create_device, create_texture};
+    use naddle_core::{AudioPacket, AudioRoute, ClipJob, VideoFrame};
+    use std::sync::Arc;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+
+    const FRAME: Duration = Duration::from_micros(33_333);
+
+    /// Twenty seconds of black video, encoded for real.
+    fn video() -> Option<(VideoFormat, Vec<Arc<VideoFrame>>)> {
+        let (device, context) = create_device().ok()?;
+        let format = VideoFormat {
+            width: 320,
+            height: 240,
+            frames_per_second: 30,
+            bits_per_second: 4_000_000,
+            sequence_header: Vec::new(),
+        };
+        let mut encoder = SoftwareEncoder::new(&device, &context, (320, 240), format).ok()?;
+        let picture = create_texture(&device, 320, 240, DXGI_FORMAT_B8G8R8A8_UNORM).ok()?;
+        let mut encoded = Vec::new();
+        for index in 0..600u32 {
+            encoder.submit(&picture, FRAME * index, FRAME).unwrap();
+        }
+        encoder.poll(&mut encoded);
+        let frames = encoded
+            .into_iter()
+            .map(|frame| {
+                Arc::new(VideoFrame {
+                    start: frame.time,
+                    duration: FRAME,
+                    keyframe: frame.keyframe,
+                    data: frame.data,
+                })
+            })
+            .collect();
+        Some((encoder.format().unwrap(), frames))
+    }
+
+    #[test]
+    fn a_sound_track_that_stops_early_does_not_stall_the_writer() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _media = MediaFoundation::start().unwrap();
+            let Some((format, video)) = video() else {
+                // No Direct3D device or encoder on this machine.
+                let _ = done.send(Ok(()));
+                return;
+            };
+            // The computer was silent after the first second; the microphone was not.
+            let packet = |route, index: u64| {
+                Arc::new(AudioPacket {
+                    route,
+                    start: Duration::from_millis(10 * index),
+                    duration: Duration::from_millis(10),
+                    data: vec![0; 1_920],
+                })
+            };
+            let mut audio: Vec<_> = (0..100).map(|i| packet(AudioRoute::System, i)).collect();
+            audio.extend((0..2_000).map(|i| packet(AudioRoute::Microphone, i)));
+            let job = ClipJob {
+                id: 0,
+                zero: Duration::ZERO,
+                video,
+                audio,
+            };
+            let path =
+                std::env::temp_dir().join(format!("naddle-v3-stall-{}.mp4", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            let routes = [AudioRoute::System, AudioRoute::Microphone];
+            let result = write_mp4(&path, &format, &job, &routes);
+            let _ = std::fs::remove_file(&path);
+            let _ = done.send(result.map_err(|error| error.to_string()));
+        });
+        let result = finished
+            .recv_timeout(Duration::from_secs(40))
+            .expect("writing the clip stalled");
+        assert_eq!(result, Ok(()));
+    }
 }

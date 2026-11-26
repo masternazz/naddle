@@ -185,7 +185,7 @@ impl Recorder {
         let filling = buffered.clone();
         let (running, reason) = (alive.clone(), failure.clone());
         let thread = std::thread::spawn(move || {
-            if let Err(error) = run(options, &inbox, &ready, &masking, &filling) {
+            if let Err(error) = run(options, &inbox, &ready, &running, &masking, &filling) {
                 // Before readiness this answers `start`; afterwards nobody is listening.
                 let _ = ready.send(Err(CapabilityError(error.0.clone())));
                 *reason.lock().unwrap_or_else(|p| p.into_inner()) = Some(error.0);
@@ -239,6 +239,12 @@ impl Recorder {
 
     /// Writes the last `window` to `path`. Capture continues while the file is written.
     pub fn save(&self, window: Duration, path: &Path) -> Result<(), CapabilityError> {
+        self.freeze(window)?.write(path)
+    }
+
+    /// Takes the last `window` out of the buffer, to be written whenever convenient, even after
+    /// the recorder has gone.
+    pub fn freeze(&self, window: Duration) -> Result<Clip, CapabilityError> {
         let stopped = || CapabilityError("capture has stopped".into());
         let (reply, answer) = mpsc::channel();
         self.commands
@@ -248,9 +254,30 @@ impl Recorder {
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| stopped())?
             .map_err(CapabilityError)?;
-        let written = write_mp4(path, &frozen.format, &frozen.job, &self.routes);
-        let _ = self.commands.send(Command::Finished(frozen.job.id));
-        written
+        Ok(Clip {
+            frozen,
+            routes: self.routes.clone(),
+            commands: self.commands.clone(),
+        })
+    }
+}
+
+/// A frozen stretch of replay.
+pub struct Clip {
+    frozen: Frozen,
+    routes: Vec<AudioRoute>,
+    commands: Sender<Command>,
+}
+
+impl Clip {
+    pub fn write(self, path: &Path) -> Result<(), CapabilityError> {
+        write_mp4(path, &self.frozen.format, &self.frozen.job, &self.routes)
+    }
+}
+
+impl Drop for Clip {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Finished(self.frozen.job.id));
     }
 }
 
@@ -267,6 +294,7 @@ fn run(
     options: RecorderOptions,
     inbox: &Receiver<Command>,
     ready: &Sender<Result<Started, CapabilityError>>,
+    alive: &AtomicBool,
     masked: &AtomicBool,
     buffered: &AtomicU32,
 ) -> Result<(), CapabilityError> {
@@ -330,6 +358,7 @@ fn run(
 
     let mut next = epoch;
     let mut have_picture = false;
+    let mut ended = false;
     // Clip time of the last picture handed to the encoder.
     let mut last_time: Option<Duration> = None;
     let mut encoded = Vec::new();
@@ -355,8 +384,15 @@ fn run(
                 Err(TryRecvError::Empty) => break,
             }
         }
-        if screen.closed() {
-            return Err(CapabilityError("the captured window closed".into()));
+        // The window has gone: capture ends, but the buffer stays until the recorder is dropped.
+        if !ended && screen.closed() {
+            ended = true;
+            alive.store(false, Ordering::SeqCst);
+            streams.clear();
+        }
+        if ended {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
         }
         // Decided before any audio or picture from this moment is handled.
         let wanted = match options.source {

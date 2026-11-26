@@ -5,7 +5,6 @@ use naddle_core::HostStatus;
 use naddle_ipc::{HostCommand, HostHandler, ReplyCode};
 use std::sync::{Mutex, MutexGuard};
 
-// ponytail: one lock, held while a clip saves. The capture adapters move saving to a worker.
 pub struct HostService(Mutex<HostLifecycle>);
 
 impl HostService {
@@ -35,10 +34,21 @@ impl HostHandler for HostService {
     }
 
     fn execute(&self, command: &HostCommand) -> ReplyCode {
+        if let HostCommand::SaveReplay { seconds } = *command {
+            let pending = self.lifecycle().begin_save(seconds);
+            return match pending {
+                Ok(pending) => {
+                    // Writing happens unlocked, so status and hotkeys keep answering.
+                    let (partial, written) = pending.write();
+                    self.lifecycle().finish_save(&partial, written)
+                }
+                Err(code) => code,
+            };
+        }
         let mut host = self.lifecycle();
         match *command {
             HostCommand::GetStatus => ReplyCode::Ok,
-            HostCommand::SaveReplay { seconds } => host.save_replay(seconds),
+            HostCommand::SaveReplay { .. } => unreachable!("handled above"),
             HostCommand::SetPaused { paused } => host.set_paused(paused),
             HostCommand::AddMarker => host.add_marker(),
             HostCommand::ReloadConfiguration { revision } => host.reload(revision),

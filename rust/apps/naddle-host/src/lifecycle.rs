@@ -9,6 +9,22 @@ use naddle_core::{
 use naddle_ipc::ReplyCode;
 use std::path::{Path, PathBuf};
 
+/// Writes one frozen clip.
+pub type ClipWriter = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+/// A save that has been frozen and not yet written.
+pub struct PendingSave {
+    partial: PathBuf,
+    writer: ClipWriter,
+}
+
+impl PendingSave {
+    /// Does the slow part. Call it without holding the Host.
+    pub fn write(self) -> (PathBuf, Result<(), String>) {
+        (self.partial, (self.writer)())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CaptureStart {
     /// The settings in force, with any game profile already applied.
@@ -31,8 +47,14 @@ pub trait CapturePort: Send {
     fn buffered_seconds(&self) -> u32;
     /// False once the target closed or the device was lost.
     fn is_alive(&self) -> bool;
-    /// Writes the clip to `partial`, then renames it to `finished`.
-    fn save(&mut self, seconds: u32, partial: &Path, finished: &Path) -> Result<(), String>;
+    /// Freezes the last `seconds`. The returned job writes the clip to `partial`, then renames it
+    /// to `finished`; it runs without the Host waiting on it.
+    fn freeze(
+        &mut self,
+        seconds: u32,
+        partial: &Path,
+        finished: &Path,
+    ) -> Result<ClipWriter, String>;
     fn add_marker(&mut self) -> Result<(), String>;
 }
 
@@ -53,6 +75,10 @@ pub struct HostLifecycle {
     state: State,
     /// The Auto Game window being recorded, or the one that last failed.
     game: Option<GameWindow>,
+    /// A closed Auto Game window's replay is still held by the capture port.
+    kept: bool,
+    /// The folder name of whatever was captured last, so a late save is filed correctly.
+    group: String,
     /// The user's choice. It outlives every restart.
     paused: bool,
     storage_paused: bool,
@@ -124,6 +150,8 @@ impl HostLifecycle {
             config,
             state: State::Stopped,
             game: None,
+            kept: false,
+            group: String::new(),
             paused: false,
             storage_paused: false,
             free_bytes: None,
@@ -152,6 +180,8 @@ impl HostLifecycle {
             paused: self.holding(),
             game: self.game.clone().filter(|_| self.auto_game()),
         };
+        self.kept = false;
+        self.group = clip_group(&plan.settings.capture, plan.game.as_ref());
         self.state = match self.capture.start(&plan) {
             Ok(()) => State::Running,
             Err(reason) => State::Faulted(reason),
@@ -159,8 +189,9 @@ impl HostLifecycle {
     }
 
     pub fn stop(&mut self) {
-        if self.state == State::Running {
+        if self.state == State::Running || self.kept {
             self.capture.stop();
+            self.kept = false;
         }
         self.state = State::Stopped;
     }
@@ -186,10 +217,17 @@ impl HostLifecycle {
         ) == StorageDecision::PauseForStorage;
         self.apply_hold(was_holding);
         if self.state == State::Running && !self.capture.is_alive() {
-            self.stop();
-            // Auto Game waits for the next game rather than reopening a window that has gone.
-            self.game = None;
-            self.start();
+            if self.auto_game() {
+                // Keep what was recorded, and wait for the next game rather than reopening a
+                // window that has gone.
+                self.kept = true;
+                self.state = State::Waiting;
+                self.game = None;
+                self.notice = Some("the game closed; its replay can still be saved".into());
+            } else {
+                self.stop();
+                self.start();
+            }
         }
     }
 
@@ -272,22 +310,47 @@ impl HostLifecycle {
         ReplyCode::Ok
     }
 
+    /// Saves in one step, for callers that own the Host outright.
     pub fn save_replay(&mut self, seconds: u32) -> ReplyCode {
-        // Writing a clip would eat into the reserve.
-        if self.state != State::Running || self.storage_paused {
-            return ReplyCode::Rejected;
+        match self.begin_save(seconds) {
+            Ok(pending) => {
+                let (partial, written) = pending.write();
+                self.finish_save(&partial, written)
+            }
+            Err(code) => code,
+        }
+    }
+
+    /// Freezes the clip and records that its file is about to be created.
+    pub fn begin_save(&mut self, seconds: u32) -> Result<PendingSave, ReplyCode> {
+        // Writing a clip would eat into the reserve. A game that has just closed can still be
+        // saved, because its buffer is kept until the next capture starts.
+        let holds_replay = match self.state {
+            State::Running => true,
+            State::Waiting => self.kept,
+            _ => false,
+        };
+        if !holds_replay || self.storage_paused {
+            return Err(ReplyCode::Rejected);
         }
         let (partial, finished) = self.next_clip_paths();
         if let Err(error) = self.journal.begin(&partial) {
-            return self.refuse(format!("the clip was not saved: {error}"));
+            return Err(self.refuse(format!("the clip was not saved: {error}")));
         }
-        if let Err(reason) = self.capture.save(seconds, &partial, &finished) {
-            // The entry stays, so the next start sets any leftover aside.
+        match self.capture.freeze(seconds, &partial, &finished) {
+            Ok(writer) => Ok(PendingSave { partial, writer }),
+            Err(reason) => Err(self.refuse(format!("the clip was not saved: {reason}"))),
+        }
+    }
+
+    pub fn finish_save(&mut self, partial: &Path, written: Result<(), String>) -> ReplyCode {
+        if let Err(reason) = written {
+            // The journal entry stays, so the next start sets any leftover aside.
             return self.refuse(format!("the clip was not saved: {reason}"));
         }
         self.notice = self
             .journal
-            .complete(&partial)
+            .complete(partial)
             .err()
             .map(|error| format!("clip saved, but the journal was not updated: {error}"));
         ReplyCode::Ok
@@ -316,7 +379,10 @@ impl HostLifecycle {
             State::Stopped => (RecorderPhase::Idle, self.notice.clone()),
             State::Waiting => (
                 RecorderPhase::WaitingForGame,
-                Some("open a full-screen game, or one that has a profile".into()),
+                Some(match &self.notice {
+                    Some(notice) if self.kept => notice.clone(),
+                    _ => "Open a full-screen game, or one that has a profile.".into(),
+                }),
             ),
             State::Running if self.storage_paused => (
                 RecorderPhase::StoragePaused,
@@ -331,9 +397,10 @@ impl HostLifecycle {
         };
         HostStatus {
             phase,
-            buffered_seconds: match self.state {
-                State::Running => self.capture.buffered_seconds().min(settings.replay_seconds),
-                _ => 0,
+            buffered_seconds: if self.state == State::Running || self.kept {
+                self.capture.buffered_seconds().min(settings.replay_seconds)
+            } else {
+                0
             },
             capture_mode: match settings.capture {
                 CaptureMode::AutoGame => CaptureKind::AutoGame,
@@ -373,7 +440,7 @@ impl HostLifecycle {
 
     /// `<clips>/<game>/<game> <date time>.mp4`, with the partial file beside it.
     fn next_clip_paths(&self) -> (PathBuf, PathBuf) {
-        let game = clip_group(&self.config.defaults.capture, self.game.as_ref());
+        let game = self.group.clone();
         let folder = self.config.clip_root.join(&game);
         let stem = format!("{game} {}", naddle_windows::local_timestamp());
         (1u32..)

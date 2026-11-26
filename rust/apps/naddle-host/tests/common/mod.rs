@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 use naddle_core::{CaptureMode, FocusPrivacy, StoreError, V3Config};
-use naddle_host::{CapturePort, CaptureStart, HostLifecycle, RecoveryJournal, SettingsSource};
+use naddle_host::{
+    CapturePort, CaptureStart, ClipWriter, HostLifecycle, RecoveryJournal, SettingsSource,
+};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -11,6 +13,7 @@ pub struct Capture {
     pub fail_start: bool,
     pub fail_save: bool,
     pub masked: bool,
+    pub save_delay: std::time::Duration,
 }
 
 pub struct FakeCapture(pub Arc<Mutex<Capture>>);
@@ -62,15 +65,26 @@ impl CapturePort for FakeCapture {
         self.0.lock().unwrap().alive
     }
 
-    fn save(&mut self, seconds: u32, partial: &Path, finished: &Path) -> Result<(), String> {
+    fn freeze(
+        &mut self,
+        seconds: u32,
+        partial: &Path,
+        finished: &Path,
+    ) -> Result<ClipWriter, String> {
         let mut capture = self.0.lock().unwrap();
         capture.calls.push(format!("save {seconds}"));
-        std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
-        std::fs::write(partial, b"clip").unwrap();
-        if capture.fail_save {
-            return Err("disk went away".into());
-        }
-        std::fs::rename(partial, finished).map_err(|e| e.to_string())
+        let fail = capture.fail_save;
+        let delay = capture.save_delay;
+        let (partial, finished) = (partial.to_path_buf(), finished.to_path_buf());
+        Ok(Box::new(move || {
+            std::thread::sleep(delay);
+            std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
+            std::fs::write(&partial, b"clip").unwrap();
+            if fail {
+                return Err("disk went away".into());
+            }
+            std::fs::rename(partial, finished).map_err(|e| e.to_string())
+        }))
     }
 
     fn add_marker(&mut self) -> Result<(), String> {

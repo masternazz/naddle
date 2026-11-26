@@ -141,3 +141,24 @@ fn low_storage_pauses_in_any_mode_and_recovers_without_overriding_the_user() {
     assert_eq!(host.status().phase, RecorderPhase::Paused);
     assert_eq!(rig.calls(), ["paused=true"], "no unpause behind the user");
 }
+
+#[test]
+fn the_host_answers_while_a_clip_is_being_written() {
+    let rig = Rig::new("slowsave");
+    rig.capture.lock().unwrap().save_delay = Duration::from_millis(800);
+    let mut lifecycle = rig.lifecycle();
+    lifecycle.start();
+    let host = Arc::new(HostService::new(lifecycle));
+    let saving = {
+        let host = host.clone();
+        std::thread::spawn(move || host.perform(naddle_host::HotkeyAction::Save(30)))
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    let asked = std::time::Instant::now();
+    assert_eq!(host.status_now().phase, RecorderPhase::Buffering);
+    assert!(
+        asked.elapsed() < Duration::from_millis(300),
+        "status was blocked"
+    );
+    assert_eq!(saving.join().unwrap(), ReplyCode::Ok);
+}
