@@ -329,8 +329,13 @@ encoder used when no graphics encoder works (about 33 fps at 3840x2160 on a 7950
 Remaining before Step 5 can be ticked:
 
 - Markers, microphone or output device change, saving outside the Host lock.
-- Live checks: Auto Game and focus privacy, pause, storage pause, long run, minimised and resized
-  windows, AMD hardware.
+- Live checks: manual pause, storage pause, long run, minimised and resized windows, AMD hardware.
+
+Live in a Windows 11 VM without a GPU (processor encoder, software rendering), 2026-11-26: Auto
+Game waited, armed on the profiled app, and returned to waiting when it closed. Black-video mode
+gave black picture and silent system audio exactly while another app was in front. Pause mode left
+that time out. The first pause run produced two frames 15 ms apart at the splice; fixed and rerun.
+The start of each VM clip has a short gap while the processor encoder warms up.
 
 ### Task 6: Add V2 discovery, previewed migration, in-place autostart switch, and rollback metadata
 

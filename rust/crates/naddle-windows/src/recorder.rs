@@ -315,6 +315,8 @@ fn run(
 
     let mut next = epoch;
     let mut have_picture = false;
+    // Clip time of the last picture handed to the encoder.
+    let mut last_time: Option<Duration> = None;
     let mut encoded = Vec::new();
     loop {
         loop {
@@ -382,9 +384,13 @@ fn run(
         }
         let present = now();
         if have_picture && present >= next {
+            // Just after a pause the cadence can land almost on the previous picture; two frames
+            // that close upset players, so the second one is skipped.
             if let Some(time) = clock.map(next)
                 && encoder.ready()
+                && last_time.is_none_or(|last| time >= last + interval * 3 / 4)
             {
+                last_time = Some(time);
                 let masked = policy == Some(FocusPrivacy::MaskVideoKeepMic);
                 let picture = if masked { &black } else { &captured };
                 encoder.submit(picture, time, interval)?;
