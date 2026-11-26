@@ -1,10 +1,11 @@
 //! Wires the Host together and runs it until the user quits.
 
 use crate::{
-    CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal, default_hotkeys,
+    CapturePort, FileSettings, HostLifecycle, HostService, HotkeyAction, RecoveryJournal,
+    default_hotkeys,
 };
-use naddle_core::{GameWindow, Settle};
-use naddle_ipc::{AuthenticatedPipeServer, load_or_create_token};
+use naddle_core::{GameWindow, HostStatus, RecorderPhase, Settle};
+use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
 use naddle_windows::{ShellEvent, TrayAction};
 use std::error::Error;
 use std::path::PathBuf;
@@ -49,7 +50,12 @@ impl HostApp {
     }
 
     /// Runs until Quit, Ctrl+C or the end of `events`, then shuts down in order.
-    pub async fn run(self, mut events: Receiver<ShellEvent>) -> Result<(), Box<dyn Error>> {
+    /// `tray` receives the tooltip text and, for a finished save, a message to pop up.
+    pub async fn run(
+        self,
+        mut events: Receiver<ShellEvent>,
+        tray: impl Fn(&str, Option<&str>),
+    ) -> Result<(), Box<dyn Error>> {
         let Self { service, server } = self;
         check_health(&service);
         service.lifecycle().start();
@@ -62,7 +68,11 @@ impl HostApp {
             tokio::select! {
                 event = events.recv() => match event {
                     None | Some(ShellEvent::Tray(TrayAction::Quit)) => break Ok(()),
-                    Some(event) => dispatch(&service, event).await?,
+                    Some(event) => {
+                        if let Some(message) = dispatch(&service, event).await? {
+                            tray(&tooltip(&service.status_now()), Some(&message));
+                        }
+                    }
                 },
                 _ = tick.tick() => {
                     let service = service.clone();
@@ -76,6 +86,7 @@ impl HostApp {
                     .await?;
                     if reported.as_ref() != Some(&(status.phase, status.detail.clone())) {
                         println!("{:?} {}", status.phase, status.detail.as_deref().unwrap_or(""));
+                        tray(&tooltip(&status), None);
                         reported = Some((status.phase, status.detail));
                     }
                 }
@@ -100,26 +111,48 @@ fn check_health(service: &HostService) {
     service.lifecycle().tick(free);
 }
 
+fn tooltip(status: &HostStatus) -> String {
+    let state = match status.phase {
+        RecorderPhase::Idle => "idle",
+        RecorderPhase::WaitingForGame => "waiting for a game",
+        RecorderPhase::Buffering => "replay ready",
+        RecorderPhase::Paused => "paused",
+        RecorderPhase::Saving => "saving",
+        RecorderPhase::PrivacyMasking => "privacy on",
+        RecorderPhase::StoragePaused => "paused, disk space is low",
+        RecorderPhase::Faulted => "needs attention",
+    };
+    format!("Naddle: {state}")
+}
+
+/// Carries out a tray or hotkey action. A save returns the message that confirms it.
 async fn dispatch(
     service: &Arc<HostService>,
     event: ShellEvent,
-) -> Result<(), tokio::task::JoinError> {
+) -> Result<Option<String>, tokio::task::JoinError> {
     let service = service.clone();
-    tokio::task::spawn_blocking(move || match event {
-        ShellEvent::Hotkey(index) => {
-            if let Some((_, action)) = default_hotkeys().get(index) {
-                service.perform(*action);
+    tokio::task::spawn_blocking(move || {
+        let action = match event {
+            ShellEvent::Hotkey(index) => default_hotkeys().get(index).map(|(_, action)| *action),
+            ShellEvent::Tray(TrayAction::SaveReplay) => Some(default_hotkeys()[0].1),
+            ShellEvent::Tray(TrayAction::PauseResume) => Some(HotkeyAction::TogglePause),
+            ShellEvent::Tray(TrayAction::OpenStudio) => {
+                open_studio();
+                None
             }
+            ShellEvent::Tray(TrayAction::Quit) => None,
+        }?;
+        let code = service.perform(action);
+        match action {
+            HotkeyAction::Save(_) if code == ReplyCode::Ok => Some("Replay saved.".into()),
+            HotkeyAction::Save(_) => Some(
+                service
+                    .status_now()
+                    .detail
+                    .unwrap_or_else(|| "There is nothing to save yet.".into()),
+            ),
+            _ => None,
         }
-        ShellEvent::Tray(TrayAction::SaveReplay) => {
-            let seconds = default_hotkeys()[0].1;
-            service.perform(seconds);
-        }
-        ShellEvent::Tray(TrayAction::PauseResume) => {
-            service.perform(crate::HotkeyAction::TogglePause);
-        }
-        ShellEvent::Tray(TrayAction::OpenStudio) => open_studio(),
-        ShellEvent::Tray(TrayAction::Quit) => {}
     })
     .await
 }

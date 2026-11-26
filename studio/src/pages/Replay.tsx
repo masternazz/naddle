@@ -58,7 +58,7 @@ export function Replay({ snapshot, clips, run, open }: Props) {
             <>
               <button
                 className="primary"
-                disabled={!canSave(status.phase)}
+                disabled={!canSave(status.phase, status.buffered_seconds)}
                 onClick={() => run(() => api.saveReplay(length), `Saved the last ${clock(length)}.`)}
               >
                 Save replay

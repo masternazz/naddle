@@ -1,3 +1,6 @@
+// Release builds open no console window; the Host lives in the tray.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod self_test;
 
 use naddle_host::{HostApp, HostPaths, WindowsCapture, default_hotkeys};
@@ -34,7 +37,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     if let Some(detail) = app.service().status_now().detail {
         println!("{detail}");
     }
-    let outcome = app.run(events).await;
+    let notifier = shell.notifier();
+    let outcome = app
+        .run(events, move |tip, balloon| notifier.show(tip, balloon))
+        .await;
     drop(shell);
     outcome
 }

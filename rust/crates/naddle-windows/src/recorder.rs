@@ -108,6 +108,30 @@ impl Video {
         }
     }
 
+    /// Scales a source of a new size into the same output. The processor encoder cannot scale,
+    /// so there the caller keeps the old picture size and the change is cropped or padded.
+    fn rescale(
+        &mut self,
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        source: (u32, u32),
+    ) -> Result<bool, CapabilityError> {
+        match self {
+            Self::Graphics(parts) => {
+                let format = &parts.1.format()?;
+                parts.0 = Converter::new(
+                    device,
+                    context,
+                    source,
+                    (format.width, format.height),
+                    format.frames_per_second,
+                )?;
+                Ok(true)
+            }
+            Self::Processor(_) => Ok(false),
+        }
+    }
+
     fn ready(&self) -> bool {
         match self {
             Self::Graphics(parts) => parts.1.ready(),
@@ -306,13 +330,13 @@ fn run(
     let screen = ScreenSource::start(&device, options.source)?;
     // H.264 needs even dimensions.
     let size = (screen.width & !1, screen.height & !1);
-    let captured = create_texture(
+    let mut captured = create_texture(
         &device,
         screen.width,
         screen.height,
         DXGI_FORMAT_B8G8R8A8_UNORM,
     )?;
-    let black = create_black(&device, screen.width, screen.height)?;
+    let mut black = create_black(&device, screen.width, screen.height)?;
     let mut encoder = Video::open(
         &device,
         &context,
@@ -423,6 +447,13 @@ fn run(
         // Windows delivers a frame only when something changes, so the last one is re-encoded
         // to keep a steady frame rate.
         have_picture |= screen.copy_latest(&context, &captured)?;
+        if let Some((width, height)) = screen.take_resize()
+            && encoder.rescale(&device, &context, (width, height))?
+        {
+            captured = create_texture(&device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+            black = create_black(&device, width, height)?;
+            have_picture = false;
+        }
         encoder.poll(&mut encoded)?;
         for frame in encoded.drain(..) {
             // An out-of-order frame would corrupt the file; it is left out.

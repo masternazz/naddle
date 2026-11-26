@@ -1,6 +1,7 @@
 //! A running Windows Graphics Capture of one display or window.
 
 use crate::CapabilityError;
+use std::cell::Cell;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
@@ -29,6 +30,10 @@ pub struct ScreenSource {
     pool: Direct3D11CaptureFramePool,
     session: windows::Graphics::Capture::GraphicsCaptureSession,
     window: Option<HWND>,
+    device: IDirect3DDevice,
+    /// The captured picture's size when it last changed and has not been collected.
+    resized: Cell<Option<(u32, u32)>>,
+    current: Cell<(u32, u32)>,
     pub width: u32,
     pub height: u32,
 }
@@ -79,6 +84,9 @@ impl ScreenSource {
             pool,
             session,
             window,
+            device,
+            resized: Cell::new(None),
+            current: Cell::new((size.Width.unsigned_abs(), size.Height.unsigned_abs())),
             width: size.Width.unsigned_abs(),
             height: size.Height.unsigned_abs(),
         })
@@ -90,6 +98,11 @@ impl ScreenSource {
         // SAFETY: IsWindow accepts any value.
         self.window
             .is_some_and(|window| !unsafe { IsWindow(Some(window)) }.as_bool())
+    }
+
+    /// The new size, once, after the captured window or display changes size.
+    pub fn take_resize(&self) -> Option<(u32, u32)> {
+        self.resized.take()
     }
 
     /// Copies the newest pending frame into `target`. False when nothing changed on screen.
@@ -105,6 +118,20 @@ impl ScreenSource {
         let Some(frame) = newest else {
             return Ok(false);
         };
+        let content = frame.ContentSize()?;
+        let size = (content.Width.unsigned_abs(), content.Height.unsigned_abs());
+        if size != self.current.get() && size.0 > 1 && size.1 > 1 {
+            // This frame is still the old size; the next ones will fit the new one.
+            self.pool.Recreate(
+                &self.device,
+                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                2,
+                content,
+            )?;
+            self.current.set(size);
+            self.resized.set(Some(size));
+            return Ok(false);
+        }
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
         // SAFETY: the frame's surface is a texture on our device. The copied region is clipped to
         // both textures, so a resized window cannot read or write out of bounds.

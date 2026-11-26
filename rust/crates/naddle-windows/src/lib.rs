@@ -27,5 +27,5 @@ pub use hotkeys::Hotkey;
 pub use recorder::{Clip, Recorder, RecorderOptions, Started};
 pub use screen::SourceHandle;
 pub use time::local_timestamp;
-pub use tray::{Shell, ShellEvent, TrayAction};
+pub use tray::{Notifier, Shell, ShellEvent, TrayAction};
 pub use trim::trim_clip;

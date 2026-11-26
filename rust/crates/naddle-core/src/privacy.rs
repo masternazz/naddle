@@ -44,8 +44,10 @@ impl FocusPrivacy {
     }
 }
 
+/// Audio arrives within moments of being captured, so only recent changes can matter.
+const REMEMBERED_CHANGES: usize = 64;
+
 /// The history of privacy changes, so late-arriving audio is judged by when it was captured.
-// ponytail: the history is kept whole; trim it with the replay horizon if sessions get long.
 pub struct PrivacyTimeline {
     routes: AudioRouteSet,
     changes: Vec<(Duration, Option<FocusPrivacy>)>,
@@ -62,6 +64,13 @@ impl PrivacyTimeline {
     /// `None` means live. `at` must not go backwards.
     pub fn change(&mut self, at: Duration, policy: Option<FocusPrivacy>) {
         self.changes.push((at, policy));
+        if self.changes.len() > REMEMBERED_CHANGES {
+            self.changes.remove(0);
+        }
+    }
+
+    pub fn remembered(&self) -> usize {
+        self.changes.len()
     }
 
     /// A packet is kept only if no change falls inside it and its moment allows the route.

@@ -73,3 +73,14 @@ fn a_clock_paused_from_the_start_begins_at_zero_when_resumed() {
     clock.resume(ms(4_000));
     assert_eq!(clock.map(ms(4_000)), Some(ms(0)));
 }
+
+#[test]
+fn a_long_session_does_not_grow_the_privacy_history() {
+    let mut timeline = PrivacyTimeline::new(routes());
+    for change in 0..100_000 {
+        let masked = (change % 2 == 0).then_some(FocusPrivacy::MaskVideoKeepMic);
+        timeline.change(ms(change * 10), masked);
+    }
+    assert!(timeline.remembered() <= 64);
+    assert!(timeline.allows(AudioRoute::Game, ms(999_995), ms(999_999)));
+}

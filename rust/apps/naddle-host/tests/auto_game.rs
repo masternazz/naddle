@@ -95,6 +95,8 @@ fn a_closed_game_returns_to_waiting_and_the_next_one_arms() {
     assert!(host.status().buffered_seconds > 0);
     assert_eq!(host.save_replay(30), ReplyCode::Ok);
     assert_eq!(rig.calls(), ["save 30"]);
+    let detail = host.status().detail.unwrap();
+    assert!(detail.contains("can still be saved"), "{detail}");
     assert!(
         rig.files()[0].starts_with("game "),
         "filed under the closed game"

@@ -8,18 +8,21 @@ use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, HWND_MESSAGE, IDI_APPLICATION, LoadIconW,
-    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
+    DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_STRING, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
     WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
+/// Carries a boxed [`Notice`] to the shell thread.
+const NOTICE_MESSAGE: u32 = WM_APP + 2;
 const CLASS: &str = "NaddleV3HostWindow";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +52,47 @@ type Sink = Box<dyn Fn(ShellEvent)>;
 
 thread_local! {
     static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
+    static TIP: RefCell<String> = RefCell::new("Naddle".into());
+    /// The message Explorer broadcasts when it has made a new taskbar.
+    static TASKBAR_CREATED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+struct Notice {
+    tip: String,
+    balloon: Option<String>,
+}
+
+/// Updates the tray icon from any thread.
+#[derive(Clone, Copy)]
+pub struct Notifier {
+    window: isize,
+}
+
+impl Notifier {
+    /// Sets the tooltip, and pops up `balloon` if given.
+    pub fn show(&self, tip: &str, balloon: Option<&str>) {
+        let notice = Box::into_raw(Box::new(Notice {
+            tip: tip.into(),
+            balloon: balloon.map(Into::into),
+        }));
+        // SAFETY: ownership of the box passes to the window procedure; it is taken back here if
+        // the message could not be queued.
+        unsafe {
+            if PostMessageW(self.window as HWND, NOTICE_MESSAGE, 0, notice as LPARAM) == 0 {
+                drop(Box::from_raw(notice));
+            }
+        }
+    }
+}
+
+fn copy_into(target: &mut [u16], text: &str) {
+    let last = target.len() - 1;
+    for (slot, unit) in target
+        .iter_mut()
+        .zip(text.encode_utf16().take(last).chain(Some(0)))
+    {
+        *slot = unit;
+    }
 }
 
 fn emit(event: ShellEvent) {
@@ -113,6 +157,12 @@ impl Shell {
         })
     }
 
+    pub fn notifier(&self) -> Notifier {
+        Notifier {
+            window: self.window,
+        }
+    }
+
     /// Indexes of hotkeys another program already owns.
     pub fn unavailable_hotkeys(&self) -> &[usize] {
         &self.unavailable
@@ -141,6 +191,7 @@ fn create_window() -> io::Result<HWND> {
         definition.hInstance = instance;
         definition.lpszClassName = class.as_ptr();
         RegisterClassW(&definition);
+        TASKBAR_CREATED.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
         let window = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -150,7 +201,8 @@ fn create_window() -> io::Result<HWND> {
             0,
             0,
             0,
-            HWND_MESSAGE,
+            // A hidden top-level window: message-only windows do not hear broadcasts.
+            std::ptr::null_mut(),
             std::ptr::null_mut(),
             instance,
             std::ptr::null(),
@@ -172,9 +224,7 @@ fn icon_data(window: HWND) -> NOTIFYICONDATAW {
     icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     icon.uCallbackMessage = TRAY_MESSAGE;
     icon.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
-    for (slot, unit) in icon.szTip.iter_mut().zip(wide("Naddle V3 Host")) {
-        *slot = unit;
-    }
+    TIP.with_borrow(|tip| copy_into(&mut icon.szTip, tip));
     icon
 }
 
@@ -216,7 +266,26 @@ unsafe extern "system" fn window_procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if message != 0 && message == TASKBAR_CREATED.get() {
+        // SAFETY: re-adding the icon described by a fully initialised structure.
+        unsafe { Shell_NotifyIconW(NIM_ADD, &icon_data(window)) };
+        return 0;
+    }
     match message {
+        NOTICE_MESSAGE => {
+            // SAFETY: the pointer is the box sent by `Notifier::show`, received once.
+            let notice = unsafe { Box::from_raw(lparam as *mut Notice) };
+            TIP.set(notice.tip);
+            let mut icon = icon_data(window);
+            if let Some(balloon) = &notice.balloon {
+                icon.uFlags |= NIF_INFO;
+                icon.dwInfoFlags = NIIF_INFO;
+                copy_into(&mut icon.szInfoTitle, "Naddle");
+                copy_into(&mut icon.szInfo, balloon);
+            }
+            // SAFETY: modifying this thread's own icon.
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) };
+        }
         WM_HOTKEY => emit(ShellEvent::Hotkey(wparam)),
         TRAY_MESSAGE => {
             if matches!(lparam as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {

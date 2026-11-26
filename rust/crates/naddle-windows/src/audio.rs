@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 
 /// One captured buffer, stamped with the performance-counter time of its first sample.
 pub struct AudioChunk {
@@ -32,7 +32,7 @@ impl AudioStream {
         let stopping = stop.clone();
         let (ready, started) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            let capture = match open(route) {
+            let mut capture = match open(route) {
                 Ok(capture) => capture,
                 Err(error) => {
                     let _ = ready.send(Err(error));
@@ -40,17 +40,27 @@ impl AudioStream {
                 }
             };
             let _ = ready.send(Ok(()));
+            let mut lost = false;
+            let mut checked = Instant::now();
             while !stopping.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(10));
-                // A lost device ends this route; video carries on.
-                if drain(&capture.1, route, &sink).is_err() {
-                    break;
+                if !lost {
+                    lost = drain(&capture.capture, route, &sink).is_err();
+                }
+                // A device that was unplugged, or a new default, is picked up within seconds.
+                if checked.elapsed() >= Duration::from_secs(2) {
+                    checked = Instant::now();
+                    let current = default_device(route).ok().and_then(|d| device_id(&d).ok());
+                    if (lost || current.is_some_and(|id| id != capture.device))
+                        && let Ok(reopened) = open(route)
+                    {
+                        capture.stop();
+                        capture = reopened;
+                        lost = false;
+                    }
                 }
             }
-            // SAFETY: stopping the client this thread started.
-            unsafe {
-                let _ = capture.0.Stop();
-            }
+            capture.stop();
         });
         started
             .recv()
@@ -71,7 +81,47 @@ impl Drop for AudioStream {
     }
 }
 
-fn open(route: AudioRoute) -> Result<(IAudioClient, IAudioCaptureClient), CapabilityError> {
+struct Open {
+    client: IAudioClient,
+    capture: IAudioCaptureClient,
+    device: String,
+}
+
+impl Open {
+    fn stop(&self) {
+        // SAFETY: stopping the client this value started.
+        unsafe {
+            let _ = self.client.Stop();
+        }
+    }
+}
+
+fn default_device(route: AudioRoute) -> Result<IMMDevice, CapabilityError> {
+    crate::com::initialise()?;
+    let flow = if route == AudioRoute::Microphone {
+        eCapture
+    } else {
+        eRender
+    };
+    // SAFETY: creating a system COM class and asking it for the default endpoint.
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        Ok(enumerator.GetDefaultAudioEndpoint(flow, eConsole)?)
+    }
+}
+
+fn device_id(device: &IMMDevice) -> Result<String, CapabilityError> {
+    // SAFETY: Windows allocates the string, which is copied once and freed.
+    unsafe {
+        let text = device.GetId()?;
+        let id = text.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(text.0.cast()));
+        Ok(id)
+    }
+}
+
+fn open(route: AudioRoute) -> Result<Open, CapabilityError> {
     let microphone = route == AudioRoute::Microphone;
     let format = WAVEFORMATEX {
         wFormatTag: 1, // PCM
@@ -88,12 +138,10 @@ fn open(route: AudioRoute) -> Result<(IAudioClient, IAudioCaptureClient), Capabi
         flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
     }
     crate::com::initialise()?;
+    let device = default_device(route)?;
+    let id = device_id(&device)?;
     // SAFETY: standard shared-mode capture set-up; `format` outlives the call.
     unsafe {
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let flow = if microphone { eCapture } else { eRender };
-        let device = enumerator.GetDefaultAudioEndpoint(flow, eConsole)?;
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
         // A one-second buffer, in 100 ns units.
         client.Initialize(
@@ -106,7 +154,11 @@ fn open(route: AudioRoute) -> Result<(IAudioClient, IAudioCaptureClient), Capabi
         )?;
         let capture: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
-        Ok((client, capture))
+        Ok(Open {
+            client,
+            capture,
+            device: id,
+        })
     }
 }
 

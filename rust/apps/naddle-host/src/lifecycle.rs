@@ -9,6 +9,11 @@ use naddle_core::{
 use naddle_ipc::ReplyCode;
 use std::path::{Path, PathBuf};
 
+/// Health checks run twice a second, so a failed target is retried every five seconds.
+const RETRY_TICKS: u32 = 10;
+
+const GAME_CLOSED: &str = "The game closed. Its replay can still be saved.";
+
 /// Writes one frozen clip.
 pub type ClipWriter = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
@@ -85,6 +90,8 @@ pub struct HostLifecycle {
     free_bytes: Option<u64>,
     revision: u64,
     recovered: bool,
+    /// Ticks spent faulted since the last try.
+    waited: u32,
     /// A problem that does not stop the buffer, such as a failed save.
     notice: Option<String>,
 }
@@ -157,6 +164,7 @@ impl HostLifecycle {
             free_bytes: None,
             revision: 0,
             recovered: false,
+            waited: 0,
             notice: None,
         })
     }
@@ -216,6 +224,15 @@ impl HostLifecycle {
             self.storage_paused,
         ) == StorageDecision::PauseForStorage;
         self.apply_hold(was_holding);
+        // A chosen screen or window may come back, for instance after a display is replugged.
+        // Auto Game instead waits for a different window.
+        if matches!(self.state, State::Faulted(_)) && !self.auto_game() {
+            self.waited += 1;
+            if self.waited >= RETRY_TICKS {
+                self.waited = 0;
+                self.start();
+            }
+        }
         if self.state == State::Running && !self.capture.is_alive() {
             if self.auto_game() {
                 // Keep what was recorded, and wait for the next game rather than reopening a
@@ -223,7 +240,7 @@ impl HostLifecycle {
                 self.kept = true;
                 self.state = State::Waiting;
                 self.game = None;
-                self.notice = Some("the game closed; its replay can still be saved".into());
+                self.notice = Some(GAME_CLOSED.into());
             } else {
                 self.stop();
                 self.start();
@@ -380,13 +397,15 @@ impl HostLifecycle {
             State::Waiting => (
                 RecorderPhase::WaitingForGame,
                 Some(match &self.notice {
+                    // A save error outranks the reminder that the replay is still here.
                     Some(notice) if self.kept => notice.clone(),
+                    None if self.kept => GAME_CLOSED.into(),
                     _ => "Open a full-screen game, or one that has a profile.".into(),
                 }),
             ),
             State::Running if self.storage_paused => (
                 RecorderPhase::StoragePaused,
-                Some("free space is below the reserve; no clips were deleted".into()),
+                Some("Free space is below the reserve. No clips were deleted.".into()),
             ),
             State::Running if self.paused => (RecorderPhase::Paused, self.notice.clone()),
             State::Running if self.capture.is_masked() => {

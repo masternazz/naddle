@@ -162,3 +162,20 @@ fn the_host_answers_while_a_clip_is_being_written() {
     );
     assert_eq!(saving.join().unwrap(), ReplyCode::Ok);
 }
+
+#[test]
+fn a_fixed_target_that_failed_is_retried_after_a_few_seconds() {
+    let rig = Rig::new("retry");
+    rig.capture.lock().unwrap().fail_start = true;
+    let mut host = rig.lifecycle();
+    host.start();
+    rig.calls();
+    for _ in 0..9 {
+        host.tick(None);
+    }
+    assert!(rig.calls().is_empty(), "not on every tick");
+    rig.capture.lock().unwrap().fail_start = false;
+    host.tick(None);
+    assert_eq!(rig.calls(), ["start paused=false"]);
+    assert_eq!(host.status().phase, RecorderPhase::Buffering);
+}

@@ -45,4 +45,6 @@ export const PHASES: Record<Phase | "Offline", { title: string; help: string; to
   Faulted: { title: "Recorder needs attention", help: "Resume to try again.", tone: "fault" },
 };
 
-export const canSave = (phase: Phase) => ["Buffering", "Paused", "Saving", "PrivacyMasking"].includes(phase);
+/** After a game closes the recorder waits for the next one but still holds its replay. */
+export const canSave = (phase: Phase, buffered = 0) =>
+  ["Buffering", "Paused", "Saving", "PrivacyMasking"].includes(phase) || (phase === "WaitingForGame" && buffered > 0);

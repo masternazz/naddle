@@ -48,6 +48,8 @@ describe("rules", () => {
   it("allows saving only when something is buffered", () => {
     expect(canSave("Buffering") && canSave("Paused") && canSave("PrivacyMasking")).toBe(true);
     expect(canSave("WaitingForGame") || canSave("Faulted") || canSave("StoragePaused")).toBe(false);
+    expect(canSave("WaitingForGame", 40)).toBe(true);
+    expect(canSave("StoragePaused", 40)).toBe(false);
   });
 
   it("formats times and sizes", () => {
