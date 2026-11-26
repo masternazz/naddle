@@ -12,6 +12,9 @@ GPU-vendor independence, and editable multi-track audio.
 > acquire Windows Graphics Capture frames, measure WASAPI timing, and produce a
 > validated hardware-only H.264 elementary stream on supported GPUs.
 
+A Rust successor is being built in `rust/`; see [V3 development](docs/v3/DEVELOPMENT.md).
+It does not record yet.
+
 ## Product goals
 
 - Capture games, windows, or displays in the background.

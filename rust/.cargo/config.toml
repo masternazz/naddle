@@ -1,0 +1,3 @@
+# Keeps Cargo output apart from the V2 CMake tree.
+[build]
+target-dir = "target"

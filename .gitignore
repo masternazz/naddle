@@ -59,3 +59,6 @@ coverage/
 *.gcno
 *.profraw
 *.profdata
+
+# V3 Rust output
+rust/target/
