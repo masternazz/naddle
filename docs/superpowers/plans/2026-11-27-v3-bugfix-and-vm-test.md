@@ -1,13 +1,19 @@
-# V3 bug fix and VM test day
+# Naddle bug fix, finish and test plan
 
-> **For agentic workers:** use superpowers:executing-plans, and superpowers:systematic-debugging for
-> each bug. Reproduce before fixing. One commit per bug.
+> **For agentic workers:** use superpowers:executing-plans, superpowers:systematic-debugging for
+> each bug and superpowers:test-driven-development for each feature. Reproduce before fixing. One
+> commit per bug or task step.
 
-**Goal:** Every V3 feature that exists works, is proven in the test VM, and ships as
-`0.3.0-alpha.3`.
+**Goal:** V3 fixed and feature complete (app window, clip library, V2 settings import, installer),
+V2 and its desktop window tested and fixed, both proven in the test VM and on the desktop PC's
+graphics hardware.
 
-**Not in scope:** the app window, V2 migration, clip library and installer (plan Tasks 6-10). They
-are not built, so they cannot be bug-fixed. They come after this day.
+**Scope (owner, 2026-11-26):** everything in this file, including plan Tasks 6-10, the hardware
+pass and V2.
+
+**Size:** more than one day is likely. Work in the order below, each block ends in something usable,
+and whatever is unfinished at the end of the day is listed as not done. Nothing is marked done
+without its check.
 
 ## Rules
 
@@ -80,11 +86,58 @@ Each row is one scenario: check the Host status lines, decode the clip, check pi
 - [ ] Ask, then push and publish `v0.3.0-alpha.3` as a pre-release.
 - [ ] `qm shutdown 159`; note the result in `private-notes/logs/changes.md`.
 
-## Rough order
+## Phase 5: V2 and its desktop window
 
-Phase 0, then bugs 1-6, then Phase 2 for what those touch, then bugs 7-12, then the full matrix. The
-soak runs unattended last. If the day runs out, stop after bug 6 plus the matrix: those are the
-ones that lose clips or sound.
+Branch `feat/naddle-v2-recorder-core` (worktree `naddle-v2-recorder-core`, PR 28). Gates:
+`cmake --build --preset windows-release` and CTest.
+
+- [ ] First check that V2 records in the VM at all. It has a processor encoder, but its converter
+      may need a graphics video processor. If it cannot, fix that or record it as hardware-only.
+- [ ] Get the binaries to run in the VM (static C++ runtime, or the Microsoft redistributable
+      installed there; ask before downloading it).
+- [ ] Desktop window, every control, driven in the VM with screenshots: first-run setup, Settings
+      (frame rate, bitrate, encoder, audio tracks, segment length, clip folder), Profiles (add,
+      edit, remove, reload), Clip Library (preview, play, trim, MP4 export, trash and restore),
+      update check, minimise and close leaving the recorder running, light and dark theme.
+- [ ] Tray menu: save, pause, Lite and Full, microphone, privacy mode, open window, exit.
+- [ ] Package: `install.cmd`, restart, autostart, `uninstall.cmd`; clips and settings untouched.
+      VM only, never over the owner's installed copy.
+- [ ] Left from the first validation: Window mode with a valid target, continue-capture privacy,
+      F9 and F10, partial-file cleanup, sleep and resume.
+- [ ] Fix `naddle-record-doctor` recording for real on `--help`.
+- [ ] Update `docs/VALIDATION_2026-11-25.md`, `HANDOFF.md`; ask before pushing, merging PR 28 or
+      releasing.
+
+## Phase 6: finish V3
+
+The steps, files and tests are in `2026-11-11-naddle-v3-rust-tauri-successor.md`. Order matters:
+
+- [ ] Rest of Task 5: markers, audio device selection and change, saving outside the Host lock
+      (overlaps bugs 5 and 9).
+- [ ] Task 7: Tauri Studio, deny-by-default permissions, design tokens. Check the installed Rust and
+      Node tools first; WebView2 ships with Windows 11.
+- [ ] Task 8: the Replay control-room screen at 1440, 1024, 768 and 390 wide, keyboard only too.
+- [ ] Task 9: clip library, profiles, audio and storage screens. The Host must start writing the
+      clip catalog (it does not yet).
+- [ ] Task 6: V2 settings import with preview, confirmation and rollback. Built after the screens it
+      reports into; test only on copies of V2 files.
+- [ ] Task 10: installer, update review screen, packaging, then the staged install test in the VM.
+- [ ] After each task: run it in the VM, screenshot the screens, rerun the Phase 2 rows it touches.
+
+## Order
+
+1. Phase 0.
+2. Bugs 1-6, with their Phase 2 rows.
+3. V2 pass (Phase 5). It can run in a second session while V3 work continues, since the two use
+   different folders; they share one VM, so VM runs take turns.
+4. Bugs 7-12.
+5. Phase 6.
+6. Full Phase 2 matrix again on the final builds, soak unattended last.
+7. Phase 3 on the desktop PC when the owner says it is free, for V2 and V3.
+8. Phase 4: results, packages, ask before publishing.
+
+If time runs short, the last things dropped are bugs 1-6 and the V2 recording checks: those lose
+clips or sound.
 
 ## Cannot be proven in the VM
 
