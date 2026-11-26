@@ -59,7 +59,7 @@ docs/v3/                             # operational migration and validation guid
 - Produces Cargo workspace packages `naddle-core`, `naddle-ipc`, `naddle-windows`, `naddle-host`, and `naddle-doctor`.
 - Produces `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` as V3 gates.
 
-- [ ] **Step 1: Add the failing workspace smoke test.**
+- [x] **Step 1: Add the failing workspace smoke test.**
 
 ```rust
 #[test]
@@ -68,13 +68,13 @@ fn workspace_identity_is_v3() {
 }
 ```
 
-- [ ] **Step 2: Run the test before implementation.**
+- [x] **Step 2: Run the test before implementation.**
 
 Run: `cargo test -p naddle-core workspace_identity_is_v3`
 
 Expected: FAIL because the workspace/package does not exist.
 
-- [ ] **Step 3: Add the minimal manifests and identity API.**
+- [x] **Step 3: Add the minimal manifests and identity API.**
 
 ```rust
 pub const PRODUCT_GENERATION: u32 = 3;
@@ -83,17 +83,17 @@ pub const PRODUCT_NAME: &str = "Naddle";
 
 Pin the Rust toolchain in `rust-toolchain.toml`; deny warnings in CI; configure target directories under `rust/target` so V2 CMake output remains isolated.
 
-- [ ] **Step 4: Add CI that runs format, clippy, tests, and the Windows build.**
+- [x] **Step 4: Add CI that runs format, clippy, tests, and the Windows build.**
 
 Use `windows-latest`, install the pinned toolchain, and execute exactly the local commands documented in `docs/v3/DEVELOPMENT.md`.
 
-- [ ] **Step 5: Verify the workspace.**
+- [x] **Step 5: Verify the workspace.**
 
 Run: `cargo fmt --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace`
 
 Expected: all commands exit 0.
 
-- [ ] **Step 6: Commit.**
+- [x] **Step 6: Commit.**
 
 ```powershell
 git add rust .github/workflows/v3-rust.yml docs/v3/DEVELOPMENT.md .gitignore README.md
@@ -112,7 +112,7 @@ git commit -m "build: scaffold V3 Rust workspace"
 - `LocalStore::load<T: DeserializeOwned>(path) -> Result<T, StoreError>` and `LocalStore::save_atomic<T: Serialize>(path, value) -> Result<(), StoreError>`.
 - `resolve_profile(defaults: &RecorderSettings, profiles: &[GameProfile], game: &ExecutableIdentity) -> EffectiveProfile`.
 
-- [ ] **Step 1: Write failing tests for a full config/profile round trip and corrupt-file quarantine.**
+- [x] **Step 1: Write failing tests for a full config/profile round trip and corrupt-file quarantine.**
 
 ```rust
 #[test]
@@ -122,27 +122,27 @@ fn exact_path_profile_beats_filename_profile() {
 }
 ```
 
-- [ ] **Step 2: Run the focused tests.**
+- [x] **Step 2: Run the focused tests.**
 
 Run: `cargo test -p naddle-core --test profile_resolution --test config_round_trip`
 
 Expected: FAIL because the domain types do not exist.
 
-- [ ] **Step 3: Implement serde-versioned documents and atomic write/backup behavior.**
+- [x] **Step 3: Implement serde-versioned documents and atomic write/backup behavior.**
 
 Use a temporary sibling file, flush it, atomically replace the destination, and retain the prior valid document as a single recovery backup. Reject duplicate executable matchers and unsupported schema versions before replacement.
 
-- [ ] **Step 4: Add catalog transaction tests.**
+- [x] **Step 4: Add catalog transaction tests.**
 
 Cover add, favorite/tag changes, trash/restore, corrupt catalog quarantine, and preservation of unrelated records.
 
-- [ ] **Step 5: Verify.**
+- [x] **Step 5: Verify.**
 
 Run: `cargo test -p naddle-core; cargo clippy -p naddle-core --all-targets -- -D warnings`
 
 Expected: all tests pass and no lint warnings remain.
 
-- [ ] **Step 6: Commit.**
+- [x] **Step 6: Commit.**
 
 ```powershell
 git add rust/crates/naddle-core
@@ -162,7 +162,7 @@ git commit -m "feat: add V3 local configuration and catalog models"
 - Produces `HostStatus { phase, capture_mode, active_profile, storage, audio_routes, revision, detail }` where `phase` is `Idle | WaitingForGame | Buffering | Saving | PrivacyMasking | StoragePaused | Faulted`.
 - Produces `AuthenticatedPipeServer::serve_current_user(pipe_name, handler)` and `PipeClient::request(command)`.
 
-- [ ] **Step 1: Write rejecting protocol/authentication tests.**
+- [x] **Step 1: Write rejecting protocol/authentication tests.**
 
 ```rust
 #[tokio::test]
@@ -172,27 +172,27 @@ async fn unauthenticated_client_cannot_save_replay() {
 }
 ```
 
-- [ ] **Step 2: Run the focused test and record the expected failure.**
+- [x] **Step 2: Run the focused test and record the expected failure.**
 
 Run: `cargo test -p naddle-ipc unauthenticated_client_cannot_save_replay`
 
 Expected: FAIL because no protocol/server exists.
 
-- [ ] **Step 3: Implement length-delimited, versioned messages and per-user authentication.**
+- [x] **Step 3: Implement length-delimited, versioned messages and per-user authentication.**
 
 Use a generated, user-local token file with restrictive Windows ACLs. Enforce a maximum frame size, protocol version negotiation, monotonically increasing configuration revision, and explicit `ReplyCode` values. Do not serialize raw capture targets, audio samples, or credentials.
 
-- [ ] **Step 4: Add contract fixtures for every command and terminal error.**
+- [x] **Step 4: Add contract fixtures for every command and terminal error.**
 
 Test malformed frames, unsupported version, stale revision, command timeout, Host unavailable, and faulted-status read behavior.
 
-- [ ] **Step 5: Verify.**
+- [x] **Step 5: Verify.**
 
 Run: `cargo test -p naddle-ipc; cargo clippy -p naddle-ipc --all-targets -- -D warnings`
 
 Expected: contract and rejection tests pass.
 
-- [ ] **Step 6: Commit.**
+- [x] **Step 6: Commit.**
 
 ```powershell
 git add rust/crates/naddle-core/src/status.rs rust/crates/naddle-ipc

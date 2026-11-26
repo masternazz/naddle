@@ -4,6 +4,7 @@ mod catalog;
 mod config;
 mod error;
 mod profile;
+mod status;
 mod storage;
 
 pub use catalog::{Catalog, CatalogError, ClipRecord};
@@ -12,6 +13,7 @@ pub use error::StoreError;
 pub use profile::{
     EffectiveProfile, ExecutableIdentity, GameProfile, Matcher, Overrides, resolve_profile,
 };
+pub use status::{AudioRoute, CaptureKind, HostStatus, RecorderPhase, StorageHealth};
 pub use storage::{Document, LocalStore};
 
 pub const PRODUCT_GENERATION: u32 = 3;

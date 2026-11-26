@@ -1,0 +1,50 @@
+//! The only recorder state that leaves the Host. No capture targets, samples or device IDs.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecorderPhase {
+    Idle,
+    WaitingForGame,
+    Buffering,
+    Saving,
+    PrivacyMasking,
+    StoragePaused,
+    Faulted,
+}
+
+/// The capture mode without its window or display identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptureKind {
+    AutoGame,
+    Window,
+    Display,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioRoute {
+    Game,
+    Microphone,
+    VoiceChat,
+    Music,
+    System,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageHealth {
+    /// `None` when free space cannot be read.
+    pub free_bytes: Option<u64>,
+    pub reserve_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostStatus {
+    pub phase: RecorderPhase,
+    pub capture_mode: CaptureKind,
+    pub active_profile: Option<String>,
+    pub storage: StorageHealth,
+    pub audio_routes: Vec<AudioRoute>,
+    /// Configuration revision; it only increases.
+    pub revision: u64,
+    pub detail: Option<String>,
+}
