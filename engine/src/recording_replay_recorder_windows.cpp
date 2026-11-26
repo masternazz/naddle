@@ -137,13 +137,13 @@ struct AudioTrackRing {
           !permits_audio(privacy_plan_at(packet_end), config.id)) {
         continue;
       }
-      packets.push_back(media::EncodedPacket{
-          .track_id = config.id,
-          .timestamp = *timestamp,
-          .duration = duration,
-          .data = std::move(packet.samples),
-          .keyframe = false,
-      });
+      media::append_audio_packet(packets, media::EncodedPacket{
+                                              .track_id = config.id,
+                                              .timestamp = *timestamp,
+                                              .duration = duration,
+                                              .data = std::move(packet.samples),
+                                              .keyframe = false,
+                                          });
     }
   }
 
@@ -685,16 +685,28 @@ class ReplayRecorder::Impl final {
         isolated.push_back(std::move(sliced));
         continue;
       }
+      // Each contiguous run is mixed at its own offset, so a silent or privacy gap stays a gap.
       std::vector<std::byte> raw;
-      for (const media::EncodedPacket& packet : sliced) {
-        raw.insert(raw.end(), packet.data.begin(), packet.data.end());
+      auto run_start = sliced.front().timestamp;
+      for (std::size_t packet = 0; packet < sliced.size(); ++packet) {
+        raw.insert(raw.end(), sliced[packet].data.begin(), sliced[packet].data.end());
+        const bool run_ends =
+            packet + 1 == sliced.size() ||
+            sliced[packet + 1].timestamp > sliced[packet].timestamp + sliced[packet].duration;
+        if (!run_ends) {
+          continue;
+        }
+        mix_sources.push_back(media::MixSource{
+            .samples = media::convert_pcm_to_export_format(raw, audio_configs[index].format,
+                                                           audio_configs[index].sample_rate,
+                                                           audio_configs[index].channel_count),
+            .offset = run_start,
+        });
+        raw.clear();
+        if (packet + 1 < sliced.size()) {
+          run_start = sliced[packet + 1].timestamp;
+        }
       }
-      mix_sources.push_back(media::MixSource{
-          .samples = media::convert_pcm_to_export_format(raw, audio_configs[index].format,
-                                                         audio_configs[index].sample_rate,
-                                                         audio_configs[index].channel_count),
-          .offset = sliced.front().timestamp,
-      });
       isolated.push_back(std::move(sliced));
     }
 

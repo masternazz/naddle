@@ -31,6 +31,11 @@ struct AudioRebaseResult {
                                                    std::vector<RawAudioPacket> raw,
                                                    std::chrono::nanoseconds video_epoch);
 
+// Appends a live-captured packet to its track. Capture-clock stamps jitter by a fraction of a buffer
+// against exact frame-count durations, which the muxer rejects as overlap, so a packet never starts
+// before the previous one ends. Real gaps (silence, privacy drops) are preserved.
+void append_audio_packet(std::vector<EncodedPacket>& track_packets, EncodedPacket packet);
+
 // Stable-orders packets from every track into one muxer-ready stream: ascending timestamp, ties
 // broken by ascending track id so the video keyframe at timestamp zero always leads. Relative order
 // within a track is preserved.

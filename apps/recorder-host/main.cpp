@@ -261,12 +261,20 @@ void prune_old_logs(const std::size_t keep) {
 
 // A clip that was being muxed when the process died leaves a .partial file behind. These can never
 // be completed, so recovery removes them rather than leaving unusable files in the library.
-[[nodiscard]] std::size_t sweep_partial_clips() {
+[[nodiscard]] std::size_t sweep_partial_clips(const std::filesystem::path& root) {
   std::size_t removed = 0;
   std::error_code error;
-  for (const auto& entry : std::filesystem::directory_iterator(clips_directory(), error)) {
-    if (entry.is_regular_file(error) && entry.path().extension() == ".partial") {
-      if (std::filesystem::remove(entry.path(), error)) {
+  // Clips live in per-game folders. Only that depth and only Naddle's own suffix are touched,
+  // because the clip root can be a folder the user also keeps other files in.
+  for (auto entry = std::filesystem::recursive_directory_iterator(root, error);
+       !error && entry != std::filesystem::recursive_directory_iterator(); entry.increment(error)) {
+    if (entry.depth() >= 1) {
+      entry.disable_recursion_pending();
+    }
+    std::error_code entry_error;
+    if (entry->is_regular_file(entry_error) &&
+        entry->path().filename().wstring().ends_with(L".mkv.partial")) {
+      if (std::filesystem::remove(entry->path(), entry_error)) {
         ++removed;
       }
     }
@@ -785,7 +793,7 @@ class RecorderHost final : public naddle::recorder::RecorderPorts {
   void recover_from_unclean_shutdown() {
     std::error_code error;
     if (std::filesystem::exists(session_marker_path(), error)) {
-      const std::size_t removed = sweep_partial_clips();
+      const std::size_t removed = sweep_partial_clips(clips_directory_);
       std::cout << "recovered from an unclean shutdown";
       if (removed != 0) {
         std::cout << "; discarded " << removed << " incomplete clip file(s)";

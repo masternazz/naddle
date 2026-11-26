@@ -48,6 +48,14 @@ AudioRebaseResult rebase_audio_track(const TrackId track_id, const std::uint32_t
   return result;
 }
 
+void append_audio_packet(std::vector<EncodedPacket>& track_packets, EncodedPacket packet) {
+  if (!track_packets.empty()) {
+    const EncodedPacket& previous = track_packets.back();
+    packet.timestamp = std::max(packet.timestamp, previous.timestamp + previous.duration);
+  }
+  track_packets.push_back(std::move(packet));
+}
+
 std::vector<EncodedPacket> slice_audio_for_clip(const std::vector<EncodedPacket>& track_packets,
                                                 const std::chrono::nanoseconds clip_zero) {
   std::vector<EncodedPacket> clip;
