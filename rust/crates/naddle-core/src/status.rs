@@ -23,7 +23,7 @@ pub enum CaptureKind {
     Display,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AudioRoute {
     Game,
     Microphone,

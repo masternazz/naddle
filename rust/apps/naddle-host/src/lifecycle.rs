@@ -3,7 +3,7 @@
 use crate::{RecoveryJournal, SettingsSource};
 use naddle_core::{
     AudioRoute, CaptureKind, CaptureMode, Document, HostStatus, RecorderPhase, RecorderSettings,
-    StorageHealth, StoreError, V3Config,
+    StorageDecision, StorageHealth, StoreError, V3Config, decide_storage,
 };
 use naddle_ipc::ReplyCode;
 use std::path::{Path, PathBuf};
@@ -43,6 +43,8 @@ pub struct HostLifecycle {
     state: State,
     /// The user's choice. It outlives every restart.
     paused: bool,
+    storage_paused: bool,
+    free_bytes: Option<u64>,
     revision: u64,
     recovered: bool,
     /// A problem that does not stop the buffer, such as a failed save.
@@ -74,6 +76,8 @@ impl HostLifecycle {
             config,
             state: State::Stopped,
             paused: false,
+            storage_paused: false,
+            free_bytes: None,
             revision: 0,
             recovered: false,
             notice: None,
@@ -92,7 +96,7 @@ impl HostLifecycle {
         }
         let plan = CaptureStart {
             settings: self.config.defaults.clone(),
-            paused: self.paused,
+            paused: self.holding(),
         };
         self.state = match self.capture.start(&plan) {
             Ok(()) => State::Running,
@@ -112,8 +116,21 @@ impl HostLifecycle {
         self.stop();
     }
 
-    /// Restarts a pipeline whose capture target or device went away.
-    pub fn tick(&mut self) {
+    pub fn clip_root(&self) -> &Path {
+        &self.config.clip_root
+    }
+
+    /// Applies the storage reserve, then restarts a pipeline whose target or device went away.
+    pub fn tick(&mut self, free_bytes: Option<u64>) {
+        self.free_bytes = free_bytes;
+        let was_holding = self.holding();
+        self.storage_paused = decide_storage(
+            free_bytes,
+            self.config.defaults.reserve_bytes,
+            self.paused,
+            self.storage_paused,
+        ) == StorageDecision::PauseForStorage;
+        self.apply_hold(was_holding);
         if self.state == State::Running && !self.capture.is_alive() {
             self.stop();
             self.start();
@@ -147,17 +164,18 @@ impl HostLifecycle {
 
     /// Unpausing a faulted Host is also how the user asks it to try again.
     pub fn set_paused(&mut self, paused: bool) -> ReplyCode {
+        let was_holding = self.holding();
         self.paused = paused;
         match self.state {
-            State::Running => self.capture.set_paused(paused),
             State::Faulted(_) if !paused => self.start(),
-            _ => {}
+            _ => self.apply_hold(was_holding),
         }
         ReplyCode::Ok
     }
 
     pub fn save_replay(&mut self, seconds: u32) -> ReplyCode {
-        if self.state != State::Running {
+        // Writing a clip would eat into the reserve.
+        if self.state != State::Running || self.storage_paused {
             return ReplyCode::Rejected;
         }
         let (partial, finished) = self.next_clip_paths();
@@ -177,7 +195,7 @@ impl HostLifecycle {
     }
 
     pub fn add_marker(&mut self) -> ReplyCode {
-        if self.state != State::Running || self.paused {
+        if self.state != State::Running || self.holding() {
             return ReplyCode::Rejected;
         }
         match self.capture.add_marker() {
@@ -197,6 +215,10 @@ impl HostLifecycle {
         }
         let (phase, detail) = match &self.state {
             State::Stopped => (RecorderPhase::Idle, self.notice.clone()),
+            State::Running if self.storage_paused => (
+                RecorderPhase::StoragePaused,
+                Some("free space is below the reserve; no clips were deleted".into()),
+            ),
             State::Running if self.paused => (RecorderPhase::Paused, self.notice.clone()),
             State::Running => (RecorderPhase::Buffering, self.notice.clone()),
             State::Faulted(reason) => (RecorderPhase::Faulted, Some(reason.clone())),
@@ -210,12 +232,23 @@ impl HostLifecycle {
             },
             active_profile: None,
             storage: StorageHealth {
-                free_bytes: None,
+                free_bytes: self.free_bytes,
                 reserve_bytes: settings.reserve_bytes,
             },
             audio_routes,
             revision: self.revision,
             detail,
+        }
+    }
+
+    /// True while either the user or the storage reserve keeps capture paused.
+    fn holding(&self) -> bool {
+        self.paused || self.storage_paused
+    }
+
+    fn apply_hold(&mut self, was_holding: bool) {
+        if self.state == State::Running && self.holding() != was_holding {
+            self.capture.set_paused(self.holding());
         }
     }
 

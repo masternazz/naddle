@@ -21,3 +21,14 @@ Plan: `docs/superpowers/plans/2026-11-11-naddle-v3-rust-tauri-successor.md`.
 writing media. Without the flag the Host shows a tray icon, claims Ctrl+Shift+F8 to F10 and keeps
 its files in `%LOCALAPPDATA%\Naddle\v3`. It cannot record yet. V2 uses the same hotkeys, so run
 only one of them.
+
+## Doctors
+
+```powershell
+cargo run -p naddle-doctor -- capture --probe-first-display
+cargo run -p naddle-doctor -- audio --list
+cargo run -p naddle-doctor -- encoder
+```
+
+They report metadata only. The frame probe drops its one frame unread and no audio stream is
+opened. A listed encoder has not been test-encoded.

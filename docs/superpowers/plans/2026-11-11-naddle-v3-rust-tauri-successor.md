@@ -271,7 +271,7 @@ Done 2026-11-26, with these changes:
 - `ReplayCoordinator::save_last(Duration) -> Result<ClipJob, ReplayError>` freezes finalized segments without stopping capture.
 - `StoragePolicy::decide(free_bytes, reserve_bytes, manually_paused) -> StorageDecision`.
 
-- [ ] **Step 1: Write pure policy tests before Windows API work.**
+- [x] **Step 1: Write pure policy tests before Windows API work.**
 
 ```rust
 #[test]
@@ -281,17 +281,17 @@ fn privacy_mask_keeps_microphone_and_discards_game_routes() {
 }
 ```
 
-- [ ] **Step 2: Run policy tests.**
+- [x] **Step 2: Run policy tests.**
 
 Run: `cargo test -p naddle-core --test privacy_policy --test storage_policy --test replay_policy`
 
 Expected: FAIL before the policy module is implemented.
 
-- [ ] **Step 3: Implement deterministic core policy and bounded job queues.**
+- [x] **Step 3: Implement deterministic core policy and bounded job queues.**
 
 Require segment timestamps to be monotonic; reject unsafe route transitions; pause capture below reserve; resume only after reserve recovery and only if the user did not manually pause. Finalization, thumbnails, and catalog work use bounded workers separate from capture.
 
-- [ ] **Step 4: Implement Windows adapters incrementally.**
+- [x] **Step 4: Implement Windows adapters incrementally.**
 
 Port one diagnostic path at a time: enumerate capture targets, probe WGC frame acquisition, probe WASAPI endpoints/routes, then probe Media Foundation encoders. Each adapter returns typed capability/error values; none writes raw capture data unless the operator invokes the relevant doctor.
 
@@ -311,6 +311,22 @@ Expected: policy tests pass; doctors emit local metadata/capability results and 
 git add rust/crates/naddle-core rust/crates/naddle-windows rust/apps/naddle-host rust/apps/naddle-doctor
 git commit -m "feat: add V3 replay and Windows capture adapters"
 ```
+
+Progress 2026-11-26: policies and doctors only. V3 still records nothing.
+
+Done: replay buffer, privacy, storage and audio-route policies with tests; storage pause wired into
+the Host; doctors for display capture (one frame, unread), audio endpoints and H.264 encoder listing.
+
+Remaining before Step 5 can be ticked:
+
+1. Frame source: window and display capture, paced output, closed-window detection by polling
+   `IsWindow` (the item's Closed event does not arrive), border hidden.
+2. WASAPI capture per route. Feed `ReplayBuffer::push_audio`, which already absorbs clock jitter.
+3. Media Foundation H.264 encoding that produces keyframe-aligned `Segment`s.
+4. MP4 writer with audio, saving a `ClipJob` through `.partial` then rename.
+5. A real `CapturePort`: paused start must encode nothing; foreground watching for Auto Game,
+   profile resolution and focus privacy; saving outside the Host lock.
+6. Live checks equal to V2's `docs/VALIDATION_2026-11-25.md`.
 
 ### Task 6: Add V2 discovery, previewed migration, in-place autostart switch, and rollback metadata
 

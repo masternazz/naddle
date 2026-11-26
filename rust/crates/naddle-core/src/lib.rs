@@ -3,18 +3,24 @@
 mod catalog;
 mod config;
 mod error;
+mod privacy;
 mod profile;
+mod replay;
 mod status;
 mod storage;
+mod storage_policy;
 
 pub use catalog::{Catalog, CatalogError, ClipRecord};
 pub use config::{CaptureMode, EncoderChoice, FocusPrivacy, RecorderSettings, V3Config};
 pub use error::StoreError;
+pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, VideoOutput};
 pub use profile::{
     EffectiveProfile, ExecutableIdentity, GameProfile, Matcher, Overrides, resolve_profile,
 };
+pub use replay::{AudioPacket, ClipJob, ReplayBuffer, ReplayError, Segment};
 pub use status::{AudioRoute, CaptureKind, HostStatus, RecorderPhase, StorageHealth};
 pub use storage::{Document, LocalStore};
+pub use storage_policy::{StorageDecision, decide_storage};
 
 pub const PRODUCT_GENERATION: u32 = 3;
 pub const PRODUCT_NAME: &str = "Naddle";

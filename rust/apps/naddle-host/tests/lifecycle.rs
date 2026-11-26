@@ -91,11 +91,11 @@ fn dead_capture_is_restarted_by_the_next_tick() {
     let mut host = rig.lifecycle();
     host.start();
     rig.calls();
-    host.tick();
+    host.tick(None);
     assert!(rig.calls().is_empty());
 
     rig.capture.lock().unwrap().alive = false;
-    host.tick();
+    host.tick(None);
     assert_eq!(rig.calls(), ["stop", "start paused=false"]);
     assert_eq!(host.status().phase, RecorderPhase::Buffering);
 }
@@ -113,4 +113,27 @@ fn save_works_while_buffering_or_paused_and_not_after_shutdown() {
     host.shutdown();
     assert_eq!(host.status().phase, RecorderPhase::Idle);
     assert_eq!(host.save_replay(30), ReplyCode::Rejected);
+}
+
+#[test]
+fn low_storage_pauses_in_any_mode_and_recovers_without_overriding_the_user() {
+    let rig = Rig::new("storage");
+    let reserve = rig.settings.0.lock().unwrap().defaults.reserve_bytes;
+    let mut host = rig.lifecycle();
+    host.tick(Some(reserve - 1));
+    host.start();
+    assert_eq!(rig.calls(), ["start paused=true"], "nothing is captured");
+    assert_eq!(host.status().phase, RecorderPhase::StoragePaused);
+    assert_eq!(host.status().storage.free_bytes, Some(reserve - 1));
+    assert_eq!(host.save_replay(30), ReplyCode::Rejected);
+
+    host.tick(Some(reserve));
+    assert_eq!(rig.calls(), ["paused=false"]);
+    assert_eq!(host.status().phase, RecorderPhase::Buffering);
+
+    host.set_paused(true);
+    host.tick(Some(0));
+    host.tick(Some(reserve));
+    assert_eq!(host.status().phase, RecorderPhase::Paused);
+    assert_eq!(rig.calls(), ["paused=true"], "no unpause behind the user");
 }

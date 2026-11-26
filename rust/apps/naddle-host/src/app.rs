@@ -50,6 +50,7 @@ impl HostApp {
     /// Runs until Quit, Ctrl+C or the end of `events`, then shuts down in order.
     pub async fn run(self, mut events: Receiver<ShellEvent>) -> Result<(), Box<dyn Error>> {
         let Self { service, server } = self;
+        check_health(&service);
         service.lifecycle().start();
         let mut serving = tokio::spawn(server.run());
         let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -61,7 +62,7 @@ impl HostApp {
                 },
                 _ = tick.tick() => {
                     let service = service.clone();
-                    tokio::task::spawn_blocking(move || service.lifecycle().tick()).await?;
+                    tokio::task::spawn_blocking(move || check_health(&service)).await?;
                 }
                 result = &mut serving => break Err(format!("the pipe server stopped: {result:?}").into()),
                 result = tokio::signal::ctrl_c() => break result.map_err(Into::into),
@@ -71,6 +72,13 @@ impl HostApp {
         service.lifecycle().shutdown();
         outcome
     }
+}
+
+fn check_health(service: &HostService) {
+    // Read outside the lock: a slow or missing drive must not stall commands.
+    let root = service.lifecycle().clip_root().to_path_buf();
+    let free = naddle_windows::free_bytes(&root);
+    service.lifecycle().tick(free);
 }
 
 async fn dispatch(

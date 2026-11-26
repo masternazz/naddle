@@ -1,0 +1,129 @@
+//! What may be recorded at each moment, and how capture time maps onto clip time.
+
+use crate::{AudioRoute, FocusPrivacy};
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+pub type AudioRouteSet = BTreeSet<AudioRoute>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoOutput {
+    Live,
+    Black,
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrivacyOutput {
+    pub video: VideoOutput,
+    routes: AudioRouteSet,
+}
+
+impl PrivacyOutput {
+    pub fn enabled_routes(&self) -> Vec<AudioRoute> {
+        self.routes.iter().copied().collect()
+    }
+}
+
+impl FocusPrivacy {
+    /// The output while the recorded game is not in front.
+    pub fn apply(self, routes: &AudioRouteSet) -> PrivacyOutput {
+        let (video, routes) = match self {
+            Self::MaskVideoKeepMic => (
+                VideoOutput::Black,
+                routes
+                    .iter()
+                    .copied()
+                    .filter(|route| *route == AudioRoute::Microphone)
+                    .collect(),
+            ),
+            Self::PauseCapture => (VideoOutput::None, AudioRouteSet::new()),
+            Self::Continue => (VideoOutput::Live, routes.clone()),
+        };
+        PrivacyOutput { video, routes }
+    }
+}
+
+/// The history of privacy changes, so late-arriving audio is judged by when it was captured.
+// ponytail: the history is kept whole; trim it with the replay horizon if sessions get long.
+pub struct PrivacyTimeline {
+    routes: AudioRouteSet,
+    changes: Vec<(Duration, Option<FocusPrivacy>)>,
+}
+
+impl PrivacyTimeline {
+    pub fn new(routes: AudioRouteSet) -> Self {
+        Self {
+            routes,
+            changes: Vec::new(),
+        }
+    }
+
+    /// `None` means live. `at` must not go backwards.
+    pub fn change(&mut self, at: Duration, policy: Option<FocusPrivacy>) {
+        self.changes.push((at, policy));
+    }
+
+    /// A packet is kept only if no change falls inside it and its moment allows the route.
+    /// Losing one packet is preferable to leaking part of a protected interval.
+    pub fn allows(&self, route: AudioRoute, start: Duration, end: Duration) -> bool {
+        if self.changes.iter().any(|&(at, _)| at > start && at < end) {
+            return false;
+        }
+        let policy = self
+            .changes
+            .iter()
+            .rev()
+            .find(|&&(at, _)| at <= start)
+            .and_then(|&(_, policy)| policy);
+        match policy {
+            None => self.routes.contains(&route),
+            Some(policy) => policy.apply(&self.routes).routes.contains(&route),
+        }
+    }
+}
+
+/// Converts capture time to clip time, leaving paused intervals out.
+pub struct ReplayClock {
+    epoch: Duration,
+    pauses: Vec<(Duration, Duration)>,
+    paused_at: Option<Duration>,
+}
+
+impl ReplayClock {
+    pub fn new(epoch: Duration) -> Self {
+        Self {
+            epoch,
+            pauses: Vec::new(),
+            paused_at: None,
+        }
+    }
+
+    pub fn pause(&mut self, at: Duration) {
+        self.paused_at.get_or_insert(at.max(self.epoch));
+    }
+
+    pub fn resume(&mut self, at: Duration) {
+        if let Some(started) = self.paused_at.take() {
+            self.pauses.push((started, at.max(started)));
+        }
+    }
+
+    /// `None` for moments before the epoch or inside a pause.
+    pub fn map(&self, at: Duration) -> Option<Duration> {
+        if self.paused_at.is_some_and(|started| at >= started) {
+            return None;
+        }
+        let mut elapsed = at.checked_sub(self.epoch)?;
+        for &(started, ended) in &self.pauses {
+            if at < started {
+                break;
+            }
+            if at < ended {
+                return None;
+            }
+            elapsed -= ended - started;
+        }
+        Some(elapsed)
+    }
+}
