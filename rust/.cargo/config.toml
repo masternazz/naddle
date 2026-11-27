@@ -1,3 +1,7 @@
 # Keeps Cargo output apart from the V2 CMake tree.
 [build]
 target-dir = "target"
+
+# The programs run on a clean Windows install, with no Visual C++ redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
