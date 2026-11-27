@@ -44,6 +44,21 @@ describe("replay screen", () => {
   });
 });
 
+describe("V2 import", () => {
+  it("cannot import until the summary has been confirmed, and can be undone", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Review import" }));
+    const apply = screen.getByRole("button", { name: "Import V2 settings" });
+    expect(apply).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByLabelText("Replace my V3 settings and profiles with these"));
+    expect(apply).toHaveProperty("disabled", false);
+    fireEvent.click(apply);
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the import" }));
+    await screen.findByText("Your earlier settings are back.");
+  });
+});
+
 describe("rules", () => {
   it("allows saving only when something is buffered", () => {
     expect(canSave("Buffering") && canSave("Paused") && canSave("PrivacyMasking")).toBe(true);

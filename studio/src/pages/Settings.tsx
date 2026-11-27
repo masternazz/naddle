@@ -3,11 +3,12 @@ import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Display, FocusPrivacy, Settings } from "../lib/contracts";
 import { useConfig } from "./useConfig";
+import { V2Import } from "./V2Import";
 
 const GB = 1024 ** 3;
 
 export function SettingsPage({ run }: { run: Run }) {
-  const { draft, setDraft, changed, discard, save } = useConfig(run);
+  const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
   const [displays, setDisplays] = useState<Display[]>([]);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
@@ -122,6 +123,8 @@ export function SettingsPage({ run }: { run: Run }) {
             onChange={(e) => set({ excluded_executables: e.target.value.split("\n") })} />
         </label>
       </fieldset>
+
+      <V2Import run={run} onChanged={reload} />
 
       <div className="savebar">
         <button type="submit" className="primary" disabled={!changed}>Save settings</button>

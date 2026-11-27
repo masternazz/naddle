@@ -1,8 +1,8 @@
 //! Everything the page can ask for. It has no other access to the computer.
 
 use naddle_core::{
-    ClipFile, Favorites, LocalStore, StoreError, V3Config, clip_inside, clip_key, restore, scan,
-    trash, unused_path,
+    ClipFile, Favorites, LocalStore, StoreError, V3Config, clip_inside, clip_key, import_v2,
+    restore, scan, trash, unused_path,
 };
 use naddle_ipc::{HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token};
 use naddle_windows::capture;
@@ -166,6 +166,70 @@ pub async fn save_settings(mut config: V3Config) -> Outcome<()> {
         "saved, but the recorder did not apply the change",
     )
     .await
+}
+
+#[derive(Serialize)]
+pub struct V2Found {
+    config: V3Config,
+    notes: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct V2State {
+    found: Option<V2Found>,
+    can_undo: bool,
+}
+
+/// V3 settings as they were before the first import.
+fn before_import() -> Outcome<PathBuf> {
+    Ok(data_dir()
+        .map_err(text)?
+        .join("config.before-v2-import.json"))
+}
+
+/// Reads V2's settings, if this PC has any. Nothing of V2's is ever written.
+fn read_v2() -> Outcome<Option<V2Found>> {
+    let clips = default_clip_root()?;
+    let Some(videos) = clips.parent() else {
+        return Ok(None);
+    };
+    let settings = match std::fs::read_to_string(videos.join("config.naddle")) {
+        Ok(settings) => settings,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(text(error)),
+    };
+    let imported = import_v2(&settings, clips.clone())?;
+    Ok(Some(V2Found {
+        config: imported.config,
+        notes: imported.notes,
+    }))
+}
+
+#[tauri::command]
+pub fn v2_state() -> Outcome<V2State> {
+    Ok(V2State {
+        found: read_v2()?,
+        can_undo: before_import()?.exists(),
+    })
+}
+
+#[tauri::command]
+pub async fn v2_import() -> Outcome<()> {
+    let found = read_v2()?.ok_or("V2 settings were not found")?;
+    let backup = before_import()?;
+    if !backup.exists() {
+        LocalStore::save_atomic(&backup, &load_config()?).map_err(text)?;
+    }
+    save_settings(found.config).await
+}
+
+#[tauri::command]
+pub async fn v2_undo() -> Outcome<()> {
+    let backup = before_import()?;
+    let earlier: V3Config = LocalStore::load(&backup).map_err(text)?;
+    save_settings(earlier).await?;
+    std::fs::remove_file(backup).map_err(text)
 }
 
 #[derive(Serialize)]

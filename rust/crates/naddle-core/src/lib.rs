@@ -11,6 +11,7 @@ mod replay;
 mod status;
 mod storage;
 mod storage_policy;
+mod v2_import;
 
 pub use auto_game::{GameWindow, Settle, has_profile, is_game};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
@@ -27,6 +28,7 @@ pub use replay::{
 pub use status::{AudioRoute, CaptureKind, HostStatus, RecorderPhase, StorageHealth};
 pub use storage::{Document, LocalStore};
 pub use storage_policy::{StorageDecision, decide_storage};
+pub use v2_import::{V2Import, import_v2};
 
 pub const PRODUCT_GENERATION: u32 = 3;
 pub const PRODUCT_NAME: &str = "Naddle";

@@ -82,3 +82,9 @@ export interface Clip {
   favorite: boolean;
   trashed: boolean;
 }
+
+export interface V2State {
+  /** What an import would write, or null when this PC has no V2 settings. */
+  found: { config: Config; notes: string[] } | null;
+  canUndo: boolean;
+}

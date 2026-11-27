@@ -22,6 +22,7 @@ export function demoApi(): Api {
     profiles: [],
   };
   const hour = 3_600_000;
+  let beforeImport: Config | null = null;
   let clips: Clip[] = ["Deadlock", "Deadlock", "Rocket League", "Desktop"].map((game, index) => ({
     path: `${config.clip_root}\\${game}\\clip-${index}.mp4`,
     name: `${game} clip ${index + 1}`,
@@ -64,6 +65,21 @@ export function demoApi(): Api {
     restore: async (path) => change(path, { trashed: false }),
     reveal: async () => {},
     trim: async (path) => path,
+    v2State: async () => ({
+      found: {
+        config: { ...structuredClone(config), defaults: { ...config.defaults, frames_per_second: 30 } },
+        notes: ["Hotkeys stay Ctrl+Shift+F8, F9 and F10."],
+      },
+      canUndo: beforeImport !== null,
+    }),
+    v2Import: async () => {
+      beforeImport = config;
+      config = { ...config, defaults: { ...config.defaults, frames_per_second: 30 } };
+    },
+    v2Undo: async () => {
+      config = beforeImport ?? config;
+      beforeImport = null;
+    },
     mediaUrl: () => "",
   };
 }

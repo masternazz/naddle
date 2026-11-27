@@ -62,7 +62,10 @@ export function App() {
       <nav aria-label="Sections">
         <span className="brand">Naddle</span>
         {PAGES.map((name) => (
-          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => setPage(name)}>
+          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => {
+              setPage(name);
+              setMessage(null);
+            }}>
             {name}
           </button>
         ))}
