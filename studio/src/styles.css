@@ -62,7 +62,7 @@ main { overflow: auto; padding: 28px 32px; }
 .note { color: var(--muted); font-size: 0.85rem; }
 .summary { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 0; }
 .summary dt { color: var(--muted); }
-.summary dd { margin: 0; overflow-wrap: anywhere; }
+.summary dd { margin: 0; text-align: left; overflow-wrap: anywhere; }
 .empty { color: var(--muted); padding: 48px 0; }
 
 .replay { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 32px; align-items: start; }
