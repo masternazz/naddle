@@ -20,6 +20,7 @@ use windows::Win32::System::Com::{BLOB, IAgileObject, IAgileObject_Impl};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{Interface, Ref, implement};
@@ -48,8 +49,21 @@ pub fn supported() -> bool {
     status.is_ok() && version.dwMajorVersion >= 10 && version.dwBuildNumber >= MINIMUM_BUILD
 }
 
-/// Every running process, as the system lists them now.
-pub(crate) fn processes() -> Vec<ProcessEntry> {
+/// Whether the process belongs to this sign-in. Copies that Windows or another user runs play
+/// nothing here. A process that cannot be asked counts as ours.
+fn in_this_session(pid: u32) -> bool {
+    let session = |pid: u32| {
+        let mut id = 0;
+        // SAFETY: writes one number to a valid local.
+        unsafe { ProcessIdToSessionId(pid, &mut id) }
+            .ok()
+            .map(|()| id)
+    };
+    session(pid).is_none_or(|theirs| Some(theirs) == session(std::process::id()))
+}
+
+/// Every process of these programs in this sign-in, as the system lists them now.
+pub(crate) fn processes(programs: &[String]) -> Vec<ProcessEntry> {
     let mut found = Vec::new();
     // SAFETY: the snapshot handle is closed after use, and the entry is sized as required.
     unsafe {
@@ -63,11 +77,18 @@ pub(crate) fn processes() -> Vec<ProcessEntry> {
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
         while more {
             let length = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
-            found.push(ProcessEntry {
-                id: entry.th32ProcessID,
-                parent: entry.th32ParentProcessID,
-                executable: String::from_utf16_lossy(&entry.szExeFile[..length]),
-            });
+            let executable = String::from_utf16_lossy(&entry.szExeFile[..length]);
+            let named = |program: &String| {
+                let name = program.rsplit(['\\', '/']).next().unwrap_or(program);
+                name.eq_ignore_ascii_case(&executable)
+            };
+            if programs.iter().any(named) && in_this_session(entry.th32ProcessID) {
+                found.push(ProcessEntry {
+                    id: entry.th32ProcessID,
+                    parent: entry.th32ParentProcessID,
+                    executable,
+                });
+            }
             more = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
@@ -155,7 +176,8 @@ pub(crate) fn open_process(pid: u32) -> Result<Open, CapabilityError> {
             AUDCLNT_STREAMFLAGS_LOOPBACK
                 | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
                 | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-            0,
+            // One second, as for a device: the default is so short that a busy PC loses sound.
+            10_000_000,
             0,
             &format,
             None,
@@ -193,7 +215,7 @@ pub(crate) fn run(
             checked = Some(Instant::now());
             let wanted = match &target {
                 Target::Fixed(pid) => Some(*pid),
-                Target::Program(list) => voice_root(&processes(), list),
+                Target::Program(list) => voice_root(&processes(list), list),
             };
             if wanted != attached.as_ref().map(|(pid, _)| *pid) || lost {
                 if let Some((_, old)) = attached.take() {
@@ -241,7 +263,8 @@ pub struct ProbeReport {
 
 /// Records the first running copy of `executable` for `duration`, keeping only counts.
 pub fn probe(executable: &str, duration: Duration) -> Result<ProbeReport, CapabilityError> {
-    let pid = voice_root(&processes(), &[executable.to_string()])
+    let program = [executable.to_string()];
+    let pid = voice_root(&processes(&program), &program)
         .ok_or_else(|| CapabilityError(format!("{executable} is not running")))?;
     let open = open_process(pid)?;
     let mut report = ProbeReport {
@@ -270,4 +293,17 @@ pub fn probe(executable: &str, duration: Duration) -> Result<ProbeReport, Capabi
     }
     open.stop();
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_named_programs_are_listed() {
+        let me = std::env::current_exe().unwrap();
+        let found = processes(&[me.to_string_lossy().into_owned()]);
+        assert!(found.iter().any(|p| p.id == std::process::id()));
+        assert!(processes(&[]).is_empty());
+    }
 }

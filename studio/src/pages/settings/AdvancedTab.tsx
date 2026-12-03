@@ -159,7 +159,7 @@ export function AdvancedTab({ draft, setDraft, devices }: {
           </label>
         )}
         <p className="note">
-          The oldest clips that are not favorites go to the Windows Recycle Bin. Naddle never deletes for good.
+          The oldest clips that are not favorites go to the Windows Recycle Bin. When the bin is full, Windows removes the oldest things in it for good.
           {used !== null && ` Your clips use ${size(used)} now.`}
         </p>
         {warning && <p className="taken" role="alert">{warning}</p>}
