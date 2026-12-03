@@ -29,9 +29,10 @@ function presetOf(settings: Settings): Preset | "Custom" {
 
 /** Size of a full replay in MB: video plus 192 kbit/s per audio track. Mirrors naddle-core. */
 function estimateMb(settings: Settings): number {
-  const tracks = settings.separate_audio
-    ? Number(settings.microphone) + Number(settings.system_audio)
-    : Number(settings.microphone || settings.system_audio);
+  // Separate audio splits what plays into game and voice chat; several sources also get a mix.
+  const played = settings.system_audio ? (settings.separate_audio ? 2 : 1) : 0;
+  const sources = played + Number(settings.microphone);
+  const tracks = sources > 1 ? sources + 1 : sources;
   const bitsPerSecond = settings.bitrate_bits_per_second + tracks * 192_000;
   return Math.round((bitsPerSecond * settings.replay_seconds) / 8 / 1_000_000);
 }
@@ -182,6 +183,14 @@ export function SettingsPage({ run }: { run: Run }) {
         </label>
         <p className="note">About {estimateMb(settings)} MB for a full replay.</p>
         <label>
+          Keep it in
+          <select value={settings.buffer} onChange={(e) => set({ buffer: e.target.value as Settings["buffer"] })}>
+            <option value="Auto">Automatic: memory, or disk when it is large</option>
+            <option value="Memory">Memory</option>
+            <option value="Disk">Disk</option>
+          </select>
+        </label>
+        <label>
           Quality preset
           <select value={shownPreset} onChange={(e) => choosePreset(e.target.value)}>
             <option value="Low">Low: 720p, 30 fps, 5 Mbps</option>
@@ -229,6 +238,15 @@ export function SettingsPage({ run }: { run: Run }) {
             <option value="Cpu">Processor</option>
           </select>
         </label>
+        <label>
+          Video format
+          <select value={settings.codec} disabled={settings.encoder === "Cpu"}
+            onChange={(e) => set({ codec: e.target.value as Settings["codec"] })}>
+            <option value="H264">H.264: plays everywhere</option>
+            <option value="Hevc">HEVC: sharper at the same size, but some apps cannot play it</option>
+          </select>
+        </label>
+        {settings.encoder === "Cpu" && <p className="note">The processor makes only H.264.</p>}
       </fieldset>
 
       <fieldset>
