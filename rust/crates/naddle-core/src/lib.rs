@@ -19,6 +19,7 @@ mod status;
 mod storage;
 mod storage_policy;
 mod v2_import;
+mod voice;
 
 pub use assembler::{Assembler, AudioFrame, ChannelMix, FRAME_SAMPLES, SAMPLE_RATE, Track};
 pub use audio_plan::{
@@ -54,6 +55,7 @@ pub use status::{CaptureKind, ChannelStatus, HostStatus, RecorderPhase, StorageH
 pub use storage::{Document, LocalStore};
 pub use storage_policy::{StorageDecision, decide_storage};
 pub use v2_import::{V2Import, import_v2};
+pub use voice::{VoiceChain, VoiceSettings, gate_for_floor};
 
 pub const PRODUCT_GENERATION: u32 = 3;
 pub const PRODUCT_NAME: &str = "Naddle";
