@@ -14,6 +14,10 @@ use std::time::Duration;
 struct Dry(Arc<AtomicU32>);
 
 impl CapturePort for Dry {
+    fn failure(&self) -> Option<String> {
+        None
+    }
+
     fn start(&mut self, _: &CaptureStart) -> Result<(), String> {
         Ok(())
     }

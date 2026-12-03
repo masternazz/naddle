@@ -11,6 +11,8 @@ pub struct WindowsCapture {
     recorder: Option<Recorder>,
     /// The length asked for at start, which bounds what a save can return.
     retention: Duration,
+    /// A chosen window and the process that owned it when it was first captured.
+    bound: Option<(isize, u32)>,
 }
 
 /// Turns saved settings into a live handle. Window handles are only valid for this session.
@@ -33,6 +35,27 @@ fn source(mode: &CaptureMode, game: Option<&GameWindow>) -> Result<SourceHandle,
     }
 }
 
+impl WindowsCapture {
+    /// Refuses a window handle that now belongs to something else.
+    fn check_owner(&mut self, window: isize, game: Option<&GameWindow>) -> Result<(), String> {
+        let (process, executable) =
+            naddle_windows::window_owner(window).ok_or("the chosen window is closed")?;
+        let same = match game {
+            Some(game) => game.executable == executable,
+            None => self
+                .bound
+                .is_none_or(|(bound, owner)| bound != window || owner == process),
+        };
+        if !same {
+            return Err("the chosen window is closed".into());
+        }
+        if game.is_none() {
+            self.bound = Some((window, process));
+        }
+        Ok(())
+    }
+}
+
 impl CapturePort for WindowsCapture {
     fn start(&mut self, plan: &CaptureStart) -> Result<(), String> {
         let settings = &plan.settings;
@@ -44,8 +67,12 @@ impl CapturePort for WindowsCapture {
             routes.push(AudioRoute::Microphone);
         }
         let retention = Duration::from_secs(settings.replay_seconds.into());
+        let target = source(&settings.capture, plan.game.as_ref())?;
+        if let SourceHandle::Window(window) = target {
+            self.check_owner(window, plan.game.as_ref())?;
+        }
         let recorder = Recorder::start(RecorderOptions {
-            source: source(&settings.capture, plan.game.as_ref())?,
+            source: target,
             // An explicitly chosen target is recorded whatever is in front.
             focus_privacy: plan.game.is_some().then_some(settings.focus_privacy),
             frames_per_second: settings.frames_per_second,
@@ -92,6 +119,10 @@ impl CapturePort for WindowsCapture {
 
     fn is_alive(&self) -> bool {
         self.recorder.as_ref().is_some_and(Recorder::is_alive)
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.recorder.as_ref().and_then(Recorder::failure)
     }
 
     fn freeze(

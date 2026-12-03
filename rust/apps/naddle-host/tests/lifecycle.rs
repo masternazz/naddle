@@ -179,3 +179,38 @@ fn a_fixed_target_that_failed_is_retried_after_a_few_seconds() {
     assert_eq!(rig.calls(), ["start paused=false"]);
     assert_eq!(host.status().phase, RecorderPhase::Buffering);
 }
+
+#[test]
+fn a_failed_capture_says_why_and_is_retried() {
+    let rig = Rig::new("failure");
+    let mut host = rig.lifecycle();
+    host.start();
+    rig.calls();
+    {
+        let mut capture = rig.capture.lock().unwrap();
+        capture.alive = false;
+        capture.failure = Some("the graphics device was lost".into());
+    }
+    host.tick(None);
+    assert_eq!(rig.calls(), ["stop"]);
+    let status = host.status();
+    assert_eq!(status.phase, RecorderPhase::Faulted);
+    assert!(status.detail.unwrap().contains("device was lost"));
+    rig.capture.lock().unwrap().failure = None;
+    for _ in 0..10 {
+        host.tick(None);
+    }
+    assert_eq!(host.status().phase, RecorderPhase::Buffering);
+}
+
+#[test]
+fn pause_can_be_toggled_off_again_whatever_the_phase() {
+    let rig = Rig::new("toggle");
+    rig.capture.lock().unwrap().fail_start = true;
+    let mut host = rig.lifecycle();
+    host.start();
+    host.set_paused(true);
+    let status = host.status();
+    assert_eq!(status.phase, RecorderPhase::Faulted);
+    assert!(status.paused, "so the next press resumes");
+}

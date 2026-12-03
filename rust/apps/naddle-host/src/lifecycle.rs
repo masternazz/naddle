@@ -52,6 +52,8 @@ pub trait CapturePort: Send {
     fn buffered_seconds(&self) -> u32;
     /// False once the target closed or the device was lost.
     fn is_alive(&self) -> bool;
+    /// Why capture failed. `None` while it runs, or when its window simply closed.
+    fn failure(&self) -> Option<String>;
     /// Freezes the last `seconds`. The returned job writes the clip to `partial`, then renames it
     /// to `finished`; it runs without the Host waiting on it.
     fn freeze(
@@ -92,6 +94,8 @@ pub struct HostLifecycle {
     recovered: bool,
     /// Ticks spent faulted since the last try.
     waited: u32,
+    /// Capture failed while running, so Auto Game retries the same window.
+    broke: bool,
     /// A problem that does not stop the buffer, such as a failed save.
     notice: Option<String>,
 }
@@ -165,6 +169,7 @@ impl HostLifecycle {
             revision: 0,
             recovered: false,
             waited: 0,
+            broke: false,
             notice: None,
         })
     }
@@ -191,7 +196,10 @@ impl HostLifecycle {
         self.kept = false;
         self.group = clip_group(&plan.settings.capture, plan.game.as_ref());
         self.state = match self.capture.start(&plan) {
-            Ok(()) => State::Running,
+            Ok(()) => {
+                self.broke = false;
+                State::Running
+            }
             Err(reason) => State::Faulted(reason),
         };
     }
@@ -226,7 +234,7 @@ impl HostLifecycle {
         self.apply_hold(was_holding);
         // A chosen screen or window may come back, for instance after a display is replugged.
         // Auto Game instead waits for a different window.
-        if matches!(self.state, State::Faulted(_)) && !self.auto_game() {
+        if matches!(self.state, State::Faulted(_)) && (!self.auto_game() || self.broke) {
             self.waited += 1;
             if self.waited >= RETRY_TICKS {
                 self.waited = 0;
@@ -234,7 +242,15 @@ impl HostLifecycle {
             }
         }
         if self.state == State::Running && !self.capture.is_alive() {
-            if self.auto_game() {
+            if let Some(reason) = self.capture.failure() {
+                // The buffer went with the failed pipeline. Say so, and try again shortly.
+                let reason = format!("Capture failed: {reason}");
+                self.capture.stop();
+                self.state = State::Faulted(reason.clone());
+                self.notice = Some(reason);
+                self.broke = true;
+                self.waited = 0;
+            } else if self.auto_game() {
                 // Keep what was recorded, and wait for the next game rather than reopening a
                 // window that has gone.
                 self.kept = true;
@@ -277,6 +293,7 @@ impl HostLifecycle {
             }
         };
         if switch {
+            self.broke = false;
             self.stop();
             self.game = Some(front.clone());
             self.start();
@@ -416,6 +433,7 @@ impl HostLifecycle {
         };
         HostStatus {
             phase,
+            paused: self.paused,
             buffered_seconds: if self.state == State::Running || self.kept {
                 self.capture.buffered_seconds().min(settings.replay_seconds)
             } else {

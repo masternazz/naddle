@@ -13,6 +13,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::Receiver;
+use tokio::task::JoinSet;
 
 pub struct HostPaths {
     /// Settings, token and journal.
@@ -64,16 +65,21 @@ impl HostApp {
         let mut reported = None;
         let started = Instant::now();
         let mut front = Settle::new(Duration::from_secs(2));
+        // Actions run beside the loop, so writing a clip never delays ticks or other presses.
+        let mut actions = JoinSet::new();
         let outcome = loop {
             tokio::select! {
                 event = events.recv() => match event {
                     None | Some(ShellEvent::Tray(TrayAction::Quit)) => break Ok(()),
                     Some(event) => {
-                        if let Some(message) = dispatch(&service, event).await? {
-                            tray(&tooltip(&service.status_now()), Some(&message));
-                        }
+                        actions.spawn(dispatch(service.clone(), event));
                     }
                 },
+                Some(done) = actions.join_next() => {
+                    if let Some(message) = done?? {
+                        tray(&tooltip(&service.status_now()), Some(&message));
+                    }
+                }
                 _ = tick.tick() => {
                     let service = service.clone();
                     // A window must stay in front for a moment before Auto Game takes it.
@@ -95,6 +101,8 @@ impl HostApp {
             }
         };
         serving.abort();
+        // A clip still being written is finished before capture is torn down.
+        while actions.join_next().await.is_some() {}
         service.lifecycle().shutdown();
         outcome
     }
@@ -127,10 +135,9 @@ fn tooltip(status: &HostStatus) -> String {
 
 /// Carries out a tray or hotkey action. A save returns the message that confirms it.
 async fn dispatch(
-    service: &Arc<HostService>,
+    service: Arc<HostService>,
     event: ShellEvent,
 ) -> Result<Option<String>, tokio::task::JoinError> {
-    let service = service.clone();
     tokio::task::spawn_blocking(move || {
         let action = match event {
             ShellEvent::Hotkey(index) => default_hotkeys().get(index).map(|(_, action)| *action),

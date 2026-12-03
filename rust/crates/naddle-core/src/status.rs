@@ -42,6 +42,9 @@ pub struct StorageHealth {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostStatus {
     pub phase: RecorderPhase,
+    /// The user's own choice, which holds even while another phase is shown.
+    #[serde(default)]
+    pub paused: bool,
     /// How much replay a save could return right now.
     pub buffered_seconds: u32,
     pub capture_mode: CaptureKind,

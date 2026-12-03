@@ -13,6 +13,7 @@ pub struct Capture {
     pub fail_start: bool,
     pub fail_save: bool,
     pub masked: bool,
+    pub failure: Option<String>,
     pub save_delay: std::time::Duration,
 }
 
@@ -63,6 +64,10 @@ impl CapturePort for FakeCapture {
 
     fn is_alive(&self) -> bool {
         self.0.lock().unwrap().alive
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.0.lock().unwrap().failure.clone()
     }
 
     fn freeze(

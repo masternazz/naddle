@@ -25,6 +25,7 @@ impl Default for Fake {
 impl HostHandler for Fake {
     fn status(&self) -> HostStatus {
         HostStatus {
+            paused: false,
             phase: self.phase,
             buffered_seconds: 0,
             capture_mode: CaptureKind::AutoGame,

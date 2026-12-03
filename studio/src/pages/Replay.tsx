@@ -20,7 +20,7 @@ export function Replay({ snapshot, clips, run, open }: Props) {
   const [chosen, setChosen] = useState(30);
   const length = Math.min(chosen, replaySeconds);
   const recent = clips.filter((clip) => !clip.trashed).slice(0, 4);
-  const paused = status?.phase === "Paused";
+  const paused = status?.paused ?? false;
   const held = status?.buffered_seconds ?? 0;
   const share = (seconds: number) => `${(100 * Math.min(seconds, replaySeconds)) / replaySeconds}%`;
 

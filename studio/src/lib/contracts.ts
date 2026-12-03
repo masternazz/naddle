@@ -14,6 +14,7 @@ export type AudioRoute = "Game" | "Microphone" | "VoiceChat" | "Music" | "System
 
 export interface HostStatus {
   phase: Phase;
+  paused: boolean;
   buffered_seconds: number;
   capture_mode: "AutoGame" | "Window" | "Display";
   active_profile: string | null;

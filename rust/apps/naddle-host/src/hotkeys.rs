@@ -1,4 +1,4 @@
-use naddle_core::{HostStatus, RecorderPhase};
+use naddle_core::HostStatus;
 use naddle_ipc::HostCommand;
 use naddle_windows::Hotkey;
 
@@ -14,7 +14,7 @@ impl HotkeyAction {
         match self {
             Self::Save(seconds) => HostCommand::SaveReplay { seconds },
             Self::TogglePause => HostCommand::SetPaused {
-                paused: status.phase != RecorderPhase::Paused,
+                paused: !status.paused,
             },
             Self::Marker => HostCommand::AddMarker,
         }

@@ -40,6 +40,7 @@ export function demoApi(): Api {
       replaySeconds: config.defaults.replay_seconds,
       status: {
         phase,
+        paused: phase === "Paused",
         buffered_seconds: 90,
         capture_mode: "AutoGame",
         active_profile: null,

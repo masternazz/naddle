@@ -71,6 +71,15 @@ fn cloaked(window: HWND) -> bool {
     read.is_ok() && value != 0
 }
 
+/// The process and program that own `window` now. Windows reuses handles, so a remembered one
+/// must be checked against these before it is captured.
+pub fn window_owner(window: isize) -> Option<(u32, PathBuf)> {
+    let mut process = 0;
+    // SAFETY: any handle value is accepted, and the output is a local.
+    unsafe { GetWindowThreadProcessId(HWND(window as *mut _), Some(&mut process)) };
+    Some((process, executable(process)?))
+}
+
 fn executable(process: u32) -> Option<PathBuf> {
     let mut buffer = [0u16; 1024];
     let mut length = buffer.len() as u32;

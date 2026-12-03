@@ -21,7 +21,7 @@ mod video;
 pub mod wasapi;
 
 pub use capability::CapabilityError;
-pub use foreground::foreground;
+pub use foreground::{foreground, window_owner};
 pub use free_space::free_bytes;
 pub use hotkeys::Hotkey;
 pub use recorder::{Clip, Recorder, RecorderOptions, Started};
