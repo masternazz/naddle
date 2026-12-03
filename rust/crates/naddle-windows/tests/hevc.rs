@@ -66,6 +66,9 @@ fn a_recording_made_with_hevc_is_an_hevc_clip_with_the_right_frames() {
         force_cpu: false,
         output_height: None,
         start_paused: false,
+        replay_folder: None,
+        memory_limit_bytes: u64::MAX,
+        buffer_notice: None,
         focus_privacy: None,
     });
     let Ok(recorder) = recorder else {

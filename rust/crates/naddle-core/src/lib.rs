@@ -3,11 +3,13 @@
 mod assembler;
 mod audio_plan;
 mod auto_game;
+mod buffer_plan;
 mod catalog;
 mod config;
 mod error;
 mod hotkey;
 mod library;
+mod payload;
 mod privacy;
 mod profile;
 mod quality;
@@ -20,6 +22,7 @@ mod v2_import;
 pub use assembler::{Assembler, AudioFrame, FRAME_SAMPLES, SAMPLE_RATE, Track};
 pub use audio_plan::{AudioPlan, AudioSource, ProcessEntry, plan_audio, stamp_is_sane, voice_root};
 pub use auto_game::{GameWindow, Settle, has_profile, is_game};
+pub use buffer_plan::{BufferKind, BufferPlan, plan_buffer};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
 pub use config::{
     BufferStorage, CaptureMode, EncoderChoice, FocusPrivacy, OUTPUT_HEIGHTS, RecorderSettings,
@@ -31,6 +34,7 @@ pub use library::{
     ClipFile, Favorites, clip_inside, clip_key, marker_path, markers_after_trim, read_markers,
     restore, scan, thumbnail_is_current, thumbnail_path, trash, unused_path, write_markers,
 };
+pub use payload::{DiskStore, Payload};
 pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, VideoOutput};
 pub use profile::{
     EffectiveProfile, ExecutableIdentity, GameProfile, HeightOverride, Matcher, Overrides,

@@ -11,7 +11,7 @@ fn frame(start: u64) -> VideoFrame {
         start: ms(start),
         duration: ms(500),
         keyframe: start.is_multiple_of(1_000),
-        data: vec![0],
+        data: vec![0].into(),
     }
 }
 
@@ -21,7 +21,7 @@ fn audio(start: u64) -> AudioPacket {
         live: true,
         start: ms(start),
         duration: ms(10),
-        data: vec![7; 10],
+        data: vec![7; 10].into(),
     }
 }
 
@@ -122,4 +122,29 @@ fn markers_leave_the_buffer_with_their_frames() {
         vec![ms(1_000)],
         "the 1 s marker is gone; the 6 s one is 1 s into the clip"
     );
+}
+
+#[test]
+fn the_byte_limit_drops_whole_groups_but_keeps_the_newest() {
+    let big = |start: u64| VideoFrame {
+        data: vec![1; 100].into(),
+        ..frame(start)
+    };
+    // Plenty of time retention, so only bytes can evict.
+    let mut replay = ReplayBuffer::new(ms(600_000), 2).with_memory_limit(450);
+    for step in 0..20 {
+        replay.push_video(big(step * 500)).unwrap();
+        // One new group's worth over the limit at most.
+        assert!(replay.resident_bytes() <= 450 + 200);
+    }
+    let (job, _) = replay.save_last(ms(600_000)).unwrap();
+    assert!(job.video[0].keyframe);
+    assert!(job.video.len() >= 2 && job.video.len() < 20);
+    // A limit below one group still keeps the last complete group.
+    let mut tiny = ReplayBuffer::new(ms(600_000), 2).with_memory_limit(1);
+    for step in 0..9 {
+        tiny.push_video(big(step * 500)).unwrap();
+    }
+    let (job, _) = tiny.save_last(ms(600_000)).unwrap();
+    assert!(job.video[0].keyframe && job.video.len() >= 2);
 }

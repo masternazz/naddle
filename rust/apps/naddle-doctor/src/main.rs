@@ -1,10 +1,12 @@
 //! Capability checks. They report metadata only and keep no frame or audio, except `record`
 //! when asked to keep its file.
 
-use naddle_core::{AudioPlan, AudioRoute, AudioSource, VideoCodec};
+use naddle_core::{
+    AudioPlan, AudioRoute, AudioSource, BufferKind, BufferStorage, VideoCodec, plan_buffer,
+};
 use naddle_windows::{
-    CapabilityError, Recorder, RecorderOptions, SourceHandle, capture, media_foundation,
-    process_usage, wasapi,
+    CapabilityError, Recorder, RecorderOptions, SourceHandle, capture, free_bytes,
+    media_foundation, process_usage, system_facts, wasapi,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -14,7 +16,7 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
-       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--hevc] [--hdr] [--cpu | --amd | --nvidia]
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--disk] [--hevc] [--hdr] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -151,6 +153,9 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
             _ => None,
         },
         focus_privacy: None,
+        replay_folder: None,
+        memory_limit_bytes: u64::MAX,
+        buffer_notice: None,
     })?;
     let started = recorder.started.clone();
     println!(
@@ -181,12 +186,13 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bad = |text: &str| CapabilityError(text.into());
     let (mut seconds, mut size, mut fps, mut height) = (None, (1920, 1080), 60, None);
     let (mut cpu, mut vendor, mut audio) = (false, None, true);
-    let (mut hevc, mut hdr) = (false, false);
+    let (mut disk, mut hevc, mut hdr) = (false, false, false);
     let mut rest = arguments.iter();
     while let Some(&argument) = rest.next() {
         match argument {
             "--cpu" => cpu = true,
             "--no-audio" => audio = false,
+            "--disk" => disk = true,
             "--hevc" => hevc = true,
             "--hdr" => hdr = true,
             "--amd" => vendor = Some(0x1002),
@@ -215,7 +221,23 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         }
     }
     let seconds = seconds.ok_or_else(|| bad("seconds must be 1 to 120"))?;
+    let bits_per_second = 20_000_000u32;
     let path = std::env::temp_dir().join(format!("naddle-bench-{}.mp4", std::process::id()));
+    // The same choice the Host makes, with the setting forced.
+    let estimate =
+        u64::from(bits_per_second) * seconds / 8 + (u64::from(audio) * 2 * 192_000 * seconds / 8);
+    let memory = system_facts::installed_memory().unwrap_or(8 << 30);
+    let buffer = plan_buffer(
+        if disk {
+            BufferStorage::Disk
+        } else {
+            BufferStorage::Memory
+        },
+        estimate,
+        memory,
+        free_bytes(&std::env::temp_dir()).unwrap_or(0),
+    );
+    let replay_folder = std::env::temp_dir().join("naddle-bench-replay");
     let before = process_usage();
     let started = std::time::Instant::now();
     let recorder = Recorder::start(RecorderOptions {
@@ -225,7 +247,7 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
             SourceHandle::Synthetic(size.0, size.1)
         },
         frames_per_second: fps,
-        bits_per_second: 20_000_000,
+        bits_per_second,
         codec: if hevc {
             VideoCodec::Hevc
         } else {
@@ -240,6 +262,9 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         output_height: height,
         adapter_vendor: vendor,
         focus_privacy: None,
+        replay_folder: (buffer.kind == BufferKind::Disk).then_some(replay_folder.clone()),
+        memory_limit_bytes: buffer.memory_limit_bytes,
+        buffer_notice: buffer.notice.map(String::from),
     })?;
     let info = recorder.started.clone();
     std::thread::sleep(Duration::from_secs(seconds).saturating_sub(started.elapsed()));
@@ -247,12 +272,17 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         return Err(CapabilityError(failure));
     }
     let stats = recorder.stats();
+    let recorder_notice = recorder.audio_notice();
     let saved = recorder.save(Duration::from_secs(seconds), &path);
     drop(recorder);
     let usage = process_usage();
     let file = std::fs::metadata(&path).map_or(0, |file| file.len());
     let _ = std::fs::remove_file(&path);
     saved?;
+    println!("buffer: {:?}", buffer.kind);
+    if let Some(notice) = recorder_notice {
+        println!("notice: {notice}");
+    }
     println!("encoder: {} ({:?})", info.encoder, info.codec);
     if hdr {
         println!("source: synthetic HDR, tone mapped");

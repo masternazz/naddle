@@ -220,7 +220,7 @@ impl AudioPipeline {
                     duration: Duration::from_nanos(
                         FRAME_SAMPLES as u64 * 1_000_000_000 / u64::from(SAMPLE_RATE),
                     ),
-                    data,
+                    data: data.into(),
                 });
             }
         }

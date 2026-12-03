@@ -11,11 +11,12 @@ use crate::screen::{ScreenSource, SourceHandle};
 use crate::software::SoftwareEncoder;
 use crate::video::{Converter, adapter_name, create_device_on, create_texture, gpus, output_size};
 use crate::wait::{Timer, Wake};
+use naddle_core::{AudioPacket, DiskStore, Payload};
 use naddle_core::{
     AudioPlan, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
     VideoCodec, VideoFrame,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -51,6 +52,12 @@ pub struct RecorderOptions {
     pub start_paused: bool,
     /// What to do while the captured window is not in front. `None` records regardless.
     pub focus_privacy: Option<FocusPrivacy>,
+    /// Keep packets in files in this folder instead of memory. `None` keeps them in memory.
+    pub replay_folder: Option<PathBuf>,
+    /// The most packet bytes held in memory (see `plan_buffer`); older pictures go beyond it.
+    pub memory_limit_bytes: u64,
+    /// A choice that was not honoured, told to the user while the recorder runs.
+    pub buffer_notice: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -528,6 +535,13 @@ impl Drop for Recorder {
     }
 }
 
+fn place(store: &mut Option<DiskStore>, payload: Payload) -> Payload {
+    match store {
+        Some(store) => store.place(payload),
+        None => payload,
+    }
+}
+
 fn run(
     options: RecorderOptions,
     (inbox, wake): (&Receiver<Command>, &Wake),
@@ -615,7 +629,14 @@ fn run(
         .unwrap_or_default();
 
     let interval = Duration::from_secs(1) / frames_per_second;
-    let mut replay = ReplayBuffer::new(options.retention, 2);
+    let mut replay =
+        ReplayBuffer::new(options.retention, 2).with_memory_limit(options.memory_limit_bytes);
+    // Only this thread places packets, so the encoder never waits for the disk.
+    let mut store = options.replay_folder.as_deref().map(DiskStore::open);
+    let mut disk_failed = false;
+    if let Some(text) = &options.buffer_notice {
+        notices.set("buffer plan", text.clone());
+    }
     let epoch = now();
     let mut clock = ReplayClock::new(epoch);
     let mut paused = options.start_paused;
@@ -730,8 +751,16 @@ fn run(
                 start: frame.time,
                 duration: interval,
                 keyframe: frame.keyframe,
-                data: frame.data,
+                data: place(&mut store, frame.data.into()),
             });
+        }
+        if !disk_failed && store.as_ref().is_some_and(|s| s.failure().is_some()) {
+            disk_failed = true;
+            notices.set(
+                "buffer",
+                "The replay is kept in memory and may be shorter: the disk could not keep up."
+                    .into(),
+            );
         }
         buffered.store(replay.span().as_secs() as u32, Ordering::SeqCst);
         let present = now();
@@ -795,7 +824,12 @@ fn run(
         // A silent device sends nothing, so time itself completes the frames.
         if let (Some(pipeline), Some(at)) = (audio.as_mut(), clock.map(now())) {
             match pipeline.advance(at) {
-                Ok(packets) => packets.into_iter().for_each(|p| replay.push_audio(p)),
+                Ok(packets) => packets.into_iter().for_each(|p| {
+                    replay.push_audio(AudioPacket {
+                        data: place(&mut store, p.data),
+                        ..p
+                    });
+                }),
                 // The picture is what matters: keep recording it, and say the sound is gone.
                 Err(_) => {
                     audio = None;

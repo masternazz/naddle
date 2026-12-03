@@ -50,12 +50,11 @@ pub struct PcFacts {
 
 /// Size of a full replay: the video bitrate plus 192 kbit/s for each audio track.
 pub fn estimated_bytes(settings: &RecorderSettings) -> u64 {
-    // With separate tracks each source has its own; mixed, they share one.
-    let tracks = if settings.separate_audio {
-        u64::from(settings.microphone) + u64::from(settings.system_audio)
-    } else {
-        u64::from(settings.microphone || settings.system_audio)
-    };
+    // Separate audio splits what the PC plays into game and voice chat. Two or more sources also
+    // get a mixed track.
+    let played = u64::from(settings.system_audio) * (1 + u64::from(settings.separate_audio));
+    let sources = played + u64::from(settings.microphone);
+    let tracks = sources + u64::from(sources > 1);
     let bits_per_second =
         u64::from(settings.bitrate_bits_per_second) + tracks * AUDIO_BITS_PER_TRACK;
     bits_per_second * u64::from(settings.replay_seconds) / 8
@@ -131,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn estimate_counts_video_and_one_track_per_source() {
+    fn estimate_counts_video_and_every_track() {
         let settings = RecorderSettings {
             replay_seconds: 120,
             bitrate_bits_per_second: 20_000_000,
@@ -139,8 +138,8 @@ mod tests {
             system_audio: true,
             ..RecorderSettings::default()
         };
-        // (20 Mbps + 2 x 192 kbps) x 120 s / 8
-        assert_eq!(estimated_bytes(&settings), 305_760_000);
+        // (20 Mbps + mix, game, voice and microphone at 192 kbps) x 120 s / 8
+        assert_eq!(estimated_bytes(&settings), 311_520_000);
         let silent = RecorderSettings {
             microphone: false,
             system_audio: false,

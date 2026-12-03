@@ -55,7 +55,7 @@ pub(crate) fn write_synthetic_clip(path: &std::path::Path) -> bool {
                 start: frame.time,
                 duration: FRAME,
                 keyframe: frame.keyframe,
-                data: frame.data,
+                data: frame.data.into(),
             })
         })
         .collect();

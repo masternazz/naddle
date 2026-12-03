@@ -19,10 +19,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
         data: naddle_ipc::data_dir()?,
         default_clip_root: variable("USERPROFILE")?.join(r"Videos\Naddle\clips"),
     };
+    let replay_folder = paths.data.join("replay");
     let app = HostApp::new(
         paths,
         &naddle_ipc::user_pipe_name()?,
-        Box::new(WindowsCapture::default()),
+        Box::new(WindowsCapture::new(replay_folder)),
     )?;
     let (sender, events) = tokio::sync::mpsc::channel(16);
     let shell = Shell::start(move |event| {

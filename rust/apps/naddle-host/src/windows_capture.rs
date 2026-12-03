@@ -2,18 +2,29 @@
 
 use crate::{CapturePort, CaptureStart, ClipWriter};
 use naddle_core::{
-    AudioRoute, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow, parse_window_value,
-    plan_audio,
+    AudioRoute, BufferKind, BufferStorage, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow,
+    estimated_bytes, parse_window_value, plan_audio, plan_buffer,
 };
-use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture};
+use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture, free_bytes, system_facts};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Default)]
 pub struct WindowsCapture {
+    /// Where a disk buffer keeps its files. `None` keeps the replay in memory.
+    replay_folder: Option<PathBuf>,
     recorder: Option<Recorder>,
     /// The length asked for at start, which bounds what a save can return.
     retention: Duration,
+}
+
+impl WindowsCapture {
+    pub fn new(replay_folder: PathBuf) -> Self {
+        Self {
+            replay_folder: Some(replay_folder),
+            ..Self::default()
+        }
+    }
 }
 
 /// Turns saved settings into a live handle. Window handles are only valid for this session.
@@ -79,6 +90,17 @@ impl CapturePort for WindowsCapture {
             game_process,
             naddle_windows::process_audio_supported(),
         );
+        let plan_for_buffer = match &self.replay_folder {
+            Some(folder) => plan_buffer(
+                settings.buffer,
+                estimated_bytes(settings),
+                system_facts::installed_memory().unwrap_or(0),
+                free_bytes(folder).map_or(0, |free| free.saturating_sub(settings.reserve_bytes)),
+            ),
+            // No folder to use.
+            None => plan_buffer(BufferStorage::Memory, estimated_bytes(settings), 0, 0),
+        };
+        let on_disk = plan_for_buffer.kind == BufferKind::Disk;
         let recorder = Recorder::start(RecorderOptions {
             source: target,
             // An explicitly chosen target is recorded whatever is in front.
@@ -93,6 +115,9 @@ impl CapturePort for WindowsCapture {
             output_height: settings.output_height,
             synthetic_audio: false,
             start_paused: plan.paused,
+            replay_folder: self.replay_folder.clone().filter(|_| on_disk),
+            memory_limit_bytes: plan_for_buffer.memory_limit_bytes,
+            buffer_notice: plan_for_buffer.notice.map(String::from),
         })
         .map_err(|error| error.to_string())?;
         println!(

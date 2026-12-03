@@ -1,23 +1,23 @@
 //! The rolling replay window. Saving takes shared references, so capture never waits.
 
-use crate::Track;
+use crate::{Payload, Track};
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 /// One encoded picture, timed on the replay clock.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct VideoFrame {
     pub start: Duration,
     pub duration: Duration,
     /// Decodable on its own, so a clip may begin here.
     pub keyframe: bool,
-    pub data: Vec<u8>,
+    pub data: Payload,
 }
 
 /// One compressed audio packet, timed so that decoding puts its sound at the right place on the
 /// replay clock.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct AudioPacket {
     pub track: Track,
     /// False while the packet carries only gap-filling silence, so a route that never delivered
@@ -25,7 +25,7 @@ pub struct AudioPacket {
     pub live: bool,
     pub start: Duration,
     pub duration: Duration,
-    pub data: Vec<u8>,
+    pub data: Payload,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,8 @@ pub struct ClipJob {
 pub struct ReplayBuffer {
     retention: Duration,
     maximum_jobs: usize,
+    /// The most packet bytes held in memory; older groups of pictures go beyond it.
+    memory_limit: u64,
     video: VecDeque<Arc<VideoFrame>>,
     audio: VecDeque<Arc<AudioPacket>>,
     /// Marker times on the replay clock, in the order they were added.
@@ -61,12 +63,26 @@ impl ReplayBuffer {
         Self {
             retention,
             maximum_jobs,
+            memory_limit: u64::MAX,
             video: VecDeque::new(),
             audio: VecDeque::new(),
             markers: VecDeque::new(),
             jobs: BTreeSet::new(),
             next_job: 0,
         }
+    }
+
+    /// Bounds the packet bytes held in memory. The newest group of pictures is always kept.
+    pub fn with_memory_limit(mut self, bytes: u64) -> Self {
+        self.memory_limit = bytes;
+        self
+    }
+
+    /// Packet bytes in memory now; those already written to disk do not count.
+    pub fn resident_bytes(&self) -> u64 {
+        let video = self.video.iter().map(|f| f.data.resident());
+        let audio = self.audio.iter().map(|p| p.data.resident());
+        video.chain(audio).map(|n| n as u64).sum()
     }
 
     /// The length of video held.
@@ -91,11 +107,34 @@ impl ReplayBuffer {
         }
         let keyframe = frame.keyframe;
         let horizon = (frame.start + frame.duration).saturating_sub(self.retention);
+        if keyframe {
+            // Before the new group starts, so the last complete group is the one kept.
+            self.evict_over_limit();
+        }
         self.video.push_back(Arc::new(frame));
         if keyframe {
             self.evict(horizon);
         }
         Ok(())
+    }
+
+    /// Drops the oldest groups of pictures until the memory limit holds, keeping the newest.
+    fn evict_over_limit(&mut self) {
+        let excess = self.resident_bytes().saturating_sub(self.memory_limit);
+        if excess == 0 {
+            return;
+        }
+        let (mut freed, mut cut) = (0, 0);
+        for (index, frame) in self.video.iter().enumerate() {
+            if frame.keyframe && index > 0 {
+                cut = index;
+                if freed >= excess {
+                    break;
+                }
+            }
+            freed += frame.data.resident() as u64;
+        }
+        self.drop_before(cut);
     }
 
     /// Drops whole groups of pictures that the retention window no longer needs.
@@ -107,6 +146,15 @@ impl ReplayBuffer {
         else {
             return;
         };
+        self.drop_before(keep);
+    }
+
+    /// Removes the pictures before index `keep` (a keyframe) and the sound and markers that
+    /// belonged to them.
+    fn drop_before(&mut self, keep: usize) {
+        if keep == 0 {
+            return;
+        }
         self.video.drain(..keep);
         let oldest = self.video[0].start;
         self.audio
