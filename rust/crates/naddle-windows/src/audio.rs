@@ -3,6 +3,7 @@
 use crate::CapabilityError;
 use crate::mp4::{BLOCK_BYTES, CHANNELS, SAMPLE_RATE};
 use crate::process_audio::Target;
+use crate::voice_stage::{LiveVoice, Sink};
 use crate::wait::Wake;
 use naddle_core::{AudioSource, ChannelId, stamp_is_sane};
 use std::collections::BTreeMap;
@@ -113,7 +114,9 @@ impl AudioStream {
         source: AudioSource,
         sink: Sender<AudioChunk>,
         notices: Arc<Notices>,
+        voice: Option<LiveVoice>,
     ) -> Result<Self, CapabilityError> {
+        let mut sink = Sink::new(sink, voice);
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let microphone = matches!(source, AudioSource::Input(_));
@@ -130,7 +133,9 @@ impl AudioStream {
                     _ => unreachable!("checked above"),
                 };
                 std::thread::spawn(move || {
-                    crate::process_audio::run(channel, &name, target, &sink, &notices, &stopping);
+                    crate::process_audio::run(
+                        channel, &name, target, &mut sink, &notices, &stopping,
+                    );
                 })
             }
             AudioSource::Output(device) | AudioSource::Input(device) => {
@@ -140,7 +145,7 @@ impl AudioStream {
                         (channel, &name),
                         microphone,
                         device,
-                        &sink,
+                        &mut sink,
                         &notices,
                         &stopping,
                         &ready,
@@ -163,7 +168,7 @@ fn endpoint(
     (channel, name): (ChannelId, &str),
     microphone: bool,
     chosen: Option<String>,
-    sink: &Sender<AudioChunk>,
+    sink: &mut Sink,
     notices: &Notices,
     stopping: &AtomicBool,
     ready: &Sender<Result<(), CapabilityError>>,
@@ -234,7 +239,12 @@ fn endpoint(
 impl AudioStream {
     /// A generated tone in place of a device, for `naddle-doctor bench`. It delivers in real time
     /// like a device does, and never plays.
-    pub fn synthetic(channel: ChannelId, sink: Sender<AudioChunk>) -> Self {
+    pub fn synthetic(
+        channel: ChannelId,
+        sink: Sender<AudioChunk>,
+        voice: Option<LiveVoice>,
+    ) -> Self {
+        let mut sink = Sink::new(sink, voice);
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = std::thread::spawn(move || {
@@ -258,7 +268,7 @@ impl AudioStream {
                 let captured_at =
                     begin + Duration::from_nanos(done * 1_000_000_000 / u64::from(SAMPLE_RATE));
                 done = due;
-                let _ = sink.send(AudioChunk {
+                sink.send(AudioChunk {
                     channel,
                     captured_at,
                     data,
@@ -439,7 +449,7 @@ pub(crate) fn drain_with(
 pub(crate) fn drain(
     capture: &IAudioCaptureClient,
     channel: ChannelId,
-    sink: &Sender<AudioChunk>,
+    sink: &mut Sink,
     stamper: &mut Stamper,
 ) -> windows::core::Result<()> {
     drain_with(capture, |packet| {
@@ -449,7 +459,7 @@ pub(crate) fn drain(
         } else {
             packet.data.to_vec()
         };
-        let _ = sink.send(AudioChunk {
+        sink.send(AudioChunk {
             channel,
             captured_at: stamper.stamp(&packet, arrival),
             data,

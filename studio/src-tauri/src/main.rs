@@ -40,6 +40,10 @@ fn main() {
             edit_commands::export_edit,
             edit_commands::cancel_edit,
             edit_commands::close_editor,
+            commands::channel_levels,
+            commands::measure_noise,
+            commands::get_autostart,
+            commands::set_autostart,
         ])
         .run(tauri::generate_context!())
         .expect("Naddle Studio could not start");

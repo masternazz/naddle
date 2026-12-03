@@ -1,7 +1,9 @@
 //! Capability checks. They report metadata only and keep no frame or audio, except `record`
 //! when asked to keep its file.
 
-use naddle_core::{AudioPlan, AudioSource, BufferKind, BufferStorage, VideoCodec, plan_buffer};
+use naddle_core::{
+    AudioPlan, AudioSource, BufferKind, BufferStorage, VideoCodec, VoiceSettings, plan_buffer,
+};
 use naddle_windows::{
     CapabilityError, Recorder, RecorderOptions, SourceHandle, capture, free_bytes,
     media_foundation, process_usage, system_facts, wasapi,
@@ -14,7 +16,7 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
-       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--channels N] [--disk] [--hevc] [--hdr] [--session] [--cpu | --amd | --nvidia]
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--channels N] [--voice] [--disk] [--hevc] [--hdr] [--session] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -147,6 +149,10 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
         force_cpu: on == "--cpu",
         output_height: None,
         synthetic_audio: false,
+        voice: Default::default(),
+        show_cursor: true,
+        rate_control: Default::default(),
+        keyframe_seconds: 2,
         adapter_vendor: match on {
             "--amd" => Some(0x1002),
             "--nvidia" => Some(0x10de),
@@ -186,7 +192,7 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bad = |text: &str| CapabilityError(text.into());
     let (mut seconds, mut size, mut fps, mut height) = (None, (1920, 1080), 60, None);
     let (mut cpu, mut vendor, mut channels) = (false, None, 2usize);
-    let (mut disk, mut hevc, mut hdr, mut session) = (false, false, false, false);
+    let (mut disk, mut hevc, mut hdr, mut session, mut voice) = (false, false, false, false, false);
     let mut rest = arguments.iter();
     while let Some(&argument) = rest.next() {
         match argument {
@@ -203,6 +209,7 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
             "--hevc" => hevc = true,
             "--hdr" => hdr = true,
             "--session" => session = true,
+            "--voice" => voice = true,
             "--amd" => vendor = Some(0x1002),
             "--nvidia" => vendor = Some(0x10de),
             "--fps" => {
@@ -229,6 +236,24 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         }
     }
     let seconds = seconds.ok_or_else(|| bad("seconds must be 1 to 120"))?;
+    if voice && channels == 0 {
+        return Err(bad("--voice needs at least one channel"));
+    }
+    // One generated channel is marked as the microphone and gets the whole chain.
+    let mut audio = default_plan(channels);
+    if voice {
+        audio.channels[0].voice = true;
+    }
+    let clean_up = if voice {
+        VoiceSettings {
+            noise_suppression: true,
+            gate: true,
+            gain_db: 6,
+            ..VoiceSettings::default()
+        }
+    } else {
+        VoiceSettings::default()
+    };
     let bits_per_second = 20_000_000u32;
     let path = std::env::temp_dir().join(format!("naddle-bench-{}.mp4", std::process::id()));
     // The same choice the Host makes, with the setting forced.
@@ -263,8 +288,12 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         },
         retention: Duration::from_secs(seconds),
         // Generated tones, never played, so memory includes audio.
-        audio: default_plan(channels),
+        audio,
         synthetic_audio: true,
+        voice: clean_up,
+        show_cursor: true,
+        rate_control: Default::default(),
+        keyframe_seconds: 2,
         start_paused: false,
         force_cpu: cpu,
         output_height: height,
@@ -297,6 +326,9 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let _ = std::fs::remove_file(&path);
     saved?;
     println!("buffer: {:?}", buffer.kind);
+    if voice {
+        println!("voice: suppression, gate and +6 dB gain on channel 1");
+    }
     if let Some(notice) = recorder_notice {
         println!("notice: {notice}");
     }

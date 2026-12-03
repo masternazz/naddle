@@ -3,13 +3,15 @@
 use crate::{RecoveryJournal, SettingsSource};
 use naddle_core::{
     AudioChannel, CaptureKind, CaptureMode, ChannelStatus, ClipInfo, Document, ExecutableIdentity,
-    FocusPrivacy, GameWindow, HostStatus, HotkeyBinding, RecorderPhase, RecorderSettings,
-    StorageDecision, StorageHealth, StoreError, V3Config, decide_storage, has_profile, is_game,
-    plan_audio, resolve_profile,
+    Favorites, FocusPrivacy, GameWindow, HostStatus, HotkeyBinding, RecorderPhase,
+    RecorderSettings, StorageDecision, StorageHealth, StoreError, V3Config, VoiceSettings,
+    decide_storage, enforce_storage_limit, has_profile, is_game, plan_audio, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
 use naddle_windows::SessionEnd;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// Health checks run twice a second, so a failed target is retried every five seconds.
 const RETRY_TICKS: u32 = 10;
@@ -65,6 +67,10 @@ pub trait CapturePort: Send {
     }
     /// Applies the channels' record, in mix, volume and delay to the running capture.
     fn set_channels(&mut self, _settings: &RecorderSettings) {}
+    /// Applies the microphone clean-up to the running capture, without a restart.
+    fn set_voice(&mut self, _voice: &VoiceSettings) {}
+    /// Shows or hides the mouse pointer in the running capture.
+    fn set_cursor(&mut self, _show: bool) {}
     /// Missing or replaced sound, while capture runs. Less important than any other message.
     fn audio_notice(&self) -> Option<String> {
         None
@@ -136,6 +142,47 @@ pub struct HostLifecycle {
     recording: Option<Recording>,
     /// Sessions finished since the app last asked, so it can play the save sound.
     finished_sessions: u32,
+    /// What the last pass of the storage limit did, written by its own thread.
+    storage_note: Arc<Mutex<Option<String>>>,
+    /// A pass of the storage limit is running.
+    storage_busy: Arc<AtomicBool>,
+    /// How a file goes to the Recycle Bin; a test replaces it.
+    recycler: fn(&Path) -> Result<(), String>,
+}
+
+/// Brings the clip folder under the storage limit. It runs on a thread of its own, since the
+/// Recycle Bin can take a while, and leaves what it did as a note for the status.
+struct StorageJob {
+    root: PathBuf,
+    favorites: Favorites,
+    newest: PathBuf,
+    limit_bytes: u64,
+    recycler: fn(&Path) -> Result<(), String>,
+    note: Arc<Mutex<Option<String>>>,
+    busy: Arc<AtomicBool>,
+}
+
+impl StorageJob {
+    fn run(self) {
+        let done = enforce_storage_limit(
+            &self.root,
+            &self.favorites,
+            &self.newest,
+            self.limit_bytes,
+            self.recycler,
+        );
+        for (clip, why) in &done.left {
+            eprintln!("storage limit: {} stays ({why})", clip.display());
+        }
+        if let Some(text) = done.notice() {
+            *self.note.lock().unwrap_or_else(|p| p.into_inner()) = Some(text);
+        }
+        self.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+fn recycle_file(path: &Path) -> Result<(), String> {
+    naddle_windows::recycle(path).map_err(|error| error.to_string())
 }
 
 /// The folder a clip belongs in: the game's program name, or what kind of source was recorded.
@@ -160,13 +207,16 @@ fn clip_group(mode: &CaptureMode, game: Option<&GameWindow>) -> String {
 }
 
 /// Settings the running pipeline can pick up without losing its buffer are blanked out. Of the
-/// channels only the live parts are: recording, in mix, volume and delay.
+/// channels only the live parts are: recording, in mix, volume and delay. The voice clean-up and
+/// the mouse pointer change live too; the rate mode and keyframe gap restart capture.
 fn pipeline_settings(settings: &RecorderSettings) -> RecorderSettings {
     let defaults = RecorderSettings::default();
     RecorderSettings {
         focus_privacy: defaults.focus_privacy,
         reserve_bytes: defaults.reserve_bytes,
         excluded_executables: defaults.excluded_executables,
+        voice: defaults.voice,
+        show_cursor: defaults.show_cursor,
         channels: settings
             .channels
             .iter()
@@ -224,6 +274,9 @@ impl HostLifecycle {
             unavailable_hotkeys: Vec::new(),
             recording: None,
             finished_sessions: 0,
+            storage_note: Arc::default(),
+            storage_busy: Arc::default(),
+            recycler: recycle_file,
         })
     }
 
@@ -395,6 +448,7 @@ impl HostLifecycle {
         self.config = config;
         self.revision = revision;
         self.notice = None;
+        *self.storage_note.lock().unwrap_or_else(|p| p.into_inner()) = None;
         match self.state {
             State::Running if restart => {
                 self.stop();
@@ -406,6 +460,12 @@ impl HostLifecycle {
                 }
                 if before.channels != after.channels {
                     self.capture.set_channels(&after);
+                }
+                if before.voice != after.voice {
+                    self.capture.set_voice(&after.voice);
+                }
+                if before.show_cursor != after.show_cursor {
+                    self.capture.set_cursor(after.show_cursor);
                 }
             }
             State::Waiting | State::Faulted(_) => self.start(),
@@ -468,7 +528,37 @@ impl HostLifecycle {
             .complete(partial)
             .err()
             .map(|error| format!("clip saved, but the journal was not updated: {error}"));
+        self.limit_storage(partial.with_extension(""));
         ReplyCode::Ok
+    }
+
+    /// After a save: if the clips are over the storage limit, the oldest that are not favorites
+    /// go to the Recycle Bin. `newest` is the clip just saved, which always stays.
+    fn limit_storage(&self, newest: PathBuf) {
+        let Some(gb) = self.config.storage_limit_gb else {
+            return;
+        };
+        let Some(favorites) = self.source.favorites() else {
+            *self.storage_note.lock().unwrap_or_else(|p| p.into_inner()) = Some(
+                "Storage limit: the favorites list could not be read, so no clips were moved."
+                    .into(),
+            );
+            return;
+        };
+        if self.storage_busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        *self.storage_note.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        let job = StorageJob {
+            root: self.config.clip_root.clone(),
+            favorites,
+            newest,
+            limit_bytes: u64::from(gb) << 30,
+            recycler: self.recycler,
+            note: self.storage_note.clone(),
+            busy: self.storage_busy.clone(),
+        };
+        std::thread::spawn(move || job.run());
     }
 
     pub fn add_marker(&mut self) -> ReplyCode {
@@ -560,6 +650,7 @@ impl HostLifecycle {
         let _ = naddle_windows::write_thumbnail(&finished);
         let _ = naddle_core::write_info(&finished, &ClipInfo { markers, tracks });
         self.finished_sessions += 1;
+        self.limit_storage(finished.clone());
         self.notice = self
             .journal
             .complete(&partial)
@@ -583,7 +674,17 @@ impl HostLifecycle {
                 .collect()
         });
         // Shown only where nothing more important is.
-        let notice = || self.notice.clone().or_else(|| self.capture.audio_notice());
+        let notice = || {
+            self.notice
+                .clone()
+                .or_else(|| self.capture.audio_notice())
+                .or_else(|| {
+                    self.storage_note
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .clone()
+                })
+        };
         let (phase, detail) = match &self.state {
             State::Stopped => (RecorderPhase::Idle, self.notice.clone()),
             State::Waiting => (
@@ -672,5 +773,36 @@ impl HostLifecycle {
             })
             .find(|(partial, finished)| !partial.exists() && !finished.exists())
             .expect("an unused clip name exists")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_leaves_a_note_and_a_refused_clip_stays() {
+        let root = std::env::temp_dir().join(format!("naddle-host-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Game")).unwrap();
+        let (old, new) = (root.join("Game/old.mp4"), root.join("Game/new.mp4"));
+        std::fs::write(&old, [0u8; 10]).unwrap();
+        std::fs::write(&new, [0u8; 10]).unwrap();
+        let (note, busy) = (Arc::new(Mutex::new(None)), Arc::new(AtomicBool::new(true)));
+        StorageJob {
+            root: root.clone(),
+            favorites: Favorites::default(),
+            newest: new.clone(),
+            limit_bytes: 5,
+            recycler: |_| Err("no Recycle Bin here".into()),
+            note: note.clone(),
+            busy: busy.clone(),
+        }
+        .run();
+        let text = note.lock().unwrap().clone().unwrap();
+        assert!(text.contains("could not be moved"), "{text}");
+        assert!(old.is_file() && new.is_file());
+        assert!(!busy.load(Ordering::SeqCst));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

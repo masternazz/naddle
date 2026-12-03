@@ -4,6 +4,7 @@
 
 use crate::CapabilityError;
 use crate::audio::{AudioChunk, AudioStream, Notices, notice_key};
+use crate::voice_stage::LiveVoice;
 use naddle_core::{AudioSource, ChannelId, PlannedChannel};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -13,6 +14,8 @@ type Opened = (usize, Result<AudioStream, CapabilityError>);
 struct Slot {
     name: String,
     source: AudioSource,
+    /// Marked as the microphone: its sound goes through the voice chain.
+    voice: bool,
     /// The newest request. An open that finishes after the request changed follows it.
     wanted: bool,
     /// A thread is opening the stream now.
@@ -26,6 +29,8 @@ pub(crate) struct Streams {
     notices: Arc<Notices>,
     /// Generated tones instead of devices, for the bench.
     synthetic: bool,
+    /// The clean-up settings, which voice channels follow while they run.
+    voice: LiveVoice,
     results: Receiver<Opened>,
     report: Sender<Opened>,
 }
@@ -42,6 +47,7 @@ impl Streams {
         sink: Sender<AudioChunk>,
         notices: Arc<Notices>,
         synthetic: bool,
+        voice: LiveVoice,
     ) -> Self {
         let (report, results) = channel();
         Self {
@@ -50,6 +56,7 @@ impl Streams {
                 .map(|c| Slot {
                     name: c.name.clone(),
                     source: c.source.clone(),
+                    voice: c.voice,
                     wanted: false,
                     opening: false,
                     stream: None,
@@ -58,6 +65,7 @@ impl Streams {
             sink,
             notices,
             synthetic,
+            voice,
             results,
             report,
         }
@@ -80,12 +88,13 @@ impl Streams {
                 (self.sink.clone(), self.notices.clone(), self.report.clone());
             let (name, source, synthetic) =
                 (slot.name.clone(), slot.source.clone(), self.synthetic);
+            let voice = slot.voice.then(|| self.voice.clone());
             let id = ChannelId(index as u8);
             std::thread::spawn(move || {
                 let stream = if synthetic {
-                    Ok(AudioStream::synthetic(id, sink))
+                    Ok(AudioStream::synthetic(id, sink, voice))
                 } else {
-                    AudioStream::start(id, name, source, sink, notices)
+                    AudioStream::start(id, name, source, sink, notices, voice)
                 };
                 let _ = report.send((index, stream));
             });
@@ -160,7 +169,14 @@ mod tests {
 
     fn streams(count: u8) -> (Streams, Receiver<AudioChunk>) {
         let (sink, chunks) = channel();
-        let set = Streams::new(&planned(count), sink, Arc::new(Notices::default()), true);
+        let voice = LiveVoice::default();
+        let set = Streams::new(
+            &planned(count),
+            sink,
+            Arc::new(Notices::default()),
+            true,
+            voice,
+        );
         (set, chunks)
     }
 

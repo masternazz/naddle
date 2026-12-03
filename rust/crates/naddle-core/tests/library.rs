@@ -1,8 +1,8 @@
 mod common;
 use common::scratch;
 use naddle_core::{
-    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, markers_after_trim, read_info, restore,
-    scan, trash, unused_path, write_info,
+    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, read_info, restore, scan, trash,
+    unused_path, write_info,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -112,14 +112,4 @@ fn an_old_marker_file_with_only_markers_still_loads() {
     let info = read_info(&clip);
     assert_eq!(info.markers, [Duration::from_millis(1_500)]);
     assert!(info.tracks.is_empty());
-}
-
-#[test]
-fn markers_outside_a_trimmed_copy_are_dropped_and_the_rest_shift() {
-    let ms = Duration::from_millis;
-    let markers = [ms(100), ms(2_000), ms(4_000)];
-    assert_eq!(
-        markers_after_trim(&markers, ms(1_000), ms(3_000)),
-        [ms(1_000)]
-    );
 }

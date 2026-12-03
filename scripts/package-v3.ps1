@@ -7,6 +7,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $version = if ((Get-Content "$root\rust\Cargo.toml" -Raw) -match '(?m)^version = "([^"]+)"') { $Matches[1] }
 if (-not $version) { throw 'The version was not found in rust\Cargo.toml.' }
 
+& "$PSScriptRoot\check-anticheat.ps1"
+
 if (-not $SkipBuild) {
   Push-Location "$root\rust"
   cargo build --release --workspace --locked

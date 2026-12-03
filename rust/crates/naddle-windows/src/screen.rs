@@ -110,7 +110,11 @@ struct Wgc {
 }
 
 impl ScreenSource {
-    pub fn start(device: &ID3D11Device, handle: SourceHandle) -> Result<Self, CapabilityError> {
+    pub fn start(
+        device: &ID3D11Device,
+        handle: SourceHandle,
+        show_cursor: bool,
+    ) -> Result<Self, CapabilityError> {
         crate::com::initialise()?;
         let hdr = RefCell::new(Hdr {
             watch: HdrWatch::default(),
@@ -189,6 +193,7 @@ impl ScreenSource {
         let session = pool.CreateCaptureSession(&item)?;
         // Hides the yellow outline; older Windows lacks the setting.
         let _ = session.SetIsBorderRequired(false);
+        let _ = session.SetIsCursorCaptureEnabled(show_cursor);
         session.StartCapture()?;
         Ok(Self {
             wgc: Some(Wgc {
@@ -207,6 +212,13 @@ impl ScreenSource {
             width: size.Width.unsigned_abs(),
             height: size.Height.unsigned_abs(),
         })
+    }
+
+    /// Shows or hides the pointer, from the next frame. Windows before 2004 cannot, and keep it.
+    pub fn set_cursor(&self, show: bool) {
+        if let Some(wgc) = &self.wgc {
+            let _ = wgc.session.SetIsCursorCaptureEnabled(show);
+        }
     }
 
     /// True once the captured window no longer exists. Polled, because the capture item's Closed
@@ -404,7 +416,7 @@ mod tests {
         for _ in 0..3 {
             std::thread::spawn(move || {
                 if let Ok((device, _)) = create_device() {
-                    ScreenSource::start(&device, source).unwrap();
+                    ScreenSource::start(&device, source, true).unwrap();
                 }
             })
             .join()
@@ -418,6 +430,6 @@ mod tests {
         let Ok((device, _)) = create_device() else {
             return;
         };
-        assert!(ScreenSource::start(&device, SourceHandle::Window(0x7FFF_FFF0)).is_err());
+        assert!(ScreenSource::start(&device, SourceHandle::Window(0x7FFF_FFF0), true).is_err());
     }
 }

@@ -67,6 +67,7 @@ impl HostApp {
         let mut serving = tokio::spawn(server.run());
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let mut reported = None;
+        let mut last_phase = None;
         let started = Instant::now();
         let mut front = Settle::new(Duration::from_secs(2));
         // Actions run beside the loop, so writing a clip never delays ticks or other presses.
@@ -119,6 +120,10 @@ impl HostApp {
                         }
                         tray(&tooltip(&status), Some("Recording saved."));
                     }
+                    if let Some(message) = trouble_message(last_phase, &status) {
+                        tray(&tooltip(&status), Some(&message));
+                    }
+                    last_phase = Some(status.phase);
                     if reported.as_ref() != Some(&(status.phase, status.detail.clone())) {
                         println!("{:?} {}", status.phase, status.detail.as_deref().unwrap_or(""));
                         tray(&tooltip(&status), None);
@@ -188,6 +193,24 @@ fn tooltip(status: &HostStatus) -> String {
     format!("Naddle: {state}")
 }
 
+/// The pop-up for recording that stopped by itself or cannot go on, once each time it happens: on
+/// the tick the phase changes into the trouble, not on every tick it lasts.
+fn trouble_message(before: Option<RecorderPhase>, status: &HostStatus) -> Option<String> {
+    if before == Some(status.phase) {
+        return None;
+    }
+    let reason = status.detail.as_deref().unwrap_or("");
+    match status.phase {
+        RecorderPhase::Faulted => Some(format!("Recording stopped. {reason}").trim().into()),
+        RecorderPhase::StoragePaused => Some(
+            format!("Recording paused because the disk is nearly full. {reason}")
+                .trim()
+                .into(),
+        ),
+        _ => None,
+    }
+}
+
 /// Carries out a hotkey or tray action. A save returns the message that confirms it, and whether
 /// the clip was saved.
 async fn dispatch(
@@ -242,5 +265,61 @@ fn open_studio() {
         .unwrap_or_default();
     if let Err(error) = Command::new(&studio).spawn() {
         eprintln!("Studio could not be opened ({}): {error}", studio.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use naddle_core::{CaptureKind, StorageHealth};
+
+    fn status(phase: RecorderPhase, detail: Option<&str>) -> HostStatus {
+        HostStatus {
+            phase,
+            paused: false,
+            buffered_seconds: 0,
+            capture_mode: CaptureKind::AutoGame,
+            active_profile: None,
+            storage: StorageHealth {
+                free_bytes: None,
+                reserve_bytes: 0,
+            },
+            channels: Vec::new(),
+            revision: 0,
+            detail: detail.map(String::from),
+            unavailable_hotkeys: Vec::new(),
+            recording_seconds: None,
+        }
+    }
+
+    #[test]
+    fn a_fault_is_announced_once_per_occurrence() {
+        use RecorderPhase::*;
+        let sequence = [Buffering, Faulted, Faulted, Faulted, Buffering, Faulted];
+        let mut before = None;
+        let mut announced = 0;
+        for phase in sequence {
+            // The reason may change while it lasts; that is not a new occurrence.
+            let detail = format!("reason {announced}");
+            announced +=
+                usize::from(trouble_message(before, &status(phase, Some(&detail))).is_some());
+            before = Some(phase);
+        }
+        assert_eq!(announced, 2);
+    }
+
+    #[test]
+    fn low_disk_is_announced_and_a_pause_by_the_user_is_not() {
+        let low = status(
+            RecorderPhase::StoragePaused,
+            Some("Free space is below the reserve."),
+        );
+        let text = trouble_message(Some(RecorderPhase::Buffering), &low).unwrap();
+        assert!(text.contains("disk is nearly full") && text.contains("below the reserve"));
+        assert!(trouble_message(Some(RecorderPhase::StoragePaused), &low).is_none());
+        let paused = status(RecorderPhase::Paused, None);
+        assert!(trouble_message(Some(RecorderPhase::Buffering), &paused).is_none());
+        // Starting up already in trouble is an occurrence too.
+        assert!(trouble_message(None, &status(RecorderPhase::Faulted, None)).is_some());
     }
 }

@@ -1,7 +1,7 @@
 //! A hardware H.264 or HEVC encoder driven through its asynchronous Media Foundation interface.
 
 use crate::CapabilityError;
-use naddle_core::VideoCodec;
+use naddle_core::{RateControl, VideoCodec};
 use std::mem::ManuallyDrop;
 use std::time::Duration;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
@@ -10,6 +10,22 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface};
 
+/// Encoder choices from the Advanced settings.
+#[derive(Clone, Copy, Debug)]
+pub struct Tuning {
+    pub rate_control: RateControl,
+    pub keyframe_seconds: u32,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            rate_control: RateControl::Variable,
+            keyframe_seconds: 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct VideoFormat {
     pub width: u32,
@@ -17,6 +33,7 @@ pub struct VideoFormat {
     pub frames_per_second: u32,
     pub bits_per_second: u32,
     pub codec: VideoCodec,
+    pub tuning: Tuning,
     /// SPS and PPS (and VPS for HEVC), which the clip file needs up front.
     pub sequence_header: Vec<u8>,
 }
@@ -129,16 +146,20 @@ pub(crate) fn tune(transform: &IMFTransform, format: &VideoFormat) {
     unsafe {
         // No B-frames keeps decode order equal to time order.
         let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
-        let two_seconds = VARIANT::from(format.frames_per_second * 2);
-        let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &two_seconds);
+        let gop = VARIANT::from(format.frames_per_second * format.tuning.keyframe_seconds);
+        let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &gop);
         // Without a rate mode some drivers spend far more than the requested bitrate. Variable
-        // rate with a ceiling saves bits on still scenes; where the encoder refuses it, constant.
+        // rate with a ceiling saves bits on still scenes; where the encoder refuses it, or when
+        // the user asked for steady, constant.
         let mode = |mode: i32| VARIANT::from(mode as u32);
-        let variable = codec.SetValue(
-            &CODECAPI_AVEncCommonRateControlMode,
-            &mode(eAVEncCommonRateControlMode_PeakConstrainedVBR.0),
-        );
-        if variable.is_ok() {
+        let variable = format.tuning.rate_control == RateControl::Variable
+            && codec
+                .SetValue(
+                    &CODECAPI_AVEncCommonRateControlMode,
+                    &mode(eAVEncCommonRateControlMode_PeakConstrainedVBR.0),
+                )
+                .is_ok();
+        if variable {
             let peak = VARIANT::from(format.bits_per_second / 2 * 3);
             let _ = codec.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &peak);
         } else {

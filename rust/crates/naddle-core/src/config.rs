@@ -1,5 +1,6 @@
 use crate::{
-    AudioChannel, Document, GameProfile, HotkeyBinding, default_hotkeys, validate_channels,
+    AudioChannel, Document, GameProfile, HotkeyBinding, VoiceSettings, default_hotkeys,
+    validate_channels,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -44,8 +45,26 @@ pub enum BufferStorage {
     Disk,
 }
 
+/// How the encoder spends bits. Variable saves space on still scenes; Steady keeps a constant rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RateControl {
+    #[default]
+    Variable,
+    Steady,
+}
+
+/// Seconds between keyframes that settings may choose.
+pub const KEYFRAME_SECONDS: [u32; 3] = [1, 2, 4];
+
+/// The smallest and largest storage limit, in GB (1024^3 bytes).
+pub const STORAGE_LIMIT_GB: std::ops::RangeInclusive<u32> = 5..=100_000;
+
 fn yes() -> bool {
     true
+}
+
+fn two() -> u32 {
+    2
 }
 
 fn default_voice_programs() -> Vec<String> {
@@ -95,6 +114,16 @@ pub struct RecorderSettings {
     /// Empty is Automatic: the game, voice chat and the microphone.
     #[serde(default)]
     pub channels: Vec<AudioChannel>,
+    /// Clean-up of the channels marked as the microphone.
+    #[serde(default)]
+    pub voice: VoiceSettings,
+    #[serde(default = "yes")]
+    pub show_cursor: bool,
+    #[serde(default)]
+    pub rate_control: RateControl,
+    /// One of `KEYFRAME_SECONDS`. A shorter gap makes saves start closer to the chosen moment.
+    #[serde(default = "two")]
+    pub keyframe_seconds: u32,
 }
 
 impl Default for RecorderSettings {
@@ -119,6 +148,10 @@ impl Default for RecorderSettings {
             voice_programs: default_voice_programs(),
             buffer: BufferStorage::default(),
             channels: Vec::new(),
+            voice: VoiceSettings::default(),
+            show_cursor: true,
+            rate_control: RateControl::default(),
+            keyframe_seconds: two(),
         }
     }
 }
@@ -148,6 +181,10 @@ impl RecorderSettings {
             }
         }
         validate_channels(&self.channels)?;
+        self.voice.validate()?;
+        if !KEYFRAME_SECONDS.contains(&self.keyframe_seconds) {
+            return Err("keyframes must come every 1, 2 or 4 seconds".into());
+        }
         match &self.capture {
             CaptureMode::Window(id) | CaptureMode::Display(id) if id.is_empty() => {
                 Err("choose a window or display to capture".into())
@@ -168,6 +205,9 @@ pub struct V3Config {
     pub hotkeys: Vec<HotkeyBinding>,
     #[serde(default = "yes")]
     pub save_sound: bool,
+    /// Above this many GB of clips, the oldest that are not favorites go to the Recycle Bin.
+    #[serde(default)]
+    pub storage_limit_gb: Option<u32>,
 }
 
 /// The saved form of a chosen window: its handle, then the program that owned it.
@@ -191,6 +231,7 @@ impl V3Config {
             profiles: Vec::new(),
             hotkeys: default_hotkeys(),
             save_sound: true,
+            storage_limit_gb: None,
         }
     }
 }
@@ -206,6 +247,11 @@ impl Document for V3Config {
             return Err("clip folder must be an absolute path".into());
         }
         self.defaults.validate()?;
+        if let Some(gb) = self.storage_limit_gb
+            && !STORAGE_LIMIT_GB.contains(&gb)
+        {
+            return Err("the storage limit must be 5 to 100000 GB".into());
+        }
         let mut chords = HashSet::new();
         for binding in &self.hotkeys {
             let chord = binding.chord()?;
@@ -246,11 +292,38 @@ mod tests {
         assert_eq!(loaded, RecorderSettings::default());
         assert!(loaded.separate_audio);
         assert_eq!(loaded.codec, VideoCodec::H264);
+        assert!(loaded.show_cursor);
+        assert_eq!(loaded.rate_control, RateControl::Variable);
+        assert_eq!(
+            (loaded.keyframe_seconds, loaded.voice),
+            (2, VoiceSettings::default())
+        );
         let text = serde_json::to_string(&loaded).unwrap();
         assert_eq!(
             serde_json::from_str::<RecorderSettings>(&text).unwrap(),
             loaded
         );
+    }
+
+    #[test]
+    fn old_config_file_loads_and_advanced_settings_are_checked() {
+        let old = r#"{"schema_version":1,"clip_root":"C:/Clips","defaults":{"replay_seconds":120,
+            "frames_per_second":60,"bitrate_bits_per_second":20000000,"encoder":"PreferHardware",
+            "capture":"AutoGame","focus_privacy":"MaskVideoKeepMic","reserve_bytes":2147483648,
+            "microphone":true,"system_audio":true},"profiles":[]}"#;
+        let mut config: V3Config = serde_json::from_str(old).unwrap();
+        assert_eq!(config.storage_limit_gb, None);
+        assert!(config.validate().is_ok());
+        for (gb, ok) in [(4, false), (5, true), (100_000, true), (100_001, false)] {
+            config.storage_limit_gb = Some(gb);
+            assert_eq!(config.validate().is_ok(), ok, "{gb} GB");
+        }
+        config.storage_limit_gb = None;
+        config.defaults.keyframe_seconds = 3;
+        assert!(config.validate().is_err());
+        config.defaults.keyframe_seconds = 4;
+        config.defaults.voice.gain_db = 31;
+        assert!(config.validate().is_err());
     }
 
     #[test]

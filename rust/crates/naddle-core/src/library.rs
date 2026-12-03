@@ -85,7 +85,7 @@ pub fn marker_path(clip: &Path) -> Option<PathBuf> {
 }
 
 /// The files kept beside a clip that move with it.
-fn companion_paths(clip: &Path) -> Vec<PathBuf> {
+pub(crate) fn companion_paths(clip: &Path) -> Vec<PathBuf> {
     [thumbnail_path(clip), marker_path(clip)]
         .into_iter()
         .flatten()
@@ -167,16 +167,6 @@ pub fn read_info(clip: &Path) -> ClipInfo {
             .collect(),
         tracks: file.tracks,
     }
-}
-
-/// The markers that fall in a trimmed copy, which starts at `cut` in the original. A marker
-/// before `cut` is not in the copy, and one at or after `end` is cut off.
-pub fn markers_after_trim(markers: &[Duration], cut: Duration, end: Duration) -> Vec<Duration> {
-    markers
-        .iter()
-        .filter(|at| **at >= cut && **at < end)
-        .map(|at| *at - cut)
-        .collect()
 }
 
 /// A thumbnail older than its clip was made from an earlier file and must be made again.
