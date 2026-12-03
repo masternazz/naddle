@@ -230,7 +230,9 @@ impl DiskStore {
             return Payload::Own(bytes);
         }
         let (chunk, used) = self.filling.get_or_insert_with(|| {
-            let state = State::Memory(Arc::new(Vec::new()));
+            // Sized at once: growing would copy megabytes on the encoding thread.
+            let room = self.chunk_bytes + self.chunk_bytes / 8;
+            let state = State::Memory(Arc::new(Vec::with_capacity(room)));
             let chunk = Chunk {
                 state: Mutex::new(state),
                 in_memory: AtomicBool::new(true),
