@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(roomy.height, 1080);
         // A minute of 1080p60 into 20 MB cannot keep 1080 lines.
         let tight = share_quality(60.0, 1920, 1080, 60, Some(20));
-        assert!(tight.height < 1080 && tight.height % 2 == 0, "{tight:?}");
+        assert!(tight.height < 1080 && tight.height.is_multiple_of(2), "{tight:?}");
         for (seconds, limit) in [(60.0, 20), (200.0, 40), (5.0, 8), (120.0, 50)] {
             let q = share_quality(seconds, 1920, 1080, 60, Some(limit));
             let bytes = q.bits_per_second as f64 * seconds / 8.0 + seconds * 24_000.0;
