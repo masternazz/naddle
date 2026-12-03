@@ -116,6 +116,9 @@ dd { text-align: right; }
 .trim { border: 0; display: grid; gap: 10px; }
 .trim label { display: grid; font-family: "IBM Plex Mono", monospace; font-size: 0.85rem; }
 .trim legend { color: var(--muted); font-size: 0.8rem; margin-bottom: 8px; }
+.ticks { position: relative; height: 12px; margin: 0 8px; }
+.tick { position: absolute; top: 0; width: 3px; height: 12px; margin-left: -1px; padding: 0; border: 0; border-radius: 0; background: var(--ready); cursor: pointer; }
+.tick:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 .form { display: grid; gap: 20px; max-width: 640px; }
 .form fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 14px; }

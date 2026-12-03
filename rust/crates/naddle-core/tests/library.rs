@@ -1,8 +1,12 @@
 mod common;
 use common::scratch;
-use naddle_core::{Favorites, clip_inside, clip_key, restore, scan, trash, unused_path};
+use naddle_core::{
+    Favorites, clip_inside, clip_key, markers_after_trim, read_markers, restore, scan, trash,
+    unused_path, write_markers,
+};
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 fn library(name: &str) -> (PathBuf, PathBuf) {
     let root = scratch(name).join("clips");
@@ -77,4 +81,27 @@ fn names_are_numbered_instead_of_overwritten() {
         folder.join("one (2).mp4")
     );
     assert_eq!(unused_path(&root, "fresh", "mp4"), root.join("fresh.mp4"));
+}
+
+#[test]
+fn markers_follow_their_clip_through_trash_and_restore() {
+    let (root, clip) = library("markers");
+    let markers = [Duration::from_millis(12_500), Duration::from_secs(47)];
+    write_markers(&clip, &markers).unwrap();
+    assert_eq!(read_markers(&clip), markers);
+    let trashed = trash(&root, &clip).unwrap();
+    assert_eq!(read_markers(&trashed), markers);
+    assert!(read_markers(&clip).is_empty());
+    let restored = restore(&root, &trashed).unwrap();
+    assert_eq!(read_markers(&restored), markers);
+}
+
+#[test]
+fn markers_outside_a_trimmed_copy_are_dropped_and_the_rest_shift() {
+    let ms = Duration::from_millis;
+    let markers = [ms(100), ms(2_000), ms(4_000)];
+    assert_eq!(
+        markers_after_trim(&markers, ms(1_000), ms(3_000)),
+        [ms(1_000)]
+    );
 }

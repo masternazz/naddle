@@ -50,6 +50,8 @@ pub struct ReplayBuffer {
     maximum_jobs: usize,
     video: VecDeque<Arc<VideoFrame>>,
     audio: VecDeque<Arc<AudioPacket>>,
+    /// Marker times on the replay clock, in the order they were added.
+    markers: VecDeque<Duration>,
     jobs: BTreeSet<u64>,
     next_job: u64,
 }
@@ -61,6 +63,7 @@ impl ReplayBuffer {
             maximum_jobs,
             video: VecDeque::new(),
             audio: VecDeque::new(),
+            markers: VecDeque::new(),
             jobs: BTreeSet::new(),
             next_job: 0,
         }
@@ -108,6 +111,13 @@ impl ReplayBuffer {
         let oldest = self.video[0].start;
         self.audio
             .retain(|packet| packet.start + packet.duration > oldest);
+        // A marker goes with the first picture it points into.
+        self.markers.retain(|at| *at >= oldest);
+    }
+
+    /// Marks `at` on the replay clock. Markers leave the buffer with the frames they point into.
+    pub fn push_marker(&mut self, at: Duration) {
+        self.markers.push_back(at);
     }
 
     /// Packets arrive in time order per track, already contiguous (see `Assembler`).
@@ -115,8 +125,9 @@ impl ReplayBuffer {
         self.audio.push_back(Arc::new(packet));
     }
 
-    /// Freezes at least the last `window`, from the keyframe that covers its start.
-    pub fn save_last(&mut self, window: Duration) -> Result<ClipJob, ReplayError> {
+    /// Freezes at least the last `window`, from the keyframe that covers its start. The markers
+    /// inside the clip come back as offsets from its `zero`.
+    pub fn save_last(&mut self, window: Duration) -> Result<(ClipJob, Vec<Duration>), ReplayError> {
         if self.jobs.len() >= self.maximum_jobs {
             return Err(ReplayError::Busy);
         }
@@ -131,7 +142,13 @@ impl ReplayBuffer {
         let id = self.next_job;
         self.next_job += 1;
         self.jobs.insert(id);
-        Ok(ClipJob {
+        let markers = self
+            .markers
+            .iter()
+            .filter(|at| **at >= zero)
+            .map(|at| *at - zero)
+            .collect();
+        let job = ClipJob {
             id,
             zero,
             video: self.video.range(first..).cloned().collect(),
@@ -142,7 +159,8 @@ impl ReplayBuffer {
                 .filter(|packet| packet.start >= zero)
                 .cloned()
                 .collect(),
-        })
+        };
+        Ok((job, markers))
     }
 
     pub fn finished(&mut self, job: u64) {

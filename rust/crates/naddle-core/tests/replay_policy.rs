@@ -60,7 +60,7 @@ fn nothing_is_kept_before_the_first_keyframe() {
 
 #[test]
 fn old_pictures_are_dropped_in_whole_groups_with_their_audio() {
-    let job = filled(10_500).save_last(ms(60_000)).unwrap();
+    let (job, _) = filled(10_500).save_last(ms(60_000)).unwrap();
     assert_eq!(job.video[0].start, ms(5_000));
     assert!(job.video[0].keyframe);
     assert_eq!(job.audio[0].start, ms(5_000));
@@ -68,7 +68,7 @@ fn old_pictures_are_dropped_in_whole_groups_with_their_audio() {
 
 #[test]
 fn a_save_starts_on_the_keyframe_covering_the_window_and_includes_the_newest_frame() {
-    let job = filled(4_500).save_last(ms(1_200)).unwrap();
+    let (job, _) = filled(4_500).save_last(ms(1_200)).unwrap();
     assert_eq!(job.zero, ms(3_000));
     assert_eq!(job.video.len(), 3);
     assert_eq!(job.video.last().unwrap().start, ms(4_000));
@@ -78,7 +78,7 @@ fn a_save_starts_on_the_keyframe_covering_the_window_and_includes_the_newest_fra
 #[test]
 fn saving_does_not_stop_or_change_under_later_capture() {
     let mut replay = filled(1_000);
-    let job = replay.save_last(ms(1_000)).unwrap();
+    let (job, _) = replay.save_last(ms(1_000)).unwrap();
     for step in 2..40 {
         replay.push_video(frame(step * 500)).unwrap();
     }
@@ -89,9 +89,37 @@ fn saving_does_not_stop_or_change_under_later_capture() {
 #[test]
 fn the_job_queue_is_bounded() {
     let mut replay = filled(1_000);
-    let first = replay.save_last(ms(1_000)).unwrap();
+    let (first, _) = replay.save_last(ms(1_000)).unwrap();
     replay.save_last(ms(1_000)).unwrap();
     assert_eq!(replay.save_last(ms(1_000)).unwrap_err(), ReplayError::Busy);
     replay.finished(first.id);
     replay.save_last(ms(1_000)).unwrap();
+}
+
+#[test]
+fn markers_are_offsets_from_the_clip_start_and_only_inside_the_clip() {
+    let mut replay = filled(4_500);
+    replay.push_marker(ms(2_000));
+    replay.push_marker(ms(3_700));
+    let (job, markers) = replay.save_last(ms(1_200)).unwrap();
+    assert_eq!(job.zero, ms(3_000));
+    assert_eq!(markers, vec![ms(700)]);
+}
+
+#[test]
+fn markers_leave_the_buffer_with_their_frames() {
+    let mut replay = ReplayBuffer::new(ms(5_000), 2);
+    replay.push_marker(ms(1_000));
+    replay.push_marker(ms(6_000));
+    for step in 0..21 {
+        replay.push_audio(audio(step * 500));
+        replay.push_video(frame(step * 500)).unwrap();
+    }
+    let (job, markers) = replay.save_last(ms(60_000)).unwrap();
+    assert_eq!(job.zero, ms(5_000));
+    assert_eq!(
+        markers,
+        vec![ms(1_000)],
+        "the 1 s marker is gone; the 6 s one is 1 s into the clip"
+    );
 }

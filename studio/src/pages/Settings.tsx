@@ -79,6 +79,7 @@ function HotkeyRow({ binding, taken, onChange, onRemove }: {
         onChange={(e) => setAction(e.target.value === "SaveReplay" ? { SaveReplay: { seconds } } : (e.target.value as "PauseResume" | "Marker"))}>
         <option value="SaveReplay">Save the last</option>
         <option value="PauseResume">Pause or resume</option>
+        <option value="Marker">Add a marker</option>
       </select>
       {kind === "SaveReplay" ? (
         <input aria-label="Seconds" type="number" min={5} max={1200} required value={seconds}

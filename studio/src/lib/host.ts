@@ -12,6 +12,7 @@ export interface Api {
   saveSettings(config: Config): Promise<void>;
   displays(): Promise<Display[]>;
   audioDevices(): Promise<AudioDevice[]>;
+  clipMarkers(path: string): Promise<number[]>;
   recommendedQuality(): Promise<QualityPreset>;
   clips(): Promise<Clip[]>;
   setFavorite(path: string, favorite: boolean): Promise<void>;
@@ -36,6 +37,7 @@ const tauriApi: Api = {
   saveSettings: (config) => invoke("save_settings", { config }),
   displays: () => invoke("list_displays"),
   audioDevices: () => invoke("list_audio_devices"),
+  clipMarkers: (path) => invoke("clip_markers", { path }),
   recommendedQuality: () => invoke("recommended_quality"),
   clips: () => invoke("list_clips"),
   setFavorite: (path, favorite) => invoke("set_favorite", { path, favorite }),

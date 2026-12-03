@@ -9,10 +9,12 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 const TRASH: &str = ".trash";
 const THUMBS: &str = ".thumbs";
+const MARKERS: &str = ".markers";
+const MARKER_FILE_VERSION: u64 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +75,73 @@ pub fn thumbnail_path(clip: &Path) -> Option<PathBuf> {
     let folder = clip.parent()?;
     let name = clip.file_name()?.to_string_lossy();
     Some(folder.join(THUMBS).join(format!("{name}.jpg")))
+}
+
+/// Where a clip's markers are kept: `<folder>/.markers/<clip file name>.json`.
+pub fn marker_path(clip: &Path) -> Option<PathBuf> {
+    let folder = clip.parent()?;
+    let name = clip.file_name()?.to_string_lossy();
+    Some(folder.join(MARKERS).join(format!("{name}.json")))
+}
+
+/// The files kept beside a clip that move with it.
+fn companion_paths(clip: &Path) -> Vec<PathBuf> {
+    [thumbnail_path(clip), marker_path(clip)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+#[derive(Serialize, Deserialize)]
+struct MarkerFile {
+    version: u64,
+    /// Seconds from the start of the clip.
+    markers: Vec<f64>,
+}
+
+/// Writes the marker file for a clip. Callers skip this when there are no markers.
+pub fn write_markers(clip: &Path, markers: &[Duration]) -> io::Result<()> {
+    let Some(path) = marker_path(clip) else {
+        return Ok(());
+    };
+    let file = MarkerFile {
+        version: MARKER_FILE_VERSION,
+        markers: markers.iter().map(Duration::as_secs_f64).collect(),
+    };
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let text = serde_json::to_string(&file).map_err(io::Error::other)?;
+    fs::write(path, text)
+}
+
+/// The markers of a clip, as offsets from its start. Missing or unreadable files give none, and
+/// so do files written by a version this build does not know.
+pub fn read_markers(clip: &Path) -> Vec<Duration> {
+    let Some(text) = marker_path(clip).and_then(|path| fs::read_to_string(path).ok()) else {
+        return Vec::new();
+    };
+    let Ok(file) = serde_json::from_str::<MarkerFile>(&text) else {
+        return Vec::new();
+    };
+    if file.version != MARKER_FILE_VERSION {
+        return Vec::new();
+    }
+    file.markers
+        .into_iter()
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .map(Duration::from_secs_f64)
+        .collect()
+}
+
+/// The markers that fall in a trimmed copy, which starts at `cut` in the original. A marker
+/// before `cut` is not in the copy, and one at or after `end` is cut off.
+pub fn markers_after_trim(markers: &[Duration], cut: Duration, end: Duration) -> Vec<Duration> {
+    markers
+        .iter()
+        .filter(|at| **at >= cut && **at < end)
+        .map(|at| *at - cut)
+        .collect()
 }
 
 /// A thumbnail older than its clip was made from an earlier file and must be made again.
@@ -178,25 +247,24 @@ fn move_to(path: &Path, folder: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let target = unused_path(folder, &name_of(path.file_stem()), "mp4");
     fs::rename(path, &target)?;
-    move_thumbnail(path, &target);
+    for (old, new) in companion_paths(path).iter().zip(companion_paths(&target)) {
+        move_companion(old, &new);
+    }
     Ok(target)
 }
 
-/// The thumbnail follows its clip. Without one, any file already at the new name is removed, so a
-/// leftover from an older clip cannot be shown for this one.
-fn move_thumbnail(from: &Path, to: &Path) {
-    let (Some(old), Some(new)) = (thumbnail_path(from), thumbnail_path(to)) else {
-        return;
-    };
+/// A companion file follows its clip. Without one, any file already at the new name is removed, so
+/// a leftover from an older clip cannot be shown for this one.
+fn move_companion(old: &Path, new: &Path) {
     if old.is_file() {
         if let Some(folder) = new.parent() {
             let _ = fs::create_dir_all(folder);
         }
-        if fs::rename(&old, &new).is_err() {
-            let _ = fs::remove_file(&old);
+        if fs::rename(old, new).is_err() {
+            let _ = fs::remove_file(old);
         }
     } else {
-        let _ = fs::remove_file(&new);
+        let _ = fs::remove_file(new);
     }
 }
 

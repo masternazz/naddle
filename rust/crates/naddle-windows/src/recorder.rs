@@ -82,10 +82,13 @@ struct Frozen {
     /// How the audio packets are described to the file.
     audio_config: Vec<u8>,
     job: ClipJob,
+    /// Marker times as offsets from the clip start.
+    markers: Vec<Duration>,
 }
 
 enum Command {
     Pause(bool),
+    Marker,
     Privacy(FocusPrivacy),
     Save(Duration, Sender<Result<Frozen, String>>),
     Finished(u64),
@@ -398,6 +401,13 @@ impl Recorder {
         let _ = self.commands.send(Command::Pause(paused));
     }
 
+    /// Stamps the current moment into the replay. Errors when capture has stopped.
+    pub fn add_marker(&self) -> Result<(), CapabilityError> {
+        self.commands
+            .send(Command::Marker)
+            .map_err(|_| CapabilityError("capture has stopped".into()))
+    }
+
     pub fn set_focus_privacy(&self, policy: FocusPrivacy) {
         let _ = self.commands.send(Command::Privacy(policy));
     }
@@ -452,6 +462,11 @@ pub struct Clip {
 }
 
 impl Clip {
+    /// Marker times as offsets from the start of the clip.
+    pub fn markers(&self) -> &[Duration] {
+        &self.frozen.markers
+    }
+
     pub fn write(self, path: &Path) -> Result<(), CapabilityError> {
         write_mp4(
             path,
@@ -567,19 +582,25 @@ fn run(
         loop {
             match inbox.try_recv() {
                 Ok(Command::Pause(pause)) => paused = pause,
+                Ok(Command::Marker) => {
+                    if !paused && let Some(at) = clock.map(now()) {
+                        replay.push_marker(at);
+                    }
+                }
                 // Only a recorder that follows focus has a policy to change.
                 Ok(Command::Privacy(chosen)) => {
                     focus_privacy = focus_privacy.map(|_| chosen);
                 }
                 Ok(Command::Save(window, reply)) => {
                     let frozen = encoder.format().map_err(|e| e.0).and_then(|format| {
-                        let job = replay
+                        let (job, markers) = replay
                             .save_last(window)
                             .map_err(|error| format!("nothing to save: {error:?}"))?;
                         Ok(Frozen {
                             format,
                             audio_config: audio_config.clone(),
                             job,
+                            markers,
                         })
                     });
                     let _ = reply.send(frozen);

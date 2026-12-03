@@ -31,6 +31,7 @@ fn main() {
             commands::trim_clip,
             commands::thumbnail,
             commands::copy_clip,
+            commands::clip_markers,
         ])
         .run(tauri::generate_context!())
         .expect("Naddle Studio could not start");

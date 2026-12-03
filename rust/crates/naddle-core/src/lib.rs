@@ -26,8 +26,8 @@ pub use config::{
 pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, default_hotkeys};
 pub use library::{
-    ClipFile, Favorites, clip_inside, clip_key, restore, scan, thumbnail_is_current,
-    thumbnail_path, trash, unused_path,
+    ClipFile, Favorites, clip_inside, clip_key, marker_path, markers_after_trim, read_markers,
+    restore, scan, thumbnail_is_current, thumbnail_path, trash, unused_path, write_markers,
 };
 pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, VideoOutput};
 pub use profile::{

@@ -140,14 +140,21 @@ impl CapturePort for WindowsCapture {
         }
         let window = Duration::from_secs(seconds.into()).min(self.retention);
         let clip = recorder.freeze(window).map_err(|error| error.to_string())?;
+        let markers = clip.markers().to_vec();
         let (partial, finished) = (partial.to_path_buf(), finished.to_path_buf());
         Ok(Box::new(move || {
             clip.write(&partial).map_err(|error| error.to_string())?;
-            std::fs::rename(&partial, &finished).map_err(|error| error.to_string())
+            std::fs::rename(&partial, &finished).map_err(|error| error.to_string())?;
+            // The markers file is a convenience: a failure never fails the saved clip.
+            if !markers.is_empty() {
+                let _ = naddle_core::write_markers(&finished, &markers);
+            }
+            Ok(())
         }))
     }
 
     fn add_marker(&mut self) -> Result<(), String> {
-        Err("markers are not built in V3 yet".into())
+        let recorder = self.recorder.as_ref().ok_or("nothing is being captured")?;
+        recorder.add_marker().map_err(|error| error.to_string())
     }
 }
