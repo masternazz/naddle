@@ -97,7 +97,7 @@ export interface Display {
   primary: boolean;
 }
 
-/** An audio endpoint Windows reports. `name` is what the settings save. */
+/** An audio endpoint Windows reports. Settings save `id`, which is what the recorder opens. */
 export interface AudioDevice {
   id: string;
   name: string;

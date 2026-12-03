@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { AudioDevice, Display, FocusPrivacy, HotkeyAction, HotkeyBinding, Settings } from "../lib/contracts";
+import { DeviceSelect } from "./DeviceSelect";
 import { useConfig } from "./useConfig";
 import { V2Import } from "./V2Import";
 
@@ -63,31 +64,6 @@ function chordFrom(event: React.KeyboardEvent): string | null {
   return [...modifiers, key].join("+");
 }
 
-/** A device picker. A saved device that is not plugged in stays listed, marked as such. */
-function DeviceSelect({ label, devices, input, value, onChange }: {
-  label: string;
-  devices: AudioDevice[] | null;
-  input: boolean;
-  value: string | null;
-  onChange: (next: string | null) => void;
-}) {
-  const names = (devices ?? []).filter((device) => device.input === input);
-  const fallback = names.find((device) => device.default);
-  const missing = devices !== null && value !== null && !names.some((device) => device.name === value);
-  return (
-    <label>
-      {label}
-      <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
-        <option value="">{fallback ? `Windows default (${fallback.name})` : "Windows default"}</option>
-        {names.map((device) => (
-          <option key={device.id} value={device.name}>{device.name}</option>
-        ))}
-        {missing && <option value={value}>{`${value} (not connected)`}</option>}
-      </select>
-    </label>
-  );
-}
-
 function HotkeyRow({ binding, taken, onChange, onRemove }: {
   binding: HotkeyBinding;
   taken: boolean;
@@ -132,7 +108,8 @@ export function SettingsPage({ run }: { run: Run }) {
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
-    api.audioDevices().then(setDevices, () => setDevices([]));
+    // On failure the list stays unknown, so saved devices are not marked as unplugged.
+    api.audioDevices().then(setDevices, () => undefined);
     api.status().then((snapshot) => setTaken(snapshot.status?.unavailable_hotkeys ?? []), () => setTaken([]));
   }, []);
   if (!draft) return <p className="empty">Loading settings…</p>;

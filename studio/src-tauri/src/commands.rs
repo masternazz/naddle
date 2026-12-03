@@ -158,14 +158,17 @@ pub fn get_settings() -> Outcome<V3Config> {
     load_config()
 }
 
+/// Drops blank entries and trims the rest.
+fn tidy_lines(lines: &mut Vec<String>) {
+    lines.retain(|line| !line.trim().is_empty());
+    lines.iter_mut().for_each(|line| *line = line.trim().into());
+}
+
 #[tauri::command]
 pub async fn save_settings(app: AppHandle, mut config: V3Config) -> Outcome<()> {
-    // The text box gives one entry per line, blank lines included.
-    let excluded = &mut config.defaults.excluded_executables;
-    excluded.retain(|name| !name.trim().is_empty());
-    excluded
-        .iter_mut()
-        .for_each(|name| *name = name.trim().into());
+    // The text boxes give one entry per line, blank lines included.
+    tidy_lines(&mut config.defaults.excluded_executables);
+    tidy_lines(&mut config.defaults.voice_programs);
     let path = data_dir().map_err(text)?.join("config.json");
     LocalStore::save_atomic(&path, &config).map_err(text)?;
     allow_clip_folder(&app)?;
