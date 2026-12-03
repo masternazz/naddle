@@ -224,6 +224,11 @@ impl HostLifecycle {
         &self.config.clip_root
     }
 
+    /// Whether a finished save plays the confirmation sound.
+    pub fn save_sound(&self) -> bool {
+        self.config.save_sound
+    }
+
     /// The hotkeys as saved. The app registers them and reports back with `set_unavailable_hotkeys`.
     pub fn hotkeys(&self) -> Vec<HotkeyBinding> {
         self.config.hotkeys.clone()

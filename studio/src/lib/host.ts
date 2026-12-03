@@ -18,6 +18,8 @@ export interface Api {
   restore(path: string): Promise<void>;
   reveal(path: string): Promise<void>;
   trim(path: string, start: number, end: number): Promise<string>;
+  thumbnail(path: string): Promise<string>;
+  copy(path: string): Promise<void>;
   v2State(): Promise<V2State>;
   v2Import(): Promise<void>;
   v2Undo(): Promise<void>;
@@ -39,6 +41,8 @@ const tauriApi: Api = {
   restore: (path) => invoke("restore_clip", { path }),
   reveal: (path) => invoke("reveal_clip", { path }),
   trim: (path, start, end) => invoke("trim_clip", { path, start, end }),
+  thumbnail: (path) => invoke("thumbnail", { path }),
+  copy: (path) => invoke("copy_clip", { path }),
   v2State: () => invoke("v2_state"),
   v2Import: () => invoke("v2_import"),
   v2Undo: () => invoke("v2_undo"),

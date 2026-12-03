@@ -2,9 +2,12 @@
 
 use naddle_core::{
     ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside, clip_key,
-    import_v2, recommend, restore, scan, trash, unused_path,
+    import_v2, recommend, restore, scan, thumbnail_is_current, thumbnail_path, trash,
+    unused_path,
 };
-use naddle_ipc::{HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token};
+use naddle_ipc::{
+    ClientError, HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token,
+};
 use naddle_windows::capture;
 use serde::Serialize;
 use std::io::ErrorKind;
@@ -64,6 +67,10 @@ async fn ask(command: HostCommand, timeout: Duration) -> Outcome<Reply> {
 /// Sends a command and turns a refusal into the recorder's own explanation.
 async fn command(command: HostCommand, timeout: Duration, refused: &str) -> Outcome<()> {
     let reply = ask(command, timeout).await?;
+    refusal_or_ok(reply, refused).await
+}
+
+async fn refusal_or_ok(reply: Reply, refused: &str) -> Outcome<()> {
     if reply.code == ReplyCode::Ok {
         return Ok(());
     }
@@ -82,13 +89,18 @@ pub struct Snapshot {
     replay_seconds: u32,
 }
 
-#[tauri::command]
-pub async fn get_status(app: AppHandle) -> Outcome<Snapshot> {
+/// Clips may be played from the clip folder and nowhere else. Called at startup and whenever the
+/// folder changes, not on each poll.
+pub fn allow_clip_folder(app: &AppHandle) -> Outcome<()> {
     let config = load_config()?;
-    // Clips may be played from the clip folder and nowhere else.
     app.asset_protocol_scope()
         .allow_directory(&config.clip_root, true)
-        .map_err(text)?;
+        .map_err(text)
+}
+
+#[tauri::command]
+pub async fn get_status() -> Outcome<Snapshot> {
+    let config = load_config()?;
     let status = ask(HostCommand::GetStatus, Duration::from_millis(600))
         .await
         .ok()
@@ -121,13 +133,14 @@ pub fn start_recorder() -> Outcome<()> {
 
 #[tauri::command]
 pub async fn save_replay(seconds: u32) -> Outcome<()> {
-    // Long clips take a while to write.
-    command(
-        HostCommand::SaveReplay { seconds },
-        Duration::from_secs(60),
-        "there is nothing to save yet",
-    )
-    .await
+    // Writing a clip takes about as long as the clip itself, so the wait grows with it.
+    let wait = Duration::from_secs(30 + 2 * u64::from(seconds));
+    match ask(HostCommand::SaveReplay { seconds }, wait).await {
+        Ok(reply) => refusal_or_ok(reply, "there is nothing to save yet").await,
+        // Still writing: the recorder reports "saving" in its status, and the clip is not lost.
+        Err(error) if error == ClientError::Timeout.to_string() => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 #[tauri::command]
@@ -146,7 +159,7 @@ pub fn get_settings() -> Outcome<V3Config> {
 }
 
 #[tauri::command]
-pub async fn save_settings(mut config: V3Config) -> Outcome<()> {
+pub async fn save_settings(app: AppHandle, mut config: V3Config) -> Outcome<()> {
     // The text box gives one entry per line, blank lines included.
     let excluded = &mut config.defaults.excluded_executables;
     excluded.retain(|name| !name.trim().is_empty());
@@ -155,6 +168,7 @@ pub async fn save_settings(mut config: V3Config) -> Outcome<()> {
         .for_each(|name| *name = name.trim().into());
     let path = data_dir().map_err(text)?.join("config.json");
     LocalStore::save_atomic(&path, &config).map_err(text)?;
+    allow_clip_folder(&app)?;
     // A recorder that is not running reads the file when it starts.
     let Ok(reply) = ask(HostCommand::GetStatus, Duration::from_millis(600)).await else {
         return Ok(());
@@ -215,20 +229,20 @@ pub fn v2_state() -> Outcome<V2State> {
 }
 
 #[tauri::command]
-pub async fn v2_import() -> Outcome<()> {
+pub async fn v2_import(app: AppHandle) -> Outcome<()> {
     let found = read_v2()?.ok_or("V2 settings were not found")?;
     let backup = before_import()?;
     if !backup.exists() {
         LocalStore::save_atomic(&backup, &load_config()?).map_err(text)?;
     }
-    save_settings(found.config).await
+    save_settings(app, found.config).await
 }
 
 #[tauri::command]
-pub async fn v2_undo() -> Outcome<()> {
+pub async fn v2_undo(app: AppHandle) -> Outcome<()> {
     let backup = before_import()?;
     let earlier: V3Config = LocalStore::load(&backup).map_err(text)?;
-    save_settings(earlier).await?;
+    save_settings(app, earlier).await?;
     std::fs::remove_file(backup).map_err(text)
 }
 
@@ -295,6 +309,26 @@ pub fn restore_clip(path: PathBuf) -> Outcome<()> {
     restore(&root, &clip).map(|_| ()).map_err(text)
 }
 
+/// The clip's thumbnail, made now if it is missing or older than the clip.
+#[tauri::command]
+pub async fn thumbnail(path: PathBuf) -> Outcome<PathBuf> {
+    let (_, clip) = checked(&path)?;
+    if thumbnail_is_current(&clip) {
+        return thumbnail_path(&clip).ok_or_else(|| "the clip has no name".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        naddle_windows::write_thumbnail(&clip).map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+#[tauri::command]
+pub fn copy_clip(path: PathBuf) -> Outcome<()> {
+    let (_, clip) = checked(&path)?;
+    naddle_windows::copy_files(&[clip]).map_err(text)
+}
+
 #[tauri::command]
 pub fn reveal_clip(path: PathBuf) -> Outcome<()> {
     let (_, clip) = checked(&path)?;
@@ -332,5 +366,9 @@ pub async fn trim_clip(path: PathBuf, start: f64, end: f64) -> Outcome<PathBuf> 
     })
     .await
     .map_err(text)??;
+    // A thumbnail left at the new name would belong to some other clip.
+    if let Some(stale) = thumbnail_path(&target) {
+        let _ = std::fs::remove_file(stale);
+    }
     Ok(target)
 }

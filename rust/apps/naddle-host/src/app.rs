@@ -50,11 +50,13 @@ impl HostApp {
     /// Runs until Quit, Ctrl+C or the end of `events`, then shuts down in order.
     /// `tray` receives the tooltip text and, for a finished save, a message to pop up.
     /// `register` replaces the system hotkeys and returns the indexes another program holds.
+    /// `sound` plays the confirmation after a save, when the settings ask for it.
     pub async fn run(
         self,
         mut events: Receiver<ShellEvent>,
         tray: impl Fn(&str, Option<&str>),
         register: impl Fn(&[Chord]) -> Vec<usize>,
+        sound: impl Fn(),
     ) -> Result<(), Box<dyn Error>> {
         let Self { service, server } = self;
         check_health(&service);
@@ -89,7 +91,10 @@ impl HostApp {
                     Some(ShellEvent::Tray(TrayAction::OpenStudio)) => open_studio(),
                 },
                 Some(done) = actions.join_next() => {
-                    if let Some(message) = done?? {
+                    if let Some((message, saved)) = done?? {
+                        if saved && service.lifecycle().save_sound() {
+                            sound();
+                        }
                         tray(&tooltip(&service.status_now()), Some(&message));
                     }
                 }
@@ -173,24 +178,26 @@ fn tooltip(status: &HostStatus) -> String {
     format!("Naddle: {state}")
 }
 
-/// Carries out a hotkey or tray action. A save returns the message that confirms it.
+/// Carries out a hotkey or tray action. A save returns the message that confirms it, and whether
+/// the clip was saved.
 async fn dispatch(
     service: Arc<HostService>,
     action: Option<HotkeyAction>,
-) -> Result<Option<String>, tokio::task::JoinError> {
+) -> Result<Option<(String, bool)>, tokio::task::JoinError> {
     tokio::task::spawn_blocking(move || {
         let action = action?;
         let code = service.perform(&action);
         match action {
             HotkeyAction::SaveReplay { .. } if code == ReplyCode::Ok => {
-                Some("Replay saved.".into())
+                Some(("Replay saved.".into(), true))
             }
-            HotkeyAction::SaveReplay { .. } => Some(
+            HotkeyAction::SaveReplay { .. } => Some((
                 service
                     .status_now()
                     .detail
                     .unwrap_or_else(|| "There is nothing to save yet.".into()),
-            ),
+                false,
+            )),
             _ => None,
         }
     })

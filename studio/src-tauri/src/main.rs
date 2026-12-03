@@ -5,6 +5,11 @@ mod commands;
 
 fn main() {
     tauri::Builder::default()
+        .setup(|app| {
+            // Unreadable settings are reported by the window, so they must not stop it opening.
+            let _ = commands::allow_clip_folder(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::start_recorder,
@@ -23,6 +28,8 @@ fn main() {
             commands::restore_clip,
             commands::reveal_clip,
             commands::trim_clip,
+            commands::thumbnail,
+            commands::copy_clip,
         ])
         .run(tauri::generate_context!())
         .expect("Naddle Studio could not start");

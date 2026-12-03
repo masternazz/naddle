@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip } from "../lib/contracts";
@@ -14,6 +14,69 @@ export function filterClips(clips: Clip[], shelf: Shelf, game: string, search: s
       (shelf !== "Favorites" || clip.favorite) &&
       (game === "" || clip.game === game) &&
       `${clip.name} ${clip.game}`.toLowerCase().includes(wanted),
+  );
+}
+
+// Thumbnails are made one at a time. A clip whose thumbnail fails keeps its placeholder until the
+// page is reloaded, so a broken clip is not retried on every scroll.
+const thumbnails = new Map<string, string>();
+const failedThumbnails = new Set<string>();
+let thumbnailQueue: Promise<unknown> = Promise.resolve();
+
+function thumbnailUrl(path: string): Promise<string> {
+  const known = thumbnails.get(path);
+  if (known !== undefined) return Promise.resolve(known);
+  if (failedThumbnails.has(path)) return Promise.reject(new Error("no thumbnail"));
+  const made = thumbnailQueue.then(() => api.thumbnail(path)).then(
+    (file) => {
+      const url = api.mediaUrl(file);
+      thumbnails.set(path, url);
+      return url;
+    },
+    (error: unknown) => {
+      failedThumbnails.add(path);
+      throw error;
+    },
+  );
+  thumbnailQueue = made.catch(() => undefined);
+  return made;
+}
+
+/** A card's still image. It asks for the thumbnail only once the card scrolls into view. */
+function Thumb({ path }: { path: string }) {
+  const frame = useRef<HTMLSpanElement>(null);
+  const [src, setSrc] = useState<string | null>(() => thumbnails.get(path) ?? null);
+  useEffect(() => {
+    const node = frame.current;
+    if (src || !node) return;
+    let cancelled = false;
+    let observer: IntersectionObserver | null = null;
+    const load = () => {
+      observer?.disconnect();
+      thumbnailUrl(path).then(
+        (url) => {
+          if (!cancelled) setSrc(url);
+        },
+        () => undefined,
+      );
+    };
+    if (typeof IntersectionObserver === "undefined") {
+      load();
+    } else {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) load();
+      });
+      observer.observe(node);
+    }
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
+  }, [path, src]);
+  return (
+    <span className="thumb" ref={frame}>
+      {src ? <img src={src} alt="" loading="lazy" /> : null}
+    </span>
   );
 }
 
@@ -60,9 +123,7 @@ export function Library({ clips, run }: { clips: Clip[]; run: Run }) {
           {shown.map((clip) => (
             <li key={clip.path}>
               <button aria-pressed={selected === clip.path} onClick={() => setSelected(clip.path)}>
-                {/* The first frame is the thumbnail; the browser decodes only what it needs. */}
-                <video src={api.mediaUrl(clip.path) && `${api.mediaUrl(clip.path)}#t=0.5`} preload="metadata" muted
-                  tabIndex={-1} aria-hidden="true" />
+                <Thumb path={clip.path} />
                 <strong>{clip.name}</strong>
                 <span>
                   {clip.favorite ? "★ " : ""}
@@ -133,6 +194,9 @@ function Viewer({ clip, run }: { clip: Clip; run: Run }) {
               <button aria-pressed={clip.favorite}
                 onClick={() => run(() => api.setFavorite(clip.path, !clip.favorite))}>
                 {clip.favorite ? "★ Favorite" : "☆ Favorite"}
+              </button>
+              <button onClick={() => run(() => api.copy(clip.path), "Copied. Paste it in Discord or Explorer.")}>
+                Copy
               </button>
               <button onClick={() => run(() => api.reveal(clip.path))}>Show in folder</button>
               <button onClick={() => run(() => api.trash(clip.path), "Moved to the trash. You can restore it.")}>

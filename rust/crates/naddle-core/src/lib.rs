@@ -25,7 +25,10 @@ pub use config::{
 };
 pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, default_hotkeys};
-pub use library::{ClipFile, Favorites, clip_inside, clip_key, restore, scan, trash, unused_path};
+pub use library::{
+    ClipFile, Favorites, clip_inside, clip_key, restore, scan, thumbnail_is_current,
+    thumbnail_path, trash, unused_path,
+};
 pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, VideoOutput};
 pub use profile::{
     EffectiveProfile, ExecutableIdentity, GameProfile, HeightOverride, Matcher, Overrides,

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 const TRASH: &str = ".trash";
+const THUMBS: &str = ".thumbs";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +68,27 @@ pub fn clip_key(path: &Path) -> String {
     format!("{game}/{}", name_of(path.file_name()))
 }
 
+/// Where a clip's thumbnail is kept: `<folder>/.thumbs/<clip file name>.jpg`.
+pub fn thumbnail_path(clip: &Path) -> Option<PathBuf> {
+    let folder = clip.parent()?;
+    let name = clip.file_name()?.to_string_lossy();
+    Some(folder.join(THUMBS).join(format!("{name}.jpg")))
+}
+
+/// A thumbnail older than its clip was made from an earlier file and must be made again.
+pub fn thumbnail_is_current(clip: &Path) -> bool {
+    let Some(thumb) = thumbnail_path(clip) else {
+        return false;
+    };
+    match (
+        clip.metadata().and_then(|m| m.modified()),
+        thumb.metadata().and_then(|m| m.modified()),
+    ) {
+        (Ok(clip_time), Ok(thumb_time)) => thumb_time >= clip_time,
+        _ => false,
+    }
+}
+
 /// Newest first. Clips directly in the root are listed under "Other".
 pub fn scan(root: &Path, favorites: &Favorites) -> io::Result<Vec<ClipFile>> {
     let mut found = Vec::new();
@@ -103,7 +125,8 @@ pub fn scan(root: &Path, favorites: &Favorites) -> io::Result<Vec<ClipFile>> {
             let path = entry?.path();
             if path.is_dir() {
                 let game = name_of(path.file_name());
-                if game != TRASH {
+                // Dot folders hold the trash and thumbnails, never clips.
+                if !game.starts_with('.') {
                     for clip in fs::read_dir(&path)? {
                         add(clip?.path(), &game, trashed);
                     }
@@ -155,7 +178,26 @@ fn move_to(path: &Path, folder: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let target = unused_path(folder, &name_of(path.file_stem()), "mp4");
     fs::rename(path, &target)?;
+    move_thumbnail(path, &target);
     Ok(target)
+}
+
+/// The thumbnail follows its clip. Without one, any file already at the new name is removed, so a
+/// leftover from an older clip cannot be shown for this one.
+fn move_thumbnail(from: &Path, to: &Path) {
+    let (Some(old), Some(new)) = (thumbnail_path(from), thumbnail_path(to)) else {
+        return;
+    };
+    if old.is_file() {
+        if let Some(folder) = new.parent() {
+            let _ = fs::create_dir_all(folder);
+        }
+        if fs::rename(&old, &new).is_err() {
+            let _ = fs::remove_file(&old);
+        }
+    } else {
+        let _ = fs::remove_file(&new);
+    }
 }
 
 pub fn trash(root: &Path, path: &Path) -> io::Result<PathBuf> {

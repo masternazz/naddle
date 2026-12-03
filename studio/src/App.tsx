@@ -27,14 +27,28 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    refresh();
-    refreshClips();
-    const status = setInterval(refresh, 750);
-    // Clips saved with a hotkey appear without being asked for.
-    const files = setInterval(refreshClips, 5_000);
-    return () => {
+    let status: ReturnType<typeof setInterval> | undefined;
+    let files: ReturnType<typeof setInterval> | undefined;
+    const stop = () => {
       clearInterval(status);
       clearInterval(files);
+      status = files = undefined;
+    };
+    // Polling stops while the window is hidden and catches up at once when it is shown.
+    const start = () => {
+      stop();
+      if (document.visibilityState !== "visible") return;
+      refresh();
+      refreshClips();
+      status = setInterval(refresh, 750);
+      // Clips saved with a hotkey appear without being asked for.
+      files = setInterval(refreshClips, 5_000);
+    };
+    start();
+    document.addEventListener("visibilitychange", start);
+    return () => {
+      document.removeEventListener("visibilitychange", start);
+      stop();
     };
   }, [refresh, refreshClips]);
 
