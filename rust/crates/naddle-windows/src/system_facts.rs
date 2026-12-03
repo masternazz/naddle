@@ -7,13 +7,18 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
-pub fn read() -> Result<PcFacts, CapabilityError> {
+/// Installed physical memory in bytes.
+pub fn installed_memory() -> Result<u64, CapabilityError> {
     let mut memory = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
     // SAFETY: the structure is initialised with its own size, as the call requires.
     unsafe { GlobalMemoryStatusEx(&mut memory)? };
+    Ok(memory.ullTotalPhys)
+}
+
+pub fn read() -> Result<PcFacts, CapabilityError> {
     let displays = capture::displays()?;
     // With no display listed, assume the common 1080p so the recommendation stays modest.
     let display_height = displays
@@ -22,7 +27,7 @@ pub fn read() -> Result<PcFacts, CapabilityError> {
         .or(displays.first())
         .map_or(1080, |display| display.height);
     Ok(PcFacts {
-        memory_bytes: memory.ullTotalPhys,
+        memory_bytes: installed_memory()?,
         hardware_encoder: media_foundation::h264_encoders()?
             .iter()
             .any(|encoder| encoder.hardware),

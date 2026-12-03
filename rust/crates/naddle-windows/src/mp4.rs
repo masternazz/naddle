@@ -4,7 +4,7 @@ use crate::CapabilityError;
 use crate::aac::aac_type;
 use crate::encoder::{VideoFormat, ticks, video_type};
 use crate::media_foundation::MediaFoundation;
-use naddle_core::{AudioRoute, ClipJob, Track};
+use naddle_core::{AudioRoute, ClipJob, Payload, Track};
 use std::path::Path;
 use std::time::Duration;
 use windows::Win32::Media::MediaFoundation::*;
@@ -14,6 +14,13 @@ pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: u32 = 2;
 /// 16-bit samples.
 pub const BLOCK_BYTES: u32 = CHANNELS * 2;
+
+/// Reads a packet's bytes, from the disk buffer if it lives there.
+fn bytes(payload: &Payload) -> Result<std::borrow::Cow<'_, [u8]>, CapabilityError> {
+    payload
+        .read()
+        .map_err(|error| CapabilityError(format!("the replay could not be read back: {error}")))
+}
 
 fn sample(data: &[u8], time: Duration, duration: Duration) -> Result<IMFSample, CapabilityError> {
     // SAFETY: the buffer is created with room for `data` and written only while locked.
@@ -94,7 +101,7 @@ pub fn write_mp4(
                     if time >= limit {
                         break;
                     }
-                    let sample = sample(&packet.data, time, packet.duration)?;
+                    let sample = sample(&bytes(&packet.data)?, time, packet.duration)?;
                     sample.SetUINT32(&MFSampleExtension_CleanPoint, 1)?;
                     writer.WriteSample(audio_streams[index], &sample)?;
                     written[index] += 1;
@@ -105,7 +112,7 @@ pub fn write_mp4(
         for frame in &job.video {
             let time = frame.start - job.zero;
             write_audio_until(time)?;
-            let picture = sample(&frame.data, time, frame.duration)?;
+            let picture = sample(&bytes(&frame.data)?, time, frame.duration)?;
             picture.SetUINT32(&MFSampleExtension_CleanPoint, u32::from(frame.keyframe))?;
             writer.WriteSample(video_stream, &picture)?;
         }
@@ -124,7 +131,7 @@ mod tests {
     use crate::media_foundation::MediaFoundation;
     use crate::software::SoftwareEncoder;
     use crate::video::{create_device, create_texture};
-    use naddle_core::{AudioPacket, AudioRoute, ClipJob, VideoFrame};
+    use naddle_core::{AudioPacket, AudioRoute, ClipJob, DiskStore, VideoFrame};
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -160,7 +167,7 @@ mod tests {
                     start: frame.time,
                     duration: FRAME,
                     keyframe: frame.keyframe,
-                    data: frame.data,
+                    data: frame.data.into(),
                 })
             })
             .collect();
@@ -248,6 +255,65 @@ mod tests {
             .recv_timeout(Duration::from_secs(40))
             .expect("writing the clip stalled");
         assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn a_clip_from_a_disk_buffer_is_the_same_as_one_from_memory() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _media = MediaFoundation::start().unwrap();
+            let Some((format, video)) = video() else {
+                let _ = done.send(None);
+                return;
+            };
+            let folder =
+                std::env::temp_dir().join(format!("naddle-v3-disk-{}", std::process::id()));
+            let mut store = DiskStore::open_with(&folder, 4096);
+            let on_disk: Vec<_> = video
+                .iter()
+                .map(|f| {
+                    Arc::new(VideoFrame {
+                        start: f.start,
+                        duration: f.duration,
+                        keyframe: f.keyframe,
+                        data: store.place(f.data.read().unwrap().into_owned().into()),
+                    })
+                })
+                .collect();
+            // Wait until the early pictures have left memory.
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while on_disk[0].data.resident() != 0 && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let written = on_disk[0].data.resident() == 0;
+            let write = |name: &str, video| {
+                let job = ClipJob {
+                    id: 0,
+                    zero: Duration::ZERO,
+                    video,
+                    audio: Vec::new(),
+                };
+                let path = std::env::temp_dir()
+                    .join(format!("naddle-v3-{name}-{}.mp4", std::process::id()));
+                let _ = std::fs::remove_file(&path);
+                write_mp4(&path, &format, &[], &job, &[]).unwrap();
+                let bytes = std::fs::read(&path).unwrap();
+                let _ = std::fs::remove_file(&path);
+                bytes
+            };
+            let (memory, disk) = (write("mem", video), write("disk", on_disk));
+            let _ = std::fs::remove_dir_all(&folder);
+            let _ = done.send(Some((written, memory == disk)));
+        });
+        let Some((written, same)) = finished
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the disk clip test stalled")
+        else {
+            // No Direct3D device or H.264 encoder on this machine.
+            return;
+        };
+        assert!(written, "the writer never moved the pictures to disk");
+        assert!(same, "the clip from disk differs from the clip from memory");
     }
 
     /// Decodes the first audio track of `path` and returns the centre of its energy in seconds.
