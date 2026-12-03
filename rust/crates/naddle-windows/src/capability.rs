@@ -17,3 +17,9 @@ impl From<windows::core::Error> for CapabilityError {
         Self(error.to_string())
     }
 }
+
+impl From<std::io::Error> for CapabilityError {
+    fn from(error: std::io::Error) -> Self {
+        Self(error.to_string())
+    }
+}

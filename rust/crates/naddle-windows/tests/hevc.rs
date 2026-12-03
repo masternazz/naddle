@@ -1,8 +1,12 @@
 //! A synthetic HEVC recording saves a real HEVC clip. Skipped where no HEVC encoder exists.
 
 use naddle_core::{AudioPlan, AudioSource, VideoCodec};
+use naddle_core::{EditOutput, EditRequest, KeepRange, TrackEdit};
 use naddle_windows::media_foundation::MediaFoundation;
-use naddle_windows::{Recorder, RecorderOptions, SourceHandle, trim_clip, write_thumbnail};
+use naddle_windows::{
+    Recorder, RecorderOptions, SourceHandle, export_edit, sound_layout, write_thumbnail,
+};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::core::HSTRING;
@@ -92,7 +96,24 @@ fn a_recording_made_with_hevc_is_an_hevc_clip_with_the_right_frames() {
 
     // Cutting copies the packets, so it needs no decoder.
     let cut = folder.join("cut.mp4");
-    trim_clip(&path, &cut, Duration::from_secs(1), Duration::from_secs(3)).unwrap();
+    let (_, tracks) = sound_layout(&path).unwrap();
+    let request = EditRequest {
+        keep: vec![KeepRange {
+            start: 1.0,
+            end: 3.0,
+        }],
+        tracks: tracks
+            .iter()
+            .map(|track| TrackEdit {
+                volume_percent: track.volume_percent,
+                in_mix: track.in_mix,
+                muted: false,
+                clean_voice: false,
+            })
+            .collect(),
+        output: EditOutput::Copy,
+    };
+    export_edit(&path, &cut, &request, &|_| {}, &AtomicBool::new(false)).unwrap();
     let (hevc, frames, _) = inspect(&cut);
     assert!(
         hevc && frames > 30,

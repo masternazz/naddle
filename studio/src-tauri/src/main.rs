@@ -2,12 +2,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod edit_commands;
 
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
             // Unreadable settings are reported by the window, so they must not stop it opening.
             let _ = commands::allow_clip_folder(app.handle());
+            let _ = edit_commands::prepare_previews(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -30,10 +32,14 @@ fn main() {
             commands::trash_clip,
             commands::restore_clip,
             commands::reveal_clip,
-            commands::trim_clip,
             commands::thumbnail,
             commands::copy_clip,
             commands::clip_markers,
+            edit_commands::clip_details,
+            edit_commands::track_preview,
+            edit_commands::export_edit,
+            edit_commands::cancel_edit,
+            edit_commands::close_editor,
         ])
         .run(tauri::generate_context!())
         .expect("Naddle Studio could not start");

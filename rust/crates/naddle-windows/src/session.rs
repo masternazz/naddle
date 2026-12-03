@@ -484,15 +484,49 @@ mod tests {
             let _ = std::fs::remove_file(image);
         }
         let trimmed = path.with_extension("trim.mp4");
-        let cut = crate::trim::trim_clip(
+        let (_, tracks) = crate::edit::sound_layout(&path).unwrap();
+        let request = naddle_core::EditRequest {
+            keep: vec![naddle_core::KeepRange {
+                start: 1.0,
+                end: 2.0,
+            }],
+            tracks: tracks
+                .iter()
+                .map(|t| naddle_core::TrackEdit {
+                    volume_percent: t.volume_percent,
+                    in_mix: t.in_mix,
+                    muted: false,
+                    clean_voice: false,
+                })
+                .collect(),
+            output: naddle_core::EditOutput::Copy,
+        };
+        let cut = crate::edit::export_edit(
             &path,
             &trimmed,
-            Duration::from_secs(1),
-            Duration::from_secs(2),
+            &request,
+            &|_| {},
+            &std::sync::atomic::AtomicBool::new(false),
         );
+        // A channel left out remakes the sound: the picture, the mix and one channel remain.
+        let mut remade = request.clone();
+        remade.tracks[0].muted = true;
+        remade.keep[0].end = 3.0;
+        let remade_path = path.with_extension("remade.mp4");
+        let made = crate::edit::export_edit(
+            &path,
+            &remade_path,
+            &remade,
+            &|_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        let remade_streams = inspect(&remade_path).0;
+        let _ = std::fs::remove_file(&remade_path);
+        assert!(made.is_ok(), "{made:?}");
+        assert_eq!(remade_streams, 3);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&trimmed);
-        assert!(cut.unwrap() <= Duration::from_secs(1));
+        assert!(cut.unwrap()[0].start <= 1.0);
         // The picture, the mix, and the two routes.
         assert!(thumbnail.is_ok(), "thumbnail: {thumbnail:?}");
         assert_eq!(streams, 4);

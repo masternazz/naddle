@@ -55,7 +55,7 @@ pub(crate) fn aac_type(user_data: Option<&[u8]>) -> Result<IMFMediaType, Capabil
     }
 }
 
-struct AacEncoder {
+pub(crate) struct AacEncoder {
     transform: IMFTransform,
     /// Samples given so far, for sample times.
     given: u64,
@@ -66,7 +66,7 @@ struct AacEncoder {
 }
 
 impl AacEncoder {
-    fn new() -> Result<Self, CapabilityError> {
+    pub(crate) fn new() -> Result<Self, CapabilityError> {
         // SAFETY: standard synchronous transform set-up.
         let transform: IMFTransform = unsafe {
             let transform: IMFTransform =
@@ -86,7 +86,7 @@ impl AacEncoder {
     }
 
     /// The decoder configuration the encoder wrote into its output type.
-    fn user_data(&self) -> Result<Vec<u8>, CapabilityError> {
+    pub(crate) fn user_data(&self) -> Result<Vec<u8>, CapabilityError> {
         // SAFETY: the blob is allocated by Windows, copied once and freed.
         unsafe {
             let current = self.transform.GetOutputCurrentType(0)?;
@@ -100,7 +100,7 @@ impl AacEncoder {
     }
 
     /// Takes one frame and returns whatever packets are ready, normally one.
-    fn encode(&mut self, pcm: &[i16]) -> Result<Vec<Vec<u8>>, CapabilityError> {
+    pub(crate) fn encode(&mut self, pcm: &[i16]) -> Result<Vec<Vec<u8>>, CapabilityError> {
         let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
         // SAFETY: the buffer is created for exactly these bytes and written while locked.
         unsafe {
@@ -118,6 +118,20 @@ impl AacEncoder {
             self.transform.ProcessInput(0, &sample, 0)?;
         }
         self.given += (pcm.len() / 2) as u64;
+        let mut out = Vec::new();
+        while let Some(packet) = self.collect()? {
+            out.push(packet);
+        }
+        Ok(out)
+    }
+
+    /// Asks for the packets still held inside the encoder. The encoder is done after this.
+    pub(crate) fn finish(&mut self) -> Result<Vec<Vec<u8>>, CapabilityError> {
+        // SAFETY: a plain message to the transform that owns this state.
+        unsafe {
+            self.transform
+                .ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)?
+        };
         let mut out = Vec::new();
         while let Some(packet) = self.collect()? {
             out.push(packet);

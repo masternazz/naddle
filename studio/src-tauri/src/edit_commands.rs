@@ -1,0 +1,186 @@
+//! The clip editor's commands. The engine is in `naddle-windows`; this runs it off the window's
+//! thread, keeps preview files in one folder and lets the page stop what it started.
+
+use crate::commands::{Outcome, checked, text};
+use naddle_core::{
+    ClipInfo, ClipTrack, EditRequest, edited_tracks, marker_path, move_markers, read_info,
+    thumbnail_path, unused_path, write_info,
+};
+use naddle_ipc::data_dir;
+use serde::Serialize;
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager};
+
+/// The stop switches of what is running now.
+static ACTIVE: Mutex<Vec<Arc<AtomicBool>>> = Mutex::new(Vec::new());
+static EXPORTING: AtomicBool = AtomicBool::new(false);
+/// The page needs no more than this many progress messages a second.
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+
+/// Registered while a job runs, so `cancel_edit` can reach it.
+struct Job(Arc<AtomicBool>);
+
+impl Job {
+    fn start() -> Self {
+        let flag = Arc::new(AtomicBool::new(false));
+        ACTIVE.lock().unwrap().push(flag.clone());
+        Self(flag)
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        ACTIVE.lock().unwrap().retain(|f| !Arc::ptr_eq(f, &self.0));
+    }
+}
+
+/// Preview files live here, apart from the clips.
+fn preview_folder() -> Outcome<PathBuf> {
+    Ok(data_dir().map_err(text)?.join("edit"))
+}
+
+fn empty(folder: &std::path::Path) {
+    if let Ok(entries) = std::fs::read_dir(folder) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// At start: an empty preview folder that the page may play from.
+pub fn prepare_previews(app: &AppHandle) -> Outcome<()> {
+    let folder = preview_folder()?;
+    std::fs::create_dir_all(&folder).map_err(text)?;
+    empty(&folder);
+    app.asset_protocol_scope()
+        .allow_directory(&folder, true)
+        .map_err(text)
+}
+
+#[derive(Serialize)]
+pub struct Details {
+    seconds: f64,
+    keyframes: Vec<f64>,
+    has_mix: bool,
+    tracks: Vec<ClipTrack>,
+}
+
+#[tauri::command]
+pub async fn clip_details(path: PathBuf) -> Outcome<Details> {
+    let (_, clip) = checked(&path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        naddle_windows::clip_details(&clip)
+            .map(|d| Details {
+                seconds: d.seconds,
+                keyframes: d.keyframes,
+                has_mix: d.has_mix,
+                tracks: d.tracks,
+            })
+            .map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+#[derive(Serialize)]
+pub struct Preview {
+    file: PathBuf,
+    peaks: Vec<u8>,
+}
+
+#[tauri::command]
+pub async fn track_preview(path: PathBuf, track: usize, clean_voice: bool) -> Outcome<Preview> {
+    let (_, clip) = checked(&path)?;
+    let folder = preview_folder()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let job = Job::start();
+        naddle_windows::track_preview(&clip, track, clean_voice, &folder, &job.0)
+            .map(|p| Preview {
+                file: p.file,
+                peaks: p.peaks,
+            })
+            .map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Lets go of the one-export-at-a-time lock however the export ends.
+struct Exporting;
+
+impl Drop for Exporting {
+    fn drop(&mut self) {
+        EXPORTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Makes `<name> edited.mp4` beside the clip and gives its path. The original is not touched.
+#[tauri::command]
+pub async fn export_edit(
+    path: PathBuf,
+    request: EditRequest,
+    on_progress: Channel<f32>,
+) -> Outcome<PathBuf> {
+    let (_, clip) = checked(&path)?;
+    if EXPORTING.swap(true, Ordering::SeqCst) {
+        return Err("another clip is still being made".into());
+    }
+    let _exporting = Exporting;
+    tauri::async_runtime::spawn_blocking(move || {
+        let job = Job::start();
+        let info = read_info(&clip);
+        let (_, tracks) = naddle_windows::sound_layout(&clip).map_err(text)?;
+        let folder = clip.parent().ok_or("the clip has no folder")?;
+        let stem = clip.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let target = unused_path(
+            folder,
+            &format!("{} edited", stem.unwrap_or_default()),
+            "mp4",
+        );
+        let last = Cell::new(None::<Instant>);
+        let progress = |done: f32| {
+            if done >= 1.0 || last.get().is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
+                last.set(Some(Instant::now()));
+                let _ = on_progress.send(done);
+            }
+        };
+        let kept = naddle_windows::export_edit(&clip, &target, &request, &progress, &job.0)
+            .map_err(text)?;
+        // Files left at the new name would belong to some other clip.
+        for stale in [thumbnail_path(&target), marker_path(&target)]
+            .into_iter()
+            .flatten()
+        {
+            let _ = std::fs::remove_file(stale);
+        }
+        let new = ClipInfo {
+            markers: move_markers(&info.markers, &kept),
+            tracks: edited_tracks(&request, &tracks),
+        };
+        // Like a save, a failure to write the info does not fail the export.
+        let _ = write_info(&target, &new);
+        Ok(target)
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Stops what the editor is making: an export or a preview. Nothing is left behind.
+#[tauri::command]
+pub fn cancel_edit() {
+    for flag in ACTIVE.lock().unwrap().iter() {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The editor is closed: its preview files are not needed.
+#[tauri::command]
+pub fn close_editor() -> Outcome<()> {
+    empty(&preview_folder()?);
+    Ok(())
+}

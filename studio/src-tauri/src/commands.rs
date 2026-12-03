@@ -1,9 +1,8 @@
 //! Everything the page can ask for. It has no other access to the computer.
 
 use naddle_core::{
-    ClipFile, ClipInfo, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside,
-    clip_key, import_v2, marker_path, markers_after_trim, read_info, recommend, restore, scan,
-    thumbnail_is_current, thumbnail_path, trash, unused_path, write_info,
+    ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside, clip_key,
+    import_v2, read_info, recommend, restore, scan, thumbnail_is_current, thumbnail_path, trash,
 };
 use naddle_ipc::{
     ClientError, HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token,
@@ -17,9 +16,9 @@ use std::process::Command;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-type Outcome<T> = Result<T, String>;
+pub(crate) type Outcome<T> = Result<T, String>;
 
-fn text(error: impl std::fmt::Display) -> String {
+pub(crate) fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
@@ -327,7 +326,7 @@ pub fn list_clips() -> Outcome<Vec<ClipFile>> {
     scan(&load_config()?.clip_root, &load_favorites()?).map_err(text)
 }
 
-fn checked(path: &Path) -> Outcome<(PathBuf, PathBuf)> {
+pub(crate) fn checked(path: &Path) -> Outcome<(PathBuf, PathBuf)> {
     let root = load_config()?.clip_root;
     let clip = clip_inside(&root, path).map_err(text)?;
     Ok((root, clip))
@@ -397,43 +396,4 @@ pub fn reveal_clip(path: PathBuf) -> Outcome<()> {
         .spawn()
         .map(|_| ())
         .map_err(text)
-}
-
-#[tauri::command]
-pub async fn trim_clip(path: PathBuf, start: f64, end: f64) -> Outcome<PathBuf> {
-    let (_, clip) = checked(&path)?;
-    if !(start.is_finite() && end.is_finite() && start >= 0.0 && end > start) {
-        return Err("choose a start before the end".into());
-    }
-    let folder = clip.parent().ok_or("the clip has no folder")?.to_path_buf();
-    let stem = clip.file_stem().map(|s| s.to_string_lossy().into_owned());
-    let name = format!("{} trimmed", stem.unwrap_or_default());
-    let target = unused_path(&folder, &name, "mp4");
-    let written = target.clone();
-    let info = read_info(&clip);
-    let (from, to) = (Duration::from_secs_f64(start), Duration::from_secs_f64(end));
-    let cut = tauri::async_runtime::spawn_blocking(move || {
-        naddle_windows::trim_clip(&clip, &written, from, to).map_err(|error| {
-            // A half-written copy is of no use; the original is untouched.
-            let _ = std::fs::remove_file(&written);
-            text(error)
-        })
-    })
-    .await
-    .map_err(text)??;
-    // A thumbnail or marker file left at the new name would belong to some other clip.
-    if let Some(stale) = thumbnail_path(&target) {
-        let _ = std::fs::remove_file(stale);
-    }
-    if let Some(stale) = marker_path(&target) {
-        let _ = std::fs::remove_file(stale);
-    }
-    // The copy starts at the keyframe `cut`, so markers shift back by that much.
-    let kept = ClipInfo {
-        markers: markers_after_trim(&info.markers, cut, to),
-        tracks: info.tracks,
-    };
-    // Like a save, a failure to write the info does not fail the trim.
-    let _ = write_info(&target, &kept);
-    Ok(target)
 }

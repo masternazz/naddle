@@ -7,6 +7,7 @@ mod buffer_plan;
 mod catalog;
 mod channels;
 mod config;
+mod edit;
 mod error;
 mod hotkey;
 mod library;
@@ -35,6 +36,10 @@ pub use channels::{
 pub use config::{
     BufferStorage, CaptureMode, EncoderChoice, FocusPrivacy, OUTPUT_HEIGHTS, RecorderSettings,
     V3Config, VideoCodec, parse_window_value, window_value,
+};
+pub use edit::{
+    EditOutput, EditRequest, KeepRange, MIN_PART, Shape, TrackEdit, align_to_keyframes,
+    edited_tracks, join_touching, keeps_sound, move_markers, track_layout,
 };
 pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, default_hotkeys};
