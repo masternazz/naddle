@@ -99,7 +99,7 @@ Half-Life 2 at 3840x2160 on the RTX 3090 with Windows HDR on (so the tone mappin
 | Setting | Without Naddle | With Naddle | Cost |
 |---|---|---|---|
 | default quality (8 and 6 runs) | 442.0 fps | 438.3 fps | 0.8% |
-| 8x antialiasing, 16x filtering, GPU at 74-99% (12 and 20 runs) | 422.4 fps | 412.3 fps | 2.4% |
+| 16x filtering (8x antialiasing asked for, the game saved 4x), GPU at 74-99% (12 and 20 runs) | 422.4 fps | 412.3 fps | 2.4% |
 
 | Replay | Private memory |
 |---|---|
