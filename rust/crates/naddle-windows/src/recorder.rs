@@ -2,7 +2,7 @@
 
 use crate::CapabilityError;
 use crate::aac::AudioPipeline;
-use crate::audio::{AudioChunk, AudioStream};
+use crate::audio::{AudioChunk, AudioStream, Notices, label};
 use crate::encoder::{EncodedFrame, H264Encoder, VideoFormat};
 use crate::foreground::is_foreground;
 use crate::media_foundation::MediaFoundation;
@@ -12,7 +12,8 @@ use crate::software::SoftwareEncoder;
 use crate::video::{Converter, adapter_name, create_device_on, create_texture, gpus, output_size};
 use crate::wait::{Timer, Wake};
 use naddle_core::{
-    AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock, VideoFrame,
+    AudioPlan, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
+    VideoFrame,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -33,8 +34,8 @@ pub struct RecorderOptions {
     pub frames_per_second: u32,
     pub bits_per_second: u32,
     pub retention: Duration,
-    /// `System` records the default output, `Microphone` the default microphone.
-    pub routes: Vec<AudioRoute>,
+    /// Where each track's sound comes from.
+    pub audio: AudioPlan,
     /// Generate a tone for each route instead of opening a device. For `naddle-doctor bench`.
     pub synthetic_audio: bool,
     /// Record on this maker's graphics card (a PCI vendor number) instead of the default one.
@@ -75,6 +76,8 @@ pub struct Stats {
 struct Counters {
     submitted: AtomicU64,
     dropped: AtomicU64,
+    /// Audio problems, which the streams update from their own threads.
+    notices: Arc<Notices>,
 }
 
 struct Frozen {
@@ -342,7 +345,7 @@ impl Recorder {
         let (ready, started) = mpsc::channel();
         let alive = Arc::new(AtomicBool::new(true));
         let failure = Arc::new(Mutex::new(None));
-        let routes = options.routes.clone();
+        let routes = options.audio.routes();
         let masked = Arc::new(AtomicBool::new(false));
         let masking = masked.clone();
         let buffered = Arc::new(AtomicU32::new(0));
@@ -385,6 +388,12 @@ impl Recorder {
     /// False once the target closed or capture failed.
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+
+    /// Sound that is missing or from another device than chosen, in words; `None` when all is
+    /// as asked. It clears when the cause goes away.
+    pub fn audio_notice(&self) -> Option<String> {
+        self.counters.notices.text()
     }
 
     pub fn failure(&self) -> Option<String> {
@@ -502,18 +511,33 @@ fn run(
     let mut streams = Vec::new();
     let mut opened = Vec::new();
     let mut missing_audio = Vec::new();
-    for &route in &options.routes {
+    let notices = counters.notices.clone();
+    if options.audio.process_audio_unsupported {
+        notices.set(
+            "process",
+            "This Windows cannot record one program's sound, so everything the speakers play is recorded."
+                .into(),
+        );
+    }
+    for (route, source) in &options.audio.sources {
+        let route = *route;
         if options.synthetic_audio {
             streams.push(AudioStream::synthetic(route, sink.clone()));
             opened.push(route);
             continue;
         }
-        match AudioStream::start(route, sink.clone()) {
+        match AudioStream::start(route, source.clone(), sink.clone(), notices.clone()) {
             Ok(stream) => {
                 streams.push(stream);
                 opened.push(route);
             }
-            Err(error) => missing_audio.push(format!("{route:?}: {error}")),
+            Err(error) => {
+                notices.set(
+                    label(route),
+                    format!("{}: no sound ({error}).", label(route)),
+                );
+                missing_audio.push(format!("{route:?}: {error}"));
+            }
         }
     }
     // Only the routes that opened are compressed. Without an AAC encoder there is no audio.
@@ -524,6 +548,11 @@ fn run(
             Ok(pipeline) => Some(pipeline),
             Err(error) => {
                 missing_audio.push(format!("AAC encoder: {error}"));
+                notices.clear_all();
+                notices.set(
+                    "aac",
+                    "No sound: Windows could not start the audio encoder.".into(),
+                );
                 streams.clear();
                 None
             }
@@ -543,7 +572,7 @@ fn run(
     if paused {
         clock.pause(epoch);
     }
-    let mut privacy = PrivacyTimeline::new(options.routes.iter().copied().collect());
+    let mut privacy = PrivacyTimeline::new(options.audio.routes().into_iter().collect());
     let mut focus_privacy = options.focus_privacy;
     // What is in force now because the window is not in front.
     let mut policy = None;
@@ -705,10 +734,12 @@ fn run(
         if let (Some(pipeline), Some(at)) = (audio.as_mut(), clock.map(now())) {
             match pipeline.advance(at) {
                 Ok(packets) => packets.into_iter().for_each(|p| replay.push_audio(p)),
-                // The picture is what matters: lose the sound and say nothing more.
+                // The picture is what matters: keep recording it, and say the sound is gone.
                 Err(_) => {
                     audio = None;
                     streams.clear();
+                    notices.clear_all();
+                    notices.set("aac", "Sound stopped: the audio encoder failed.".into());
                 }
             }
         }

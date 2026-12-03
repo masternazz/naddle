@@ -1,6 +1,7 @@
 //! Platform-independent Naddle V3 types and policies.
 
 mod assembler;
+mod audio_plan;
 mod auto_game;
 mod catalog;
 mod config;
@@ -17,6 +18,7 @@ mod storage_policy;
 mod v2_import;
 
 pub use assembler::{Assembler, AudioFrame, FRAME_SAMPLES, SAMPLE_RATE, Track};
+pub use audio_plan::{AudioPlan, AudioSource, ProcessEntry, plan_audio, stamp_is_sane, voice_root};
 pub use auto_game::{GameWindow, Settle, has_profile, is_game};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
 pub use config::{

@@ -13,6 +13,7 @@ mod hotkeys;
 pub mod media_foundation;
 mod mp4;
 mod nv12;
+mod process_audio;
 mod recorder;
 mod screen;
 mod software;
@@ -33,6 +34,9 @@ pub use capability::CapabilityError;
 pub use clipboard::copy_files;
 pub use foreground::{foreground, window_owner};
 pub use free_space::free_bytes;
+pub use process_audio::{
+    ProbeReport, probe as probe_process_audio, supported as process_audio_supported,
+};
 pub use recorder::{Clip, Recorder, RecorderOptions, Started, Stats};
 pub use screen::SourceHandle;
 pub use sound::play_save_sound;

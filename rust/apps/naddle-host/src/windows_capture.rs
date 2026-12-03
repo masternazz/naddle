@@ -2,7 +2,7 @@
 
 use crate::{CapturePort, CaptureStart, ClipWriter};
 use naddle_core::{
-    AudioRoute, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow, parse_window_value,
+    CaptureMode, EncoderChoice, FocusPrivacy, GameWindow, parse_window_value, plan_audio,
 };
 use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture};
 use std::path::{Path, PathBuf};
@@ -54,13 +54,6 @@ fn check_owner(window: isize, expected: &Path) -> Result<(), String> {
 impl CapturePort for WindowsCapture {
     fn start(&mut self, plan: &CaptureStart) -> Result<(), String> {
         let settings = &plan.settings;
-        let mut routes = Vec::new();
-        if settings.system_audio {
-            routes.push(AudioRoute::System);
-        }
-        if settings.microphone {
-            routes.push(AudioRoute::Microphone);
-        }
         let retention = Duration::from_secs(settings.replay_seconds.into());
         // Auto Game may retry a window some time after it was seen.
         match (&settings.capture, &plan.game) {
@@ -72,6 +65,16 @@ impl CapturePort for WindowsCapture {
             _ => {}
         }
         let target = source(&settings.capture, plan.game.as_ref())?;
+        // A display has no program of its own, so its sound is the whole output.
+        let game_process = match target {
+            SourceHandle::Window(window) => naddle_windows::window_owner(window).map(|o| o.0),
+            _ => None,
+        };
+        let audio = plan_audio(
+            settings,
+            game_process,
+            naddle_windows::process_audio_supported(),
+        );
         let recorder = Recorder::start(RecorderOptions {
             source: target,
             // An explicitly chosen target is recorded whatever is in front.
@@ -79,7 +82,7 @@ impl CapturePort for WindowsCapture {
             frames_per_second: settings.frames_per_second,
             bits_per_second: settings.bitrate_bits_per_second,
             retention,
-            routes,
+            audio,
             force_cpu: settings.encoder == EncoderChoice::Cpu,
             adapter_vendor: None,
             output_height: settings.output_height,
@@ -126,6 +129,10 @@ impl CapturePort for WindowsCapture {
 
     fn failure(&self) -> Option<String> {
         self.recorder.as_ref().and_then(Recorder::failure)
+    }
+
+    fn audio_notice(&self) -> Option<String> {
+        self.recorder.as_ref().and_then(Recorder::audio_notice)
     }
 
     fn freeze(

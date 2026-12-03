@@ -1,7 +1,7 @@
 //! Capability checks. They report metadata only and keep no frame or audio, except `record`
 //! when asked to keep its file.
 
-use naddle_core::AudioRoute;
+use naddle_core::{AudioPlan, AudioRoute, AudioSource};
 use naddle_windows::{
     CapabilityError, Recorder, RecorderOptions, SourceHandle, capture, media_foundation,
     process_usage, wasapi,
@@ -12,6 +12,7 @@ use std::time::Duration;
 
 const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
+       naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
        naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
@@ -52,6 +53,45 @@ fn audio_report() -> Result<(), CapabilityError> {
         );
     }
     println!("no audio stream was opened");
+    Ok(())
+}
+
+/// The default output and microphone, or nothing.
+fn default_plan(on: bool) -> AudioPlan {
+    AudioPlan {
+        sources: if on {
+            vec![
+                (AudioRoute::System, AudioSource::Output(None)),
+                (AudioRoute::Microphone, AudioSource::Input(None)),
+            ]
+        } else {
+            Vec::new()
+        },
+        ..Default::default()
+    }
+}
+
+/// Opens one running program's sound for two seconds and reports counts only; samples are
+/// discarded.
+fn process_audio_report(executable: &str) -> Result<(), CapabilityError> {
+    if !naddle_windows::process_audio_supported() {
+        println!("process audio is not supported on this Windows (needs build 20348)");
+        return Ok(());
+    }
+    let report = naddle_windows::probe_process_audio(executable, Duration::from_secs(2))?;
+    println!(
+        "process {}: {} packets ({} frames, {} flagged silent)",
+        report.process, report.packets, report.frames, report.silent_packets
+    );
+    println!(
+        "timestamps usable: {} of {} packets",
+        report.sane_timestamps, report.packets
+    );
+    println!(
+        "audible signal: {}",
+        if report.audible { "yes" } else { "no" }
+    );
+    println!("all samples were discarded");
     Ok(())
 }
 
@@ -99,7 +139,7 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
         bits_per_second: 20_000_000,
         // Longer runs keep the last two minutes, so memory use should level off.
         retention: Duration::from_secs(seconds.min(120)),
-        routes: vec![AudioRoute::System, AudioRoute::Microphone],
+        audio: default_plan(true),
         start_paused: false,
         force_cpu: on == "--cpu",
         output_height: None,
@@ -180,11 +220,7 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         bits_per_second: 20_000_000,
         retention: Duration::from_secs(seconds),
         // Generated tones, never played: two routes, so memory includes audio.
-        routes: if audio {
-            vec![AudioRoute::System, AudioRoute::Microphone]
-        } else {
-            Vec::new()
-        },
+        audio: default_plan(audio),
         synthetic_audio: true,
         start_paused: false,
         force_cpu: cpu,
@@ -244,6 +280,7 @@ fn main() -> ExitCode {
         ["capture"] => capture_report(false),
         ["capture", "--probe-first-display"] => capture_report(true),
         ["audio", "--list"] => audio_report(),
+        ["audio", "--process", executable] => process_audio_report(executable),
         ["encoder"] => encoder_report(),
         ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None, on),
         [

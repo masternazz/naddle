@@ -54,6 +54,10 @@ pub trait CapturePort: Send {
     fn is_alive(&self) -> bool;
     /// Why capture failed. `None` while it runs, or when its window simply closed.
     fn failure(&self) -> Option<String>;
+    /// Missing or replaced sound, while capture runs. Less important than any other message.
+    fn audio_notice(&self) -> Option<String> {
+        None
+    }
     /// Freezes the last `seconds`. The returned job writes the clip to `partial`, then renames it
     /// to `finished`; it runs without the Host waiting on it.
     fn freeze(
@@ -426,6 +430,8 @@ impl HostLifecycle {
         if settings.microphone {
             audio_routes.push(AudioRoute::Microphone);
         }
+        // Shown only where nothing more important is.
+        let notice = || self.notice.clone().or_else(|| self.capture.audio_notice());
         let (phase, detail) = match &self.state {
             State::Stopped => (RecorderPhase::Idle, self.notice.clone()),
             State::Waiting => (
@@ -441,11 +447,9 @@ impl HostLifecycle {
                 RecorderPhase::StoragePaused,
                 Some("Free space is below the reserve. No clips were deleted.".into()),
             ),
-            State::Running if self.paused => (RecorderPhase::Paused, self.notice.clone()),
-            State::Running if self.capture.is_masked() => {
-                (RecorderPhase::PrivacyMasking, self.notice.clone())
-            }
-            State::Running => (RecorderPhase::Buffering, self.notice.clone()),
+            State::Running if self.paused => (RecorderPhase::Paused, notice()),
+            State::Running if self.capture.is_masked() => (RecorderPhase::PrivacyMasking, notice()),
+            State::Running => (RecorderPhase::Buffering, notice()),
             State::Faulted(reason) => (RecorderPhase::Faulted, Some(reason.clone())),
         };
         HostStatus {
