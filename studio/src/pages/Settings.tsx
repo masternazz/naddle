@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
-import type { Display, FocusPrivacy, HotkeyAction, HotkeyBinding, Settings } from "../lib/contracts";
+import type { AudioDevice, Display, FocusPrivacy, HotkeyAction, HotkeyBinding, Settings } from "../lib/contracts";
+import { DeviceSelect } from "./DeviceSelect";
 import { useConfig } from "./useConfig";
 import { V2Import } from "./V2Import";
 
@@ -78,6 +79,7 @@ function HotkeyRow({ binding, taken, onChange, onRemove }: {
         onChange={(e) => setAction(e.target.value === "SaveReplay" ? { SaveReplay: { seconds } } : (e.target.value as "PauseResume" | "Marker"))}>
         <option value="SaveReplay">Save the last</option>
         <option value="PauseResume">Pause or resume</option>
+        <option value="Marker">Add a marker</option>
       </select>
       {kind === "SaveReplay" ? (
         <input aria-label="Seconds" type="number" min={5} max={1200} required value={seconds}
@@ -101,11 +103,14 @@ function HotkeyRow({ binding, taken, onChange, onRemove }: {
 export function SettingsPage({ run }: { run: Run }) {
   const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
   const [displays, setDisplays] = useState<Display[]>([]);
+  const [devices, setDevices] = useState<AudioDevice[] | null>(null);
   const [taken, setTaken] = useState<string[]>([]);
   const [custom, setCustom] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
+    // On failure the list stays unknown, so saved devices are not marked as unplugged.
+    api.audioDevices().then(setDevices, () => undefined);
     api.status().then((snapshot) => setTaken(snapshot.status?.unavailable_hotkeys ?? []), () => setTaken([]));
   }, []);
   if (!draft) return <p className="empty">Loading settings…</p>;
@@ -244,6 +249,26 @@ export function SettingsPage({ run }: { run: Run }) {
           Play a sound when a clip is saved
         </label>
         <p className="note">The sound is picked up by the system sound recording, so it can appear at the start of the next clip.</p>
+        <DeviceSelect label="Microphone" devices={devices} input={true} value={settings.microphone_device}
+          onChange={(next) => set({ microphone_device: next })} />
+        <DeviceSelect label="Speakers or headphones" devices={devices} input={false} value={settings.output_device}
+          onChange={(next) => set({ output_device: next })} />
+        <label className="check">
+          <input type="checkbox" checked={settings.separate_audio}
+            onChange={(e) => set({ separate_audio: e.target.checked })} />
+          Separate tracks for game, voice chat and microphone
+        </label>
+        <p className="note">
+          With separate tracks, other programs, such as music, are left out while a game is recorded.
+          Needs Windows 10 build 20348 or Windows 11.
+        </p>
+        {settings.separate_audio && (
+          <label>
+            Voice chat programs, one per line
+            <textarea rows={4} placeholder="Discord.exe" value={settings.voice_programs.join("\n")}
+              onChange={(e) => set({ voice_programs: e.target.value.split("\n") })} />
+          </label>
+        )}
       </fieldset>
 
       <fieldset>

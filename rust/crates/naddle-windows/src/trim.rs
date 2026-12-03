@@ -10,6 +10,7 @@ use windows::core::HSTRING;
 
 /// Copies `start..end` of `source` into the new file `target`. The cut begins at the last
 /// keyframe at or before `start`, because video cannot start anywhere else without re-encoding.
+/// Returns that cut: time `cut` of the source is time zero of the new file.
 /// The clip is read twice, once to find the cut and once to write, so only one sample is held
 /// in memory at a time.
 pub fn trim_clip(
@@ -17,7 +18,7 @@ pub fn trim_clip(
     target: &Path,
     start: Duration,
     end: Duration,
-) -> Result<(), CapabilityError> {
+) -> Result<Duration, CapabilityError> {
     if end <= start {
         return Err(CapabilityError("the end must be after the start".into()));
     }
@@ -46,7 +47,7 @@ pub fn trim_clip(
     })?;
     // SAFETY: the writer was started above and is finished exactly once.
     unsafe { writer.Finalize()? };
-    Ok(())
+    Ok(Duration::from_nanos(cut as u64 * 100))
 }
 
 struct Source {

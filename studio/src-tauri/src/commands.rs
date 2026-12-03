@@ -2,8 +2,8 @@
 
 use naddle_core::{
     ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside, clip_key,
-    import_v2, recommend, restore, scan, thumbnail_is_current, thumbnail_path, trash,
-    unused_path,
+    import_v2, marker_path, markers_after_trim, read_markers, recommend, restore, scan,
+    thumbnail_is_current, thumbnail_path, trash, unused_path, write_markers,
 };
 use naddle_ipc::{
     ClientError, HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token,
@@ -158,14 +158,17 @@ pub fn get_settings() -> Outcome<V3Config> {
     load_config()
 }
 
+/// Drops blank entries and trims the rest.
+fn tidy_lines(lines: &mut Vec<String>) {
+    lines.retain(|line| !line.trim().is_empty());
+    lines.iter_mut().for_each(|line| *line = line.trim().into());
+}
+
 #[tauri::command]
 pub async fn save_settings(app: AppHandle, mut config: V3Config) -> Outcome<()> {
-    // The text box gives one entry per line, blank lines included.
-    let excluded = &mut config.defaults.excluded_executables;
-    excluded.retain(|name| !name.trim().is_empty());
-    excluded
-        .iter_mut()
-        .for_each(|name| *name = name.trim().into());
+    // The text boxes give one entry per line, blank lines included.
+    tidy_lines(&mut config.defaults.excluded_executables);
+    tidy_lines(&mut config.defaults.voice_programs);
     let path = data_dir().map_err(text)?.join("config.json");
     LocalStore::save_atomic(&path, &config).map_err(text)?;
     allow_clip_folder(&app)?;
@@ -268,6 +271,28 @@ pub fn list_displays() -> Outcome<Vec<Display>> {
         .collect())
 }
 
+#[derive(Serialize)]
+pub struct AudioDevice {
+    id: String,
+    name: String,
+    input: bool,
+    default: bool,
+}
+
+#[tauri::command]
+pub fn list_audio_devices() -> Outcome<Vec<AudioDevice>> {
+    Ok(naddle_windows::wasapi::endpoints()
+        .map_err(text)?
+        .into_iter()
+        .map(|e| AudioDevice {
+            id: e.id,
+            name: e.name,
+            input: e.direction == naddle_windows::wasapi::Direction::Input,
+            default: e.is_default,
+        })
+        .collect())
+}
+
 #[tauri::command]
 pub fn recommended_quality() -> Outcome<QualityPreset> {
     let facts = naddle_windows::system_facts::read().map_err(text)?;
@@ -323,6 +348,16 @@ pub async fn thumbnail(path: PathBuf) -> Outcome<PathBuf> {
     .map_err(text)?
 }
 
+/// Marker times in seconds from the start of the clip.
+#[tauri::command]
+pub fn clip_markers(path: PathBuf) -> Outcome<Vec<f64>> {
+    let (_, clip) = checked(&path)?;
+    Ok(read_markers(&clip)
+        .iter()
+        .map(Duration::as_secs_f64)
+        .collect())
+}
+
 #[tauri::command]
 pub fn copy_clip(path: PathBuf) -> Outcome<()> {
     let (_, clip) = checked(&path)?;
@@ -351,14 +386,10 @@ pub async fn trim_clip(path: PathBuf, start: f64, end: f64) -> Outcome<PathBuf> 
     let name = format!("{} trimmed", stem.unwrap_or_default());
     let target = unused_path(&folder, &name, "mp4");
     let written = target.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        naddle_windows::trim_clip(
-            &clip,
-            &written,
-            Duration::from_secs_f64(start),
-            Duration::from_secs_f64(end),
-        )
-        .map_err(|error| {
+    let markers = read_markers(&clip);
+    let (from, to) = (Duration::from_secs_f64(start), Duration::from_secs_f64(end));
+    let cut = tauri::async_runtime::spawn_blocking(move || {
+        naddle_windows::trim_clip(&clip, &written, from, to).map_err(|error| {
             // A half-written copy is of no use; the original is untouched.
             let _ = std::fs::remove_file(&written);
             text(error)
@@ -366,9 +397,18 @@ pub async fn trim_clip(path: PathBuf, start: f64, end: f64) -> Outcome<PathBuf> 
     })
     .await
     .map_err(text)??;
-    // A thumbnail left at the new name would belong to some other clip.
+    // A thumbnail or marker file left at the new name would belong to some other clip.
     if let Some(stale) = thumbnail_path(&target) {
         let _ = std::fs::remove_file(stale);
+    }
+    if let Some(stale) = marker_path(&target) {
+        let _ = std::fs::remove_file(stale);
+    }
+    // The copy starts at the keyframe `cut`, so markers shift back by that much.
+    let kept = markers_after_trim(&markers, cut, to);
+    if !kept.is_empty() {
+        // Like a save, a failure to write the markers does not fail the trim.
+        let _ = write_markers(&target, &kept);
     }
     Ok(target)
 }

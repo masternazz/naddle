@@ -1,6 +1,6 @@
 // The only way the page reaches the computer: named commands handled by the Rust side.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { Clip, Config, Display, QualityPreset, Snapshot, V2State } from "./contracts";
+import type { AudioDevice, Clip, Config, Display, QualityPreset, Snapshot, V2State } from "./contracts";
 import { demoApi } from "./demo";
 
 export interface Api {
@@ -11,6 +11,8 @@ export interface Api {
   settings(): Promise<Config>;
   saveSettings(config: Config): Promise<void>;
   displays(): Promise<Display[]>;
+  audioDevices(): Promise<AudioDevice[]>;
+  clipMarkers(path: string): Promise<number[]>;
   recommendedQuality(): Promise<QualityPreset>;
   clips(): Promise<Clip[]>;
   setFavorite(path: string, favorite: boolean): Promise<void>;
@@ -34,6 +36,8 @@ const tauriApi: Api = {
   settings: () => invoke("get_settings"),
   saveSettings: (config) => invoke("save_settings", { config }),
   displays: () => invoke("list_displays"),
+  audioDevices: () => invoke("list_audio_devices"),
+  clipMarkers: (path) => invoke("clip_markers", { path }),
   recommendedQuality: () => invoke("recommended_quality"),
   clips: () => invoke("list_clips"),
   setFavorite: (path, favorite) => invoke("set_favorite", { path, favorite }),

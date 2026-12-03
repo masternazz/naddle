@@ -18,6 +18,7 @@ fn main() {
             commands::get_settings,
             commands::save_settings,
             commands::list_displays,
+            commands::list_audio_devices,
             commands::recommended_quality,
             commands::v2_state,
             commands::v2_import,
@@ -30,6 +31,7 @@ fn main() {
             commands::trim_clip,
             commands::thumbnail,
             commands::copy_clip,
+            commands::clip_markers,
         ])
         .run(tauri::generate_context!())
         .expect("Naddle Studio could not start");

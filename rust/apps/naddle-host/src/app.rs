@@ -198,6 +198,14 @@ async fn dispatch(
                     .unwrap_or_else(|| "There is nothing to save yet.".into()),
                 false,
             )),
+            HotkeyAction::Marker if code == ReplyCode::Ok => Some(("Marker added.".into(), false)),
+            HotkeyAction::Marker => Some((
+                service
+                    .status_now()
+                    .detail
+                    .unwrap_or_else(|| "No marker: nothing is being recorded.".into()),
+                false,
+            )),
             _ => None,
         }
     })

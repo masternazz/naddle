@@ -74,6 +74,11 @@ export function demoApi(): Api {
       config = structuredClone(next);
     },
     displays: async () => [{ id: "display:\\\\.\\DISPLAY1", width: 2560, height: 1440, primary: true }],
+    audioDevices: async () => [
+      { id: "demo-mic", name: "Demo microphone", input: true, default: true },
+      { id: "demo-speakers", name: "Demo speakers", input: false, default: true },
+    ],
+    clipMarkers: async (path) => (path.endsWith("clip-0.mp4") ? [12, 47] : []),
     recommendedQuality: async () => "High",
     clips: async () => clips,
     setFavorite: async (path, favorite) => change(path, { favorite }),

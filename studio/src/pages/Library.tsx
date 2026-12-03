@@ -143,9 +143,13 @@ function Viewer({ clip, run }: { clip: Clip; run: Run }) {
   const [duration, setDuration] = useState(0);
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(0);
+  const [markers, setMarkers] = useState<number[]>([]);
   const seek = (to: number) => {
     if (video.current) video.current.currentTime = to;
   };
+  useEffect(() => {
+    api.clipMarkers(clip.path).then(setMarkers, () => setMarkers([]));
+  }, [clip.path]);
 
   return (
     <section className="viewer" aria-label={clip.name}>
@@ -154,6 +158,7 @@ function Viewer({ clip, run }: { clip: Clip; run: Run }) {
           setDuration(e.currentTarget.duration);
           setEnd(e.currentTarget.duration);
         }} />
+      {markers.length > 0 && <p className="note">Markers: {markers.map(clock).join(", ")}</p>}
       <div className="tools">
         <h2>{clip.name}</h2>
         {!clip.trashed && duration > 0 && (
@@ -177,6 +182,14 @@ function Viewer({ clip, run }: { clip: Clip; run: Run }) {
                   seek(to);
                 }} />
             </label>
+            {markers.length > 0 && (
+              <div className="ticks">
+                {markers.filter((at) => at <= duration).map((at) => (
+                  <button key={at} type="button" className="tick" aria-label={`Marker at ${clock(at)}`}
+                    style={{ left: `${(at / duration) * 100}%` }} onClick={() => seek(at)} />
+                ))}
+              </div>
+            )}
             <button disabled={start <= 0 && end >= duration}
               onClick={() => run(() => api.trim(clip.path, start, end), "Saved the trimmed copy.")}>
               Save trimmed copy
