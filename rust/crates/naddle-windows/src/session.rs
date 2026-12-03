@@ -5,7 +5,7 @@ use crate::CapabilityError;
 use crate::encoder::VideoFormat;
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::{bytes, open_writer, sample};
-use naddle_core::{AudioPacket, AudioRoute, Payload, Track, VideoFrame};
+use naddle_core::{AudioPacket, AudioRoute, Payload, Track, VideoCodec, VideoFrame};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -227,16 +227,16 @@ fn write(
     queued: &AtomicU64,
 ) -> Result<u64, (u64, CapabilityError)> {
     let _started = MediaFoundation::start().map_err(|e| (0, e))?;
+    // Windows cannot write HEVC in fragments, so a crash during an HEVC session loses its file.
+    // Studio says so beside the choice.
+    let container = match format.codec {
+        VideoCodec::H264 => &MFTranscodeContainerType_FMPEG4,
+        VideoCodec::Hevc => &MFTranscodeContainerType_MPEG4,
+    };
     // SAFETY: the writer is used only on this thread, and finalised before it is dropped.
     unsafe {
-        let (writer, video_stream, audio_streams) = open_writer(
-            path,
-            &MFTranscodeContainerType_FMPEG4,
-            format,
-            audio_config,
-            audio_tracks,
-        )
-        .map_err(|e| (0, e))?;
+        let (writer, video_stream, audio_streams) =
+            open_writer(path, container, format, audio_config, audio_tracks).map_err(|e| (0, e))?;
         // Stream 0 is the picture, then the audio tracks.
         let streams: Vec<u32> = std::iter::once(video_stream).chain(audio_streams).collect();
         let mut pending: Vec<VecDeque<Waiting>> = streams.iter().map(|_| VecDeque::new()).collect();
@@ -346,12 +346,12 @@ mod tests {
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use windows::core::HSTRING;
 
-    fn start() -> Option<Recorder> {
+    fn start(codec: VideoCodec) -> Option<Recorder> {
         Recorder::start(RecorderOptions {
             source: SourceHandle::Synthetic(640, 360),
             frames_per_second: 30,
             bits_per_second: 2_000_000,
-            codec: VideoCodec::H264,
+            codec,
             retention: Duration::from_secs(10),
             audio: AudioPlan {
                 sources: vec![
@@ -433,8 +433,15 @@ mod tests {
 
     #[test]
     fn a_four_second_session_is_a_seekable_file_with_every_track() {
+        // HEVC becomes H.264 where the PC cannot encode it, which then runs the same check twice.
+        for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+            check_session(codec);
+        }
+    }
+
+    fn check_session(codec: VideoCodec) {
         let _media = MediaFoundation::start().unwrap();
-        let Some(recorder) = start() else { return };
+        let Some(recorder) = start(codec) else { return };
         let path = std::env::temp_dir().join(format!("naddle-session-{}.mp4", std::process::id()));
         let _ = std::fs::remove_file(&path);
         recorder.start_session(&path).unwrap();
@@ -471,7 +478,9 @@ mod tests {
     #[test]
     fn a_file_whose_writer_was_killed_still_plays_up_to_its_last_fragment() {
         let _media = MediaFoundation::start().unwrap();
-        let Some(recorder) = start() else { return };
+        let Some(recorder) = start(VideoCodec::H264) else {
+            return;
+        };
         let path = std::env::temp_dir().join(format!("naddle-killed-{}.mp4", std::process::id()));
         let copy = path.with_extension("copy.mp4");
         let _ = std::fs::remove_file(&path);
@@ -490,7 +499,9 @@ mod tests {
     #[test]
     fn a_writer_that_cannot_open_its_file_ends_the_session_with_a_reason() {
         let _media = MediaFoundation::start().unwrap();
-        let Some(recorder) = start() else { return };
+        let Some(recorder) = start(VideoCodec::H264) else {
+            return;
+        };
         let path = std::env::temp_dir()
             .join(format!("naddle-no-folder-{}", std::process::id()))
             .join("session.mp4");

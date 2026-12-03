@@ -247,6 +247,9 @@ export function SettingsPage({ run }: { run: Run }) {
             <option value="Hevc">HEVC: sharper at the same size, but some apps cannot play it</option>
           </select>
         </label>
+        {settings.codec === "Hevc" && settings.encoder !== "Cpu" && (
+          <p className="note">If the PC crashes while you record a session in HEVC, that recording is lost. H.264 keeps it.</p>
+        )}
         {settings.encoder === "Cpu" && <p className="note">The processor makes only H.264.</p>}
       </fieldset>
 
