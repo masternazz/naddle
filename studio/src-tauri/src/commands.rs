@@ -87,6 +87,7 @@ async fn refusal_or_ok(reply: Reply, refused: &str) -> Outcome<()> {
 pub struct Snapshot {
     status: Option<naddle_core::HostStatus>,
     replay_seconds: u32,
+    hotkeys: Vec<naddle_core::HotkeyBinding>,
 }
 
 /// Clips may be played from the clip folder and nowhere else. Called at startup and whenever the
@@ -114,6 +115,7 @@ pub async fn get_status() -> Outcome<Snapshot> {
     Ok(Snapshot {
         status,
         replay_seconds,
+        hotkeys: config.hotkeys,
     })
 }
 

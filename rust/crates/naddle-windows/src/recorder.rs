@@ -227,10 +227,11 @@ impl Pipeline {
         let (device, context) = create_device_on(adapter)?;
         let screen = ScreenSource::start(&device, options.source)?;
         let size = output_size((screen.width, screen.height), options.output_height);
-        // The processor encoder cannot keep up with big pictures at high rates.
+        // The processor encoder cannot keep up with big pictures at high rates, least of all when
+        // the processor also does the graphics card's work (no adapter: no graphics driver).
         let capped = processor && options.output_height.is_none();
         let size = if capped {
-            output_size(size, Some(1080))
+            output_size(size, Some(if adapter.is_some() { 1080 } else { 720 }))
         } else {
             size
         };
@@ -396,6 +397,11 @@ impl Recorder {
     /// False once the target closed or capture failed.
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+
+    /// The sound tracks being recorded.
+    pub fn routes(&self) -> &[AudioRoute] {
+        &self.routes
     }
 
     /// Sound that is missing or from another device than chosen, in words; `None` when all is
@@ -617,7 +623,10 @@ fn run(
             match inbox.try_recv() {
                 Ok(Command::Pause(pause)) => paused = pause,
                 Ok(Command::Marker) => {
-                    if !paused && let Some(at) = clock.map(now()) {
+                    if !paused
+                        && !ended
+                        && let Some(at) = clock.map(now())
+                    {
                         replay.push_marker(at);
                     }
                 }

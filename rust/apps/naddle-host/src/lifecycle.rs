@@ -54,6 +54,10 @@ pub trait CapturePort: Send {
     fn is_alive(&self) -> bool;
     /// Why capture failed. `None` while it runs, or when its window simply closed.
     fn failure(&self) -> Option<String>;
+    /// The sound tracks being recorded, while capture runs.
+    fn audio_routes(&self) -> Option<Vec<AudioRoute>> {
+        None
+    }
     /// Missing or replaced sound, while capture runs. Less important than any other message.
     fn audio_notice(&self) -> Option<String> {
         None
@@ -423,13 +427,17 @@ impl HostLifecycle {
 
     pub fn status(&self) -> HostStatus {
         let (settings, active_profile) = effective(&self.config, self.game.as_ref());
-        let mut audio_routes = Vec::new();
-        if settings.system_audio {
-            audio_routes.push(AudioRoute::System);
-        }
-        if settings.microphone {
-            audio_routes.push(AudioRoute::Microphone);
-        }
+        let audio_routes = self.capture.audio_routes().unwrap_or_else(|| {
+            // What settings ask for, until a capture knows more.
+            let wanted = [
+                (settings.system_audio, AudioRoute::System),
+                (settings.microphone, AudioRoute::Microphone),
+            ];
+            wanted
+                .into_iter()
+                .filter_map(|(on, route)| on.then_some(route))
+                .collect()
+        });
         // Shown only where nothing more important is.
         let notice = || self.notice.clone().or_else(|| self.capture.audio_notice());
         let (phase, detail) = match &self.state {

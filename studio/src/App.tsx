@@ -15,7 +15,7 @@ export type Run = (action: () => Promise<unknown>, done?: string) => Promise<boo
 
 export function App() {
   const [page, setPage] = useState<Page>("Replay");
-  const [snapshot, setSnapshot] = useState<Snapshot>({ status: null, replaySeconds: 30 });
+  const [snapshot, setSnapshot] = useState<Snapshot>({ status: null, replaySeconds: 30, hotkeys: [] });
   const [clips, setClips] = useState<Clip[]>([]);
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
 

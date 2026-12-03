@@ -51,6 +51,7 @@ export function demoApi(): Api {
   return {
     status: async () => ({
       replaySeconds: config.defaults.replay_seconds,
+      hotkeys: config.hotkeys,
       status: {
         phase,
         paused: phase === "Paused",

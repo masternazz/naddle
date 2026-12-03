@@ -2,7 +2,8 @@
 
 use crate::{CapturePort, CaptureStart, ClipWriter};
 use naddle_core::{
-    CaptureMode, EncoderChoice, FocusPrivacy, GameWindow, parse_window_value, plan_audio,
+    AudioRoute, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow, parse_window_value,
+    plan_audio,
 };
 use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture};
 use std::path::{Path, PathBuf};
@@ -67,7 +68,10 @@ impl CapturePort for WindowsCapture {
         let target = source(&settings.capture, plan.game.as_ref())?;
         // A display has no program of its own, so its sound is the whole output.
         let game_process = match target {
-            SourceHandle::Window(window) => naddle_windows::window_owner(window).map(|o| o.0),
+            // Windows owns the frame of a Store app, so the app's own sound cannot be told apart.
+            SourceHandle::Window(window) => naddle_windows::window_owner(window)
+                .filter(|(_, program)| !program.ends_with("ApplicationFrameHost.exe"))
+                .map(|(process, _)| process),
             _ => None,
         };
         let audio = plan_audio(
@@ -129,6 +133,10 @@ impl CapturePort for WindowsCapture {
 
     fn failure(&self) -> Option<String> {
         self.recorder.as_ref().and_then(Recorder::failure)
+    }
+
+    fn audio_routes(&self) -> Option<Vec<AudioRoute>> {
+        self.recorder.as_ref().map(|r| r.routes().to_vec())
     }
 
     fn audio_notice(&self) -> Option<String> {

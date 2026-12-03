@@ -153,7 +153,7 @@ function Viewer({ clip, run }: { clip: Clip; run: Run }) {
 
   return (
     <section className="viewer" aria-label={clip.name}>
-      <video ref={video} src={api.mediaUrl(clip.path)} controls
+      <video ref={video} src={api.mediaUrl(clip.path) || undefined} controls
         onLoadedMetadata={(e) => {
           setDuration(e.currentTarget.duration);
           setEnd(e.currentTarget.duration);

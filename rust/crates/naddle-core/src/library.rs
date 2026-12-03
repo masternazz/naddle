@@ -129,8 +129,7 @@ pub fn read_markers(clip: &Path) -> Vec<Duration> {
     }
     file.markers
         .into_iter()
-        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-        .map(Duration::from_secs_f64)
+        .filter_map(|seconds| Duration::try_from_secs_f64(seconds).ok())
         .collect()
 }
 

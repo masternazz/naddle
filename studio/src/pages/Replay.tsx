@@ -1,8 +1,13 @@
 import { useState } from "react";
 import type { Page, Run } from "../App";
 import { api } from "../lib/host";
-import type { Clip, Snapshot } from "../lib/contracts";
+import type { Clip, HotkeyAction, Snapshot } from "../lib/contracts";
 import { ago, canSave, clock, PHASES, size } from "../lib/format";
+
+const describe = (action: HotkeyAction) =>
+  action === "PauseResume" ? "pauses or resumes"
+    : action === "Marker" ? "adds a marker"
+      : `saves ${clock(action.SaveReplay.seconds)}`;
 
 const LENGTHS = [15, 30, 60, 120, 300];
 
@@ -14,7 +19,7 @@ interface Props {
 }
 
 export function Replay({ snapshot, clips, run, open }: Props) {
-  const { status, replaySeconds } = snapshot;
+  const { status, replaySeconds, hotkeys } = snapshot;
   const phase = PHASES[status?.phase ?? "Offline"];
   const lengths = LENGTHS.filter((s) => s < replaySeconds).concat(replaySeconds);
   const [chosen, setChosen] = useState(30);
@@ -74,7 +79,9 @@ export function Replay({ snapshot, clips, run, open }: Props) {
           )}
         </div>
         {status && <p className="note" aria-live="off">{clock(held)} of {clock(replaySeconds)} buffered.</p>}
-        <p className="note">Ctrl+Shift+F8, F9 and F10 save 30, 60 and 120 seconds from inside a game.</p>
+        {hotkeys.length > 0 && (
+          <p className="note">In a game: {hotkeys.map(({ keys, action }) => `${keys} ${describe(action)}`).join(", ")}.</p>
+        )}
       </section>
 
       <aside>

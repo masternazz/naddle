@@ -11,7 +11,7 @@ const run = async () => true;
 
 describe("replay screen", () => {
   it("does not offer a save while the recorder is not running", () => {
-    render(<Replay snapshot={{ status: null, replaySeconds: 30 }} clips={[]} run={run} open={() => {}} />);
+    render(<Replay snapshot={{ status: null, replaySeconds: 30, hotkeys: [] }} clips={[]} run={run} open={() => {}} />);
     expect(screen.getByRole("heading", { name: "Recorder is not running" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save replay" })).toBeNull();
     expect(screen.getByRole("button", { name: "Start recorder" })).toBeTruthy();
@@ -20,7 +20,7 @@ describe("replay screen", () => {
   it("disables saving when paused for disk space and says why", async () => {
     const { status } = await api.status();
     render(
-      <Replay snapshot={{ status: { ...status!, phase: "StoragePaused" }, replaySeconds: 60 }} clips={[]} run={run}
+      <Replay snapshot={{ status: { ...status!, phase: "StoragePaused" }, replaySeconds: 60, hotkeys: [] }} clips={[]} run={run}
         open={() => {}} />,
     );
     expect(screen.getByRole("button", { name: "Save replay" })).toHaveProperty("disabled", true);
@@ -29,7 +29,7 @@ describe("replay screen", () => {
 
   it("never offers a clip longer than the buffer", async () => {
     const { status } = await api.status();
-    render(<Replay snapshot={{ status, replaySeconds: 45 }} clips={[]} run={run} open={() => {}} />);
+    render(<Replay snapshot={{ status, replaySeconds: 45, hotkeys: [] }} clips={[]} run={run} open={() => {}} />);
     const lengths = screen.getAllByRole("radio").map((r) => r.closest("label")!.textContent);
     expect(lengths).toEqual(["0:15", "0:30", "0:45"]);
   });

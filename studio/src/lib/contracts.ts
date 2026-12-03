@@ -30,6 +30,7 @@ export interface HostStatus {
 export interface Snapshot {
   status: HostStatus | null;
   replaySeconds: number;
+  hotkeys: HotkeyBinding[];
 }
 
 export type CaptureMode = "AutoGame" | { Display: string } | { Window: string };
