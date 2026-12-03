@@ -13,6 +13,8 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
 use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Variant::VARIANT;
+use windows::core::Interface;
 
 /// An NV12 picture of studio-range black.
 fn black(width: usize, height: usize) -> Vec<u8> {
@@ -84,6 +86,11 @@ impl SoftwareEncoder {
         let transform: IMFTransform = unsafe {
             let transform: IMFTransform = activate.ActivateObject()?;
             tune(&transform, &format);
+            // The game needs the processor more than the clip needs the last bit of quality.
+            if let Ok(codec) = transform.cast::<ICodecAPI>() {
+                let fastest = VARIANT::from(0u32);
+                let _ = codec.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &fastest);
+            }
             transform.SetOutputType(0, &video_type(&MFVideoFormat_H264, &format)?, 0)?;
             transform.SetInputType(0, &video_type(&MFVideoFormat_NV12, &format)?, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;

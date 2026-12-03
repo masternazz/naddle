@@ -288,10 +288,15 @@ fn open_pipeline(options: &RecorderOptions) -> Result<Pipeline, CapabilityError>
             }
         }
     }
-    Pipeline::open(cards.first(), options, true).map_err(|error| {
-        refusals.push(format!("and on the processor: {error}"));
-        CapabilityError(refusals.join("; "))
-    })
+    // Without a graphics driver the only "card" is Windows' basic display adapter, which cannot make
+    // a video device, so the last try lets Windows choose and falls back to its software renderer.
+    for card in cards.first().map(Some).into_iter().chain([None]) {
+        match Pipeline::open(card, options, true) {
+            Ok(pipeline) => return Ok(pipeline),
+            Err(error) => refusals.push(format!("on the processor: {error}")),
+        }
+    }
+    Err(CapabilityError(refusals.join("; ")))
 }
 
 /// Commands to the capture thread; each one also wakes it.
@@ -701,6 +706,8 @@ fn run(
             }
             // After a stall, resume at the present rather than encoding a burst.
             if present > next + interval * 4 {
+                let missed = (present - next).as_nanos() / interval.as_nanos();
+                counters.dropped.fetch_add(missed as u64, Ordering::Relaxed);
                 next = present;
             }
         }
