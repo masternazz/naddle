@@ -5,7 +5,7 @@ use crate::CapabilityError;
 use crate::media_foundation::MediaFoundation;
 use naddle_core::ClipTrack;
 use std::path::Path;
-use windows::Win32::Media::MediaFoundation::{IMFSample, MFSampleExtension_CleanPoint};
+use windows::Win32::Media::MediaFoundation::IMFSample;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClipDetails {
@@ -19,14 +19,9 @@ pub struct ClipDetails {
 /// Keyframe times (in 100 ns) and where the picture ends.
 type Found = (Vec<i64>, i64);
 
-fn flags(sample: &IMFSample) -> (bool, i64) {
+fn duration(sample: &IMFSample) -> i64 {
     // SAFETY: the sample was just returned by the reader.
-    unsafe {
-        (
-            sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) == 1,
-            sample.GetSampleDuration().unwrap_or(0),
-        )
-    }
+    unsafe { sample.GetSampleDuration().unwrap_or(0) }
 }
 
 /// Finds the keyframes by asking the file for each one, from the last backwards, so a two hour
@@ -41,13 +36,12 @@ pub(super) fn by_seeking(source: &Source) -> Result<Option<Found>, CapabilityErr
     let Some((mut at, sample)) = source.read(source.video)? else {
         return Ok(None);
     };
-    let (clean, duration) = flags(&sample);
-    if !clean {
+    if !source.stands_alone(&sample)? {
         return Ok(None);
     }
-    let mut end = at + duration;
+    let mut end = at + duration(&sample);
     while let Some((time, sample)) = source.read(source.video)? {
-        end = end.max(time + flags(&sample).1);
+        end = end.max(time + duration(&sample));
     }
     let mut found = vec![at];
     while at > 0 {
@@ -59,7 +53,7 @@ pub(super) fn by_seeking(source: &Source) -> Result<Option<Found>, CapabilityErr
             // Nothing before this one.
             break;
         }
-        if !flags(&sample).0 {
+        if !source.stands_alone(&sample)? {
             return Ok(None);
         }
         found.push(time);
@@ -73,11 +67,10 @@ pub(super) fn by_seeking(source: &Source) -> Result<Option<Found>, CapabilityErr
 fn by_scanning(source: &Source) -> Result<Found, CapabilityError> {
     let (mut keyframes, mut end) = (Vec::new(), 0i64);
     while let Some((time, sample)) = source.read(source.video)? {
-        let (clean, duration) = flags(&sample);
-        if clean {
+        if source.stands_alone(&sample)? {
             keyframes.push(time);
         }
-        end = end.max(time + duration);
+        end = end.max(time + duration(&sample));
     }
     Ok((keyframes, end))
 }

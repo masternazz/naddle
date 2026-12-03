@@ -81,6 +81,7 @@ pub(super) fn run_in(
         .validate(length, info.tracks.len())
         .map_err(CapabilityError)?;
     let (source, rate) = picture_facts(&info)?;
+    info.select(&[info.video], true)?;
     let keep: Vec<KeepRange> = request
         .keep
         .iter()
@@ -149,7 +150,8 @@ pub(super) fn run_in(
     unreachable!("the last attempt returns")
 }
 
-/// The picture's size and frame rate as the file states them.
+/// The size of the picture that is shown and its frame rate, as the file states them. Encoders pad
+/// a picture to whole blocks (HEVC files give 1080 lines as 1088), so the shown part counts.
 fn picture_facts(source: &Source) -> Result<((u32, u32), f64), CapabilityError> {
     // SAFETY: plain attribute reads on a media type this thread owns.
     unsafe {
@@ -157,10 +159,21 @@ fn picture_facts(source: &Source) -> Result<((u32, u32), f64), CapabilityError> 
         let size = kind.GetUINT64(&MF_MT_FRAME_SIZE)?;
         let rate = kind.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(30 << 32 | 1);
         let (num, den) = ((rate >> 32) as f64, (rate & 0xFFFF_FFFF).max(1) as f64);
-        Ok((
-            ((size >> 32) as u32, size as u32),
-            if num > 0.0 { num / den } else { 30.0 },
-        ))
+        let (mut width, mut height) = ((size >> 32) as u32, size as u32);
+        // An `MFVideoArea`: two offsets, then the shown width and height as 32-bit numbers.
+        let mut area = [0u8; 16];
+        if kind
+            .GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area, None)
+            .is_ok()
+        {
+            let shown = |at: usize| {
+                u32::from_le_bytes([area[at], area[at + 1], area[at + 2], area[at + 3]])
+            };
+            if (2..=width).contains(&shown(8)) && (2..=height).contains(&shown(12)) {
+                (width, height) = (shown(8), shown(12));
+            }
+        }
+        Ok(((width, height), if num > 0.0 { num / den } else { 30.0 }))
     }
 }
 
@@ -243,7 +256,8 @@ impl Job<'_> {
             let count = length(part);
             let offset = frames_to_ticks(written);
             audio.begin(from)?;
-            frames.seek(start)?;
+            // Decoding starts at a picture that stands alone; the ones before `start` are skipped.
+            frames.seek(self.info.keyframe_before(start)?.unwrap_or(start))?;
             let (mut done, mut due) = (0i64, offset);
             while let Some(picture) = frames.next(start)? {
                 cancelled(cancel)?;
@@ -370,7 +384,9 @@ impl Sink<'_> {
             // SAFETY: the sample and writer are live on this thread for the duration of the call.
             unsafe {
                 picture.SetUINT32(&MFSampleExtension_CleanPoint, u32::from(frame.keyframe))?;
-                self.writer.as_ref().map(|w| w.WriteSample(0, &picture));
+                if let Some(writer) = &self.writer {
+                    writer.WriteSample(0, &picture)?;
+                }
             }
         }
         Ok(())

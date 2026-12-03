@@ -453,7 +453,7 @@ fn a_copy_with_every_channel_muted_has_no_sound_track_at_all() {
 }
 
 /// The sound and picture of `clip` copied into a fragmented MP4, as a recording session is.
-fn fragmented(clip: &Path, target: &Path) {
+pub(super) fn fragmented(clip: &Path, target: &Path) {
     let _media = MediaFoundation::start().unwrap();
     let source = Source::open(clip).unwrap();
     let streams: Vec<usize> = std::iter::once(source.video)
@@ -535,12 +535,27 @@ fn finding_keyframes_by_seeking_gives_what_reading_everything_gives() {
     assert_eq!(by_seek, clip_details_by_scanning(&session).unwrap());
     assert!((by_seek.seconds - 12.0).abs() < 0.1);
     assert_eq!(by_seek.tracks.len(), 3);
-    // Every real keyframe is found (Windows may also call a fragment's first picture one).
+    // Only the real keyframes, though Windows also calls a fragment's first picture one.
+    assert_eq!(by_seek.keyframes.len(), 6, "{:?}", by_seek.keyframes);
     for real in [0.0, 2.0, 4.0, 6.0, 8.0, 10.0] {
-        assert!(
-            by_seek.keyframes.iter().any(|k| (k - real).abs() < 0.01),
-            "{real}"
-        );
+        // Whatever is asked for before the next one, a cut starts there.
+        for after in [0.0, 0.5, 1.2, 1.9] {
+            let found = source
+                .keyframe_before(super::seconds_to_ticks(real + after) + 10)
+                .unwrap()
+                .unwrap();
+            assert!((found as f64 / 1e7 - real).abs() < 0.01, "{real} + {after}");
+        }
+    }
+    for muted in [false, true] {
+        // Copied as stored, then with the sound made again: both begin on a keyframe.
+        let mut asked = request(&[(3.3, 9.0)], vec![edit(100, true); 3]);
+        asked.tracks[0].muted = muted;
+        let cut = folder.join(format!("cut-{muted}.mp4"));
+        let kept = run(&session, &cut, &asked);
+        assert!((kept[0].start - 2.0).abs() < 0.01, "{kept:?}");
+        let keys = clip_details(&cut).unwrap().keyframes;
+        assert!(keys.len() == 4 && keys[0] < 0.01, "{keys:?}");
     }
     let _ = std::fs::remove_dir_all(&folder);
 }
@@ -559,7 +574,8 @@ fn make_big_ten_minute_clip() {
         600,
         (1920, 1080),
         60,
-        true
+        true,
+        naddle_core::VideoCodec::H264
     ));
 }
 

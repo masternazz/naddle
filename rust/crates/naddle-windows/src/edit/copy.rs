@@ -80,9 +80,8 @@ fn kept_ranges(
     let mut found = Vec::new();
     for part in keep {
         // A hair after the start, so a start that is on a keyframe stays on it.
-        source.seek(seconds_to_ticks(part.start) + 10)?;
-        let (time, _) = source
-            .read(source.video)?
+        let time = source
+            .keyframe_before(seconds_to_ticks(part.start) + 10)?
             .ok_or_else(|| CapabilityError("that range holds no video".into()))?;
         found.push(KeepRange {
             start: time as f64 / 1e7,
@@ -152,10 +151,6 @@ fn copy_packets(
     for &stream in &streams {
         waiting.push(next(source, stream, end)?);
     }
-    // The picture's first sample is the keyframe the range was moved to.
-    let cut = waiting[source.video]
-        .as_ref()
-        .map_or(cut, |(time, _)| *time);
     let audio: Vec<IMFMediaType> = source
         .sound
         .iter()
@@ -334,10 +329,13 @@ fn remake(
     for range in ranges {
         let from = (range.start * RATE as f64).round() as i64;
         let frames = length(range);
-        // The picture starts at its keyframe, found again here exactly.
-        pictures.seek(seconds_to_ticks(range.start))?;
+        // The picture starts at its keyframe. A seek in a session file can land before it.
+        let cut = seconds_to_ticks(range.start);
+        pictures.seek(cut)?;
         let mut ahead = pictures.read(pictures.video)?;
-        let cut = ahead.as_ref().map_or(0, |(time, _)| *time);
+        while ahead.as_ref().is_some_and(|(time, _)| *time < cut) {
+            ahead = pictures.read(pictures.video)?;
+        }
         let end = seconds_to_ticks(range.end);
         let shift = frames_to_ticks(written) - cut;
         if !stages.is_empty() {

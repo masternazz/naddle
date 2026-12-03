@@ -1,15 +1,15 @@
 //! The sharing export against generated clips: cuts, sound, crops, size limits, cancel.
 
-use super::export_edit;
 use super::share::{Frames, Mode, bottom_up, read_rows, run_in};
 use super::tests::{
-    FLASHES, SECONDS, amplitude, click_centre, clicks, decode, edit, folder, request,
+    FLASHES, SECONDS, amplitude, click_centre, clicks, decode, edit, folder, fragmented, request,
     sound_streams, three_channels, tone,
 };
+use super::{clip_details, export_edit};
 use crate::media_foundation::MediaFoundation;
 use crate::test_clip::{Look, write_clip, write_clip_as};
 use crate::video::create_device;
-use naddle_core::{EditOutput, EditRequest, Shape};
+use naddle_core::{EditOutput, EditRequest, Shape, VideoCodec};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -107,10 +107,20 @@ fn a_shared_clip_cuts_exactly_and_keeps_sound_with_picture_after_three_cuts() {
     if !write_clip(&path, SECONDS, &FLASHES, &[clicks()]) {
         return;
     }
+    three_exact_cuts(&folder, &path);
+    // A recorded session is fragmented, and a seek there can land on a picture that needs others.
+    let session = folder.join("session.mp4");
+    fragmented(&path, &session);
+    three_exact_cuts(&folder, &session);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+fn three_exact_cuts(folder: &Path, path: &Path) {
     let target = folder.join("shared.mp4");
+    let _ = std::fs::remove_file(&target);
     let keep = [(0.5, 3.5), (5.2, 7.4), (8.7, 11.5)];
     let asked = shared(&keep, 1, share(232, Shape::Original, None));
-    let kept = export_edit(&path, &target, &asked, &|_| {}, &AtomicBool::new(false)).unwrap();
+    let kept = export_edit(path, &target, &asked, &|_| {}, &AtomicBool::new(false)).unwrap();
     // The parts are the ones asked for, not moved back to keyframes.
     assert_eq!(kept, asked.keep);
     assert_eq!(sound_streams(&target), 1);
@@ -135,6 +145,23 @@ fn a_shared_clip_cuts_exactly_and_keeps_sound_with_picture_after_three_cuts() {
     let seconds = sound.len() as f64 / 96_000.0;
     assert!((seconds - 8.0).abs() < 0.1, "{seconds} s of sound");
     assert!(not_there(&folder.join("nothing")));
+}
+
+#[test]
+fn an_hevc_clip_can_be_shared_and_its_keyframes_are_found() {
+    let folder = folder("share-hevc");
+    let path = folder.join("clip.mp4");
+    if !crate::test_clip::write_big_clip(&path, 6, (1280, 720), 30, true, VideoCodec::Hevc) {
+        println!("no HEVC encoder here");
+        return;
+    }
+    let keys = clip_details(&path).unwrap().keyframes;
+    assert!(keys.len() == 3 && keys[0] < 0.01, "{keys:?}");
+    let target = folder.join("shared.mp4");
+    let asked = shared(&[(1.5, 4.5)], 1, share(720, Shape::Original, Some(8)));
+    export_edit(&path, &target, &asked, &|_| {}, &AtomicBool::new(false)).unwrap();
+    assert_eq!(size_of(&target), (1280, 720));
+    assert_eq!(pictures(&target).len(), 90);
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -394,7 +421,7 @@ fn share_speed() {
     for (label, size) in [("1080p60", (1920, 1080)), ("4K60", (3840, 2160))] {
         let path = folder.join(format!("{label}.mp4"));
         let started = Instant::now();
-        if !crate::test_clip::write_big_clip(&path, 60, size, 60, true) {
+        if !crate::test_clip::write_big_clip(&path, 60, size, 60, true, VideoCodec::H264) {
             println!("{label}: no encoder here");
             continue;
         }

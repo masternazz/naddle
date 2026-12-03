@@ -134,6 +134,49 @@ impl Source {
         Ok(())
     }
 
+    /// Where the picture that stands alone at or before `time` starts. Windows seeks a fragmented
+    /// file (a recorded session) to the start of a fragment, which may be a picture that needs
+    /// earlier ones, so the packets say. The picture stream must be selected as stored.
+    pub fn keyframe_before(&self, time: i64) -> Result<Option<i64>, CapabilityError> {
+        let mut from = time;
+        loop {
+            self.seek(from)?;
+            let (mut first, mut found) = (None, None);
+            while let Some((at, sample)) = self.read(self.video)? {
+                if at > time && first.is_some() {
+                    break;
+                }
+                first.get_or_insert(at);
+                if self.stands_alone(&sample)? {
+                    found = Some(at);
+                }
+            }
+            match first {
+                Some(first) if found.is_none() && first > 0 && first <= from => from = first - 1,
+                _ => return Ok(found.or(first)),
+            }
+        }
+    }
+
+    /// Whether a stored picture can be shown without earlier ones, read from the packet itself:
+    /// Windows also marks the first picture of every fragment as one.
+    pub fn stands_alone(&self, sample: &IMFSample) -> Result<bool, CapabilityError> {
+        // SAFETY: the buffer is locked until the matching unlock and read only within its length.
+        unsafe {
+            let hevc = match self.types[self.video].GetGUID(&MF_MT_SUBTYPE)? {
+                kind if kind == MFVideoFormat_H264 => false,
+                kind if kind == MFVideoFormat_HEVC => true,
+                _ => return Ok(sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) == 1),
+            };
+            let buffer = sample.ConvertToContiguousBuffer()?;
+            let (mut start, mut length) = (std::ptr::null_mut(), 0);
+            buffer.Lock(&mut start, None, Some(&mut length))?;
+            let alone = is_keyframe(std::slice::from_raw_parts(start, length as usize), hevc);
+            buffer.Unlock()?;
+            Ok(alone)
+        }
+    }
+
     /// The next sample of a stream and its time, or `None` at the end of the file. A stream with
     /// nothing at the moment is waited for.
     pub fn read(&self, stream: usize) -> Result<Option<(i64, IMFSample)>, CapabilityError> {
@@ -161,6 +204,28 @@ impl Source {
             }
         }
     }
+}
+
+/// Looks at the first slice of an Annex B picture: an IDR picture in H.264, a random access one in
+/// HEVC.
+fn is_keyframe(packet: &[u8], hevc: bool) -> bool {
+    for (n, code) in packet.windows(3).enumerate() {
+        if code != [0, 0, 1] {
+            continue;
+        }
+        let Some(&header) = packet.get(n + 3) else {
+            return false;
+        };
+        let (kind, slices, keys) = if hevc {
+            (header >> 1 & 0x3F, 0..=31, 16..=23)
+        } else {
+            (header & 0x1F, 1..=5, 5..=5)
+        };
+        if slices.contains(&kind) {
+            return keys.contains(&kind);
+        }
+    }
+    false
 }
 
 /// Where a clip's sound tracks are: whether it has a mix, and the channels in file order.

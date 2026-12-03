@@ -200,6 +200,7 @@ pub(crate) fn write_big_clip(
     size: (u32, u32),
     fps: u32,
     graphics: bool,
+    codec: naddle_core::VideoCodec,
 ) -> bool {
     use crate::recorder::Video;
     let _media = MediaFoundation::start().unwrap();
@@ -211,7 +212,7 @@ pub(crate) fn write_big_clip(
         height: size.1,
         frames_per_second: fps,
         bits_per_second: 20_000_000,
-        codec: naddle_core::VideoCodec::H264,
+        codec,
         tuning: Default::default(),
         sequence_header: Vec::new(),
     };
