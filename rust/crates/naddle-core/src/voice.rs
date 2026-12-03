@@ -10,6 +10,7 @@ const FULL_SCALE: f32 = 32_768.0;
 const CEILING: f32 = 0.891_250_9 * FULL_SCALE;
 const GATE_ATTACK: f32 = 0.005 * RATE;
 const GATE_RELEASE: f32 = 0.150 * RATE;
+const GATE_ENV_DECAY_S: f32 = 0.010;
 const GATE_HOLD: u32 = (0.200 * RATE) as u32;
 const GATE_CLOSE_BELOW_DB: f32 = 6.0;
 /// Measured by correlation (see `delay_matches_correlation`): our 480 sample frame buffer plus
@@ -60,22 +61,51 @@ fn db_to_linear(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
-/// Quiet-room recording to a gate level: the loudest 20 ms block (top 5% ignored) plus 8 dB.
+/// Peak envelope: jumps up at once, falls away with `decay_s`. The gate judges level with this,
+/// and so does `gate_for_floor`, so the two agree.
+struct Envelope {
+    value: f32,
+    decay: f32,
+}
+
+impl Envelope {
+    fn new(decay_s: f32) -> Self {
+        Self {
+            value: 0.0,
+            decay: (-1.0 / (decay_s * RATE)).exp(),
+        }
+    }
+
+    fn step(&mut self, level: f32) -> f32 {
+        self.value = level.max(self.value * self.decay);
+        self.value
+    }
+}
+
+/// Dead band above the measured noise, in dB. Chosen with the tests below: 3 s of white or
+/// low-passed noise measured, then 10 s more of it (other seeds, several levels) stays shut.
+const FLOOR_MARGIN_DB: f32 = 6.0;
+
+/// Quiet-room recording to a gate level. Runs the gate's own envelope over it, takes the loudest
+/// envelope in each 20 ms block, ignores the top 5% of blocks (a cough) and adds a margin.
 pub fn gate_for_floor(quiet_stereo_pcm: &[i16]) -> i8 {
-    let mut levels: Vec<f32> = quiet_stereo_pcm
+    let mut env = Envelope::new(GATE_ENV_DECAY_S);
+    let mut peaks: Vec<f32> = quiet_stereo_pcm
         .chunks_exact(1920) // 20 ms of stereo
         .map(|block| {
-            let sum: f64 = block.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
-            let rms = (sum / block.len() as f64).sqrt() as f32 / FULL_SCALE;
-            20.0 * rms.max(1e-6).log10()
+            block
+                .chunks_exact(2)
+                .map(|p| env.step(f32::from(p[0]).abs().max(f32::from(p[1]).abs())))
+                .fold(0.0, f32::max)
         })
         .collect();
-    if levels.is_empty() {
+    if peaks.is_empty() {
         return default_gate_open_db();
     }
-    levels.sort_by(f32::total_cmp);
-    let kept = (levels.len() * 95 / 100).max(1);
-    (levels[kept - 1] + 8.0).round().clamp(-80.0, -10.0) as i8
+    peaks.sort_by(f32::total_cmp);
+    let kept = (peaks.len() * 95 / 100).max(1);
+    let db = 20.0 * (peaks[kept - 1] / FULL_SCALE).max(1e-6).log10();
+    (db + FLOOR_MARGIN_DB).round().clamp(-80.0, -10.0) as i8
 }
 
 /// RBJ high-pass, 80 Hz, Q 0.707, transposed direct form II.
@@ -159,8 +189,7 @@ impl Suppressor {
 struct Gate {
     open_at: f32,
     close_at: f32,
-    env: f32,
-    decay: f32,
+    env: Envelope,
     open: bool,
     hold_left: u32,
     gain: f32,
@@ -172,8 +201,7 @@ impl Gate {
         Self {
             open_at: db_to_linear(open) * FULL_SCALE,
             close_at: db_to_linear(open - GATE_CLOSE_BELOW_DB) * FULL_SCALE,
-            env: 0.0,
-            decay: (-1.0 / (0.010 * RATE)).exp(),
+            env: Envelope::new(GATE_ENV_DECAY_S),
             open: false,
             hold_left: 0,
             gain: 0.0,
@@ -182,12 +210,12 @@ impl Gate {
 
     /// Gain to apply to this sample pair; the level is the louder side.
     fn step(&mut self, level: f32) -> f32 {
-        self.env = level.max(self.env * self.decay);
-        if !self.open && self.env > self.open_at {
+        let env = self.env.step(level);
+        if !self.open && env > self.open_at {
             self.open = true;
             self.hold_left = GATE_HOLD;
         } else if self.open {
-            if self.env > self.close_at {
+            if env > self.close_at {
                 self.hold_left = GATE_HOLD;
             } else if self.hold_left > 0 {
                 self.hold_left -= 1;
@@ -230,6 +258,7 @@ pub struct VoiceChain {
     gain: f32,
     high_pass: Option<[HighPass; 2]>,
     suppressor: Option<Box<Suppressor>>,
+    side_levels: [Envelope; 2],
     gate: Option<Gate>,
     limiter: Option<Limiter>,
 }
@@ -248,6 +277,7 @@ impl VoiceChain {
             suppressor: settings
                 .noise_suppression
                 .then(|| Box::new(Suppressor::new())),
+            side_levels: [Envelope::new(0.3), Envelope::new(0.3)],
             gate: settings.gate.then(|| Gate::new(settings.gate_open_db)),
             limiter: limit.then(Limiter::new),
         }
@@ -278,7 +308,14 @@ impl VoiceChain {
             l *= self.gain;
             r *= self.gain;
             if let Some(s) = &mut self.suppressor {
-                l = s.step((l + r) * 0.5);
+                // Equal sides average; a mic on one side only keeps its level (no 6 dB loss).
+                let (a, b) = (
+                    self.side_levels[0].step(l.abs()),
+                    self.side_levels[1].step(r.abs()),
+                );
+                let (quiet, loud) = (a.min(b), a.max(b));
+                let ratio = if loud > 1.0 { quiet / loud } else { 1.0 };
+                l = s.step((l + r) / (1.0 + ratio));
                 r = l;
             }
             if let Some(g) = &mut self.gate {
@@ -578,16 +615,81 @@ mod tests {
 
     #[test]
     fn floor_to_gate() {
-        // 3 s of noise at about -65 dBFS rms (uniform amp 33 gives rms 19) plus one cough.
         let mut quiet = noise(48_000 * 3, 33.0, 9);
         for v in &mut quiet[96_000..96_000 + 1920] {
             *v = 20_000; // one loud block, inside the ignored 5%
         }
         let g = gate_for_floor(&quiet);
-        assert!((-58..=-55).contains(&g), "{g}");
+        assert!((-56..=-52).contains(&g), "{g}");
         assert_eq!(gate_for_floor(&[]), -45);
-        assert_eq!(gate_for_floor(&vec![0; 48_000 * 2]), -80); // digital silence clamps
+        assert_eq!(gate_for_floor(&vec![0; 48_000 * 2]), -80);
         assert_eq!(gate_for_floor(&noise(48_000, 30_000.0, 1)), -10);
+    }
+
+    /// Low-passed ("brown-ish") noise, one pole at about 300 Hz, scaled back up.
+    fn brown(frames: usize, amp: f32, seed: u64) -> Vec<i16> {
+        let mut rng = Rng(seed);
+        let mut y = 0.0f32;
+        (0..frames)
+            .flat_map(|_| {
+                y += 0.04 * (rng.next() - y);
+                let v = (y * amp * 5.0).clamp(-32768.0, 32767.0) as i16;
+                [v, v]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn measured_floor_keeps_the_gate_shut_on_the_same_noise() {
+        for (i, amp) in [30.0f32, 300.0, 3000.0].into_iter().enumerate() {
+            for (name, make) in [
+                ("white", noise as fn(usize, f32, u64) -> Vec<i16>),
+                ("brown", brown),
+            ] {
+                let level = gate_for_floor(&make(48_000 * 3, amp, 100 + i as u64));
+                let gate = VoiceSettings {
+                    gate: true,
+                    gate_open_db: level,
+                    ..Default::default()
+                };
+                let later = make(48_000 * 10, amp, 200 + i as u64);
+                let out = run(&gate, &later, 1024);
+                let loudest = out.iter().map(|v| v.unsigned_abs()).max().unwrap();
+                assert_eq!(loudest, 0, "{name} {amp}: gate at {level} dB opened");
+            }
+        }
+    }
+
+    #[test]
+    fn measured_floor_still_opens_for_speech() {
+        for amp in [30.0f32, 300.0] {
+            let level = gate_for_floor(&noise(48_000 * 3, amp, 5));
+            let gate = VoiceSettings {
+                gate: true,
+                gate_open_db: level,
+                ..Default::default()
+            };
+            let voice = speech(48_000 * 2, amp * 10.0, 0.0, 6); // peaks 20 dB over the noise
+            let out = run(&gate, &voice, 1024);
+            assert!(
+                out.iter().any(|v| v.unsigned_abs() as f32 > amp * 5.0),
+                "{amp}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_sided_microphone_keeps_its_level_under_suppression() {
+        let both = speech(48_000 * 4, 14_000.0, 300.0, 3);
+        let mut left = both.clone();
+        for pair in left.chunks_exact_mut(2) {
+            pair[1] = 0;
+        }
+        let tail = 48_000 * 2 * 2;
+        let a = rms_db(&run(&suppress(), &both, 1024)[tail..]);
+        let b = rms_db(&run(&suppress(), &left, 1024)[tail..]);
+        println!("both sides {a:.1} dB, left only {b:.1} dB");
+        assert!((a - b).abs() < 1.0, "{a} vs {b}");
     }
 
     /// `cargo test --release -p naddle-core cpu_cost -- --ignored --nocapture`
