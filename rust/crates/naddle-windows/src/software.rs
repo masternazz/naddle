@@ -5,12 +5,13 @@ use crate::encoder::{
     EncodedFrame, VideoFormat, encoded_frame, sequence_header, ticks, tune, video_type,
 };
 use crate::nv12;
-use crate::video::create_staging;
+use crate::video::{Converter, create_staging};
 use std::mem::ManuallyDrop;
 use std::time::Duration;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
 use windows::Win32::Media::MediaFoundation::*;
 
 /// An NV12 picture of studio-range black.
@@ -20,11 +21,47 @@ fn black(width: usize, height: usize) -> Vec<u8> {
     picture
 }
 
+/// How a captured picture becomes NV12 on the way to the encoder.
+enum Input {
+    /// The card's video processor scales and converts; only the small NV12 result is read back.
+    Gpu {
+        converter: Converter,
+        staging: ID3D11Texture2D,
+    },
+    /// No video processor (a plain virtual machine): the whole BGRA picture is read back and the
+    /// processor scales it while converting.
+    Scalar { staging: ID3D11Texture2D },
+}
+
+impl Input {
+    fn open(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        source: (u32, u32),
+        format: &VideoFormat,
+    ) -> Result<Self, CapabilityError> {
+        let size = (format.width, format.height);
+        let gpu = Converter::new(device, context, source, size, format.frames_per_second).and_then(
+            |converter| {
+                let staging = create_staging(device, size.0, size.1, DXGI_FORMAT_NV12)?;
+                Ok(Self::Gpu { converter, staging })
+            },
+        );
+        match gpu {
+            Ok(input) => Ok(input),
+            Err(_) => Ok(Self::Scalar {
+                staging: create_staging(device, source.0, source.1, DXGI_FORMAT_B8G8R8A8_UNORM)?,
+            }),
+        }
+    }
+}
+
 pub(crate) struct SoftwareEncoder {
     transform: IMFTransform,
     context: ID3D11DeviceContext,
-    /// A copy of the picture that the processor can read.
-    staging: ID3D11Texture2D,
+    input: Input,
+    /// The captured picture's size.
+    source: (u32, u32),
     format: VideoFormat,
     output: Vec<EncodedFrame>,
     pub name: String,
@@ -56,7 +93,8 @@ impl SoftwareEncoder {
         Ok(Self {
             transform,
             context: context.clone(),
-            staging: create_staging(device, source.0, source.1)?,
+            input: Input::open(device, context, source, &format)?,
+            source,
             format,
             output: Vec::new(),
             name,
@@ -71,22 +109,50 @@ impl SoftwareEncoder {
         duration: Duration,
     ) -> Result<(), CapabilityError> {
         let (width, height) = (self.format.width as usize, self.format.height as usize);
-        // SAFETY: the staging texture matches the picture's size and format. The mapped pointer
-        // covers `RowPitch` bytes for each of its rows until Unmap.
-        let nv12 = match picture {
-            None => black(width, height),
-            // SAFETY: as above.
-            Some(picture) => unsafe {
-                self.context.CopyResource(&self.staging, picture);
-                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                self.context
-                    .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-                let stride = mapped.RowPitch as usize;
-                let bgra = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), stride * height);
-                let nv12 = nv12::from_bgra(bgra, stride, width, height);
-                self.context.Unmap(&self.staging, 0);
+        let nv12 = match (&mut self.input, picture) {
+            (_, None) => black(width, height),
+            (Input::Gpu { converter, staging }, picture) => {
+                let converted = converter.convert(picture, time)?;
+                // SAFETY: the staging texture matches the converted one; the mapped pointer
+                // covers both planes (luma rows, then chroma rows, `RowPitch` apart) until Unmap.
+                let nv12 = unsafe {
+                    self.context.CopyResource(&*staging, &converted);
+                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                    self.context
+                        .Map(&*staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                    let stride = mapped.RowPitch as usize;
+                    let planes = std::slice::from_raw_parts(
+                        mapped.pData.cast::<u8>(),
+                        stride * height * 3 / 2,
+                    );
+                    let mut nv12 = Vec::with_capacity(width * height * 3 / 2);
+                    for row in 0..height * 3 / 2 {
+                        nv12.extend_from_slice(&planes[row * stride..][..width]);
+                    }
+                    self.context.Unmap(&*staging, 0);
+                    nv12
+                };
+                // The copy is complete, so the picture is free at once.
+                converter.release_through(time);
                 nv12
-            },
+            }
+            (Input::Scalar { staging }, Some(picture)) => {
+                // SAFETY: the staging texture matches the picture's size and format. The mapped
+                // pointer covers `RowPitch` bytes for each of its rows until Unmap.
+                unsafe {
+                    self.context.CopyResource(&*staging, picture);
+                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                    self.context
+                        .Map(&*staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                    let stride = mapped.RowPitch as usize;
+                    let source = (self.source.0 as usize, self.source.1 as usize);
+                    let bgra =
+                        std::slice::from_raw_parts(mapped.pData.cast::<u8>(), stride * source.1);
+                    let nv12 = nv12::from_bgra(bgra, stride, source, (width, height));
+                    self.context.Unmap(&*staging, 0);
+                    nv12
+                }
+            }
         };
         // SAFETY: the buffer is created for exactly these bytes and written while locked.
         unsafe {
@@ -139,6 +205,27 @@ impl SoftwareEncoder {
         }
         let sample = sample.ok_or_else(|| CapabilityError("the encoder gave no sample".into()))?;
         self.output.push(encoded_frame(&sample)?);
+        Ok(true)
+    }
+
+    /// A source of a new size is scaled into the same output. Without a video processor the
+    /// picture size cannot follow, so the caller keeps the old one.
+    pub fn rescale(
+        &mut self,
+        device: &ID3D11Device,
+        source: (u32, u32),
+    ) -> Result<bool, CapabilityError> {
+        let Input::Gpu { converter, .. } = &mut self.input else {
+            return Ok(false);
+        };
+        *converter = Converter::new(
+            device,
+            &self.context,
+            source,
+            (self.format.width, self.format.height),
+            self.format.frames_per_second,
+        )?;
+        self.source = source;
         Ok(true)
     }
 

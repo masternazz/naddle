@@ -8,7 +8,7 @@ use crate::media_foundation::MediaFoundation;
 use crate::mp4::{BLOCK_BYTES, SAMPLE_RATE, write_mp4};
 use crate::screen::{ScreenSource, SourceHandle};
 use crate::software::SoftwareEncoder;
-use crate::video::{Converter, adapter_name, create_device_on, create_texture, gpus};
+use crate::video::{Converter, adapter_name, create_device_on, create_texture, gpus, output_size};
 use crate::wait::{Timer, Wake};
 use naddle_core::{
     AudioPacket, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
@@ -39,6 +39,9 @@ pub struct RecorderOptions {
     pub adapter_vendor: Option<u32>,
     /// Encode on the processor even where a graphics encoder exists.
     pub force_cpu: bool,
+    /// Scale the picture down to this height, keeping its shape. `None` keeps the source size,
+    /// except that the processor encoder then records at most 1080p at 30 frames a second.
+    pub output_height: Option<u32>,
     /// Encode nothing, not even a first frame, until unpaused.
     pub start_paused: bool,
     /// What to do while the captured window is not in front. `None` records regardless.
@@ -49,6 +52,8 @@ pub struct RecorderOptions {
 pub struct Started {
     pub width: u32,
     pub height: u32,
+    /// The rate actually recorded, which the processor encoder may lower.
+    pub frames_per_second: u32,
     pub encoder: String,
     /// The graphics card capture and encoding run on.
     pub adapter: String,
@@ -120,8 +125,8 @@ impl Video {
         }
     }
 
-    /// Scales a source of a new size into the same output. The processor encoder cannot scale,
-    /// so there the caller keeps the old picture size and the change is cropped or padded.
+    /// Scales a source of a new size into the same output. Without a video processor the caller
+    /// keeps the old picture size and the change is cropped or padded.
     fn rescale(
         &mut self,
         device: &ID3D11Device,
@@ -140,7 +145,7 @@ impl Video {
                 )?;
                 Ok(true)
             }
-            Self::Processor(_) => Ok(false),
+            Self::Processor(encoder) => encoder.rescale(device, source),
         }
     }
 
@@ -199,6 +204,7 @@ struct Pipeline {
     captured: ID3D11Texture2D,
     video: Video,
     size: (u32, u32),
+    frames_per_second: u32,
 }
 
 impl Pipeline {
@@ -210,8 +216,19 @@ impl Pipeline {
     ) -> Result<Self, CapabilityError> {
         let (device, context) = create_device_on(adapter)?;
         let screen = ScreenSource::start(&device, options.source)?;
-        // H.264 needs even dimensions.
-        let size = (screen.width & !1, screen.height & !1);
+        let size = output_size((screen.width, screen.height), options.output_height);
+        // The processor encoder cannot keep up with big pictures at high rates.
+        let capped = processor && options.output_height.is_none();
+        let size = if capped {
+            output_size(size, Some(1080))
+        } else {
+            size
+        };
+        let frames_per_second = if capped {
+            options.frames_per_second.min(30)
+        } else {
+            options.frames_per_second
+        };
         let captured = create_texture(
             &device,
             screen.width,
@@ -225,7 +242,7 @@ impl Pipeline {
             VideoFormat {
                 width: size.0,
                 height: size.1,
-                frames_per_second: options.frames_per_second,
+                frames_per_second,
                 bits_per_second: options.bits_per_second,
                 sequence_header: Vec::new(),
             },
@@ -238,6 +255,7 @@ impl Pipeline {
             captured,
             video,
             size,
+            frames_per_second,
         })
     }
 }
@@ -467,6 +485,7 @@ fn run(
         mut captured,
         video: mut encoder,
         size,
+        frames_per_second,
     } = open_pipeline(&options)?;
     let timer = Timer::new()?;
     let (sink, sound) = mpsc::channel::<AudioChunk>();
@@ -479,7 +498,7 @@ fn run(
         }
     }
 
-    let interval = Duration::from_secs(1) / options.frames_per_second;
+    let interval = Duration::from_secs(1) / frames_per_second;
     let mut replay = ReplayBuffer::new(options.retention, 2);
     let epoch = now();
     let mut clock = ReplayClock::new(epoch);
@@ -495,6 +514,7 @@ fn run(
     let _ = ready.send(Ok(Started {
         width: size.0,
         height: size.1,
+        frames_per_second,
         encoder: encoder.name(),
         adapter: adapter_name(&device),
         missing_audio,

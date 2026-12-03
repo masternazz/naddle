@@ -156,18 +156,19 @@ pub fn create_texture(
     texture.ok_or_else(|| CapabilityError("no texture".into()))
 }
 
-/// A BGRA texture the processor can read back.
+/// A texture the processor can read back.
 pub(crate) fn create_staging(
     device: &ID3D11Device,
     width: u32,
     height: u32,
+    format: DXGI_FORMAT,
 ) -> Result<ID3D11Texture2D, CapabilityError> {
     let description = D3D11_TEXTURE2D_DESC {
         Width: width,
         Height: height,
         MipLevels: 1,
         ArraySize: 1,
-        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Format: format,
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
             Quality: 0,
@@ -181,6 +182,19 @@ pub(crate) fn create_staging(
     // SAFETY: the description is complete and the output pointer valid.
     unsafe { device.CreateTexture2D(&description, None, Some(&mut texture))? };
     texture.ok_or_else(|| CapabilityError("no staging texture".into()))
+}
+
+/// The size of the recorded picture: `source` scaled down to `height` (never up), keeping its
+/// shape, with even sides. `None` keeps the source height.
+pub(crate) fn output_size(source: (u32, u32), height: Option<u32>) -> (u32, u32) {
+    let source = (source.0.max(2), source.1.max(2));
+    let height = height.unwrap_or(source.1).clamp(2, source.1);
+    let width = if height == source.1 {
+        source.0
+    } else {
+        (u64::from(source.0) * u64::from(height) / u64::from(source.1)) as u32
+    };
+    ((width & !1).max(2), height & !1)
 }
 
 fn input_view(
@@ -492,6 +506,15 @@ mod tests {
         // The slot that comes round again held white; a masked frame must overwrite it.
         let masked = converter.convert(None, frame * 10).unwrap();
         assert!(first_luma(&device, &masked) < 30);
+    }
+
+    #[test]
+    fn output_size_scales_down_only_and_stays_even() {
+        assert_eq!(output_size((3840, 2160), Some(1080)), (1920, 1080));
+        assert_eq!(output_size((3440, 1440), Some(720)), (1720, 720));
+        assert_eq!(output_size((1280, 720), Some(1080)), (1280, 720));
+        assert_eq!(output_size((1921, 1081), None), (1920, 1080));
+        assert_eq!(output_size((1366, 768), Some(480)), (852, 480));
     }
 
     #[test]

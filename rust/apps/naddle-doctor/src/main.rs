@@ -13,7 +13,7 @@ use std::time::Duration;
 const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor encoder
-       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--cpu | --amd | --nvidia]
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -102,6 +102,7 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
         routes: vec![AudioRoute::System, AudioRoute::Microphone],
         start_paused: false,
         force_cpu: on == "--cpu",
+        output_height: None,
         adapter_vendor: match on {
             "--amd" => Some(0x1002),
             "--nvidia" => Some(0x10de),
@@ -136,7 +137,7 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
 /// Runs the real pipeline on a generated moving picture: no capture, no audio device.
 fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bad = |text: &str| CapabilityError(text.into());
-    let (mut seconds, mut size, mut fps) = (None, (1920, 1080), 60);
+    let (mut seconds, mut size, mut fps, mut height) = (None, (1920, 1080), 60, None);
     let (mut cpu, mut vendor) = (false, None);
     let mut rest = arguments.iter();
     while let Some(&argument) = rest.next() {
@@ -149,6 +150,13 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
                     .next()
                     .and_then(|v| v.parse().ok())
                     .ok_or_else(|| bad("--fps needs a number"))?;
+            }
+            "--height" => {
+                height = Some(
+                    rest.next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or_else(|| bad("--height needs a number"))?,
+                );
             }
             "--size" => {
                 size = rest
@@ -172,6 +180,7 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         routes: Vec::new(),
         start_paused: false,
         force_cpu: cpu,
+        output_height: height,
         adapter_vendor: vendor,
         focus_privacy: None,
     })?;
@@ -190,8 +199,8 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     println!("encoder: {}", info.encoder);
     println!("adapter: {}", info.adapter);
     println!(
-        "size: {}x{} at {fps} fps for {seconds} s",
-        info.width, info.height
+        "size: {}x{} at {} fps for {seconds} s",
+        info.width, info.height, info.frames_per_second
     );
     println!(
         "frames encoded: {}, dropped: {}",
