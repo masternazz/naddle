@@ -243,8 +243,4 @@ impl SoftwareEncoder {
     pub fn format(&self) -> Result<VideoFormat, CapabilityError> {
         sequence_header(&self.transform, &self.format)
     }
-
-    pub fn request_keyframe(&self) {
-        crate::encoder::force_keyframe(&self.transform);
-    }
 }

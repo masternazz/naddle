@@ -22,7 +22,9 @@ fn a_session_is_written_as_partial_then_named_beside_the_clips() {
         files[0].contains(" session ") && files[0].ends_with(".mp4"),
         "{files:?}"
     );
-    assert_eq!(files.len(), 1);
+    // Its markers are kept beside it.
+    assert_eq!(files[1], format!("{}.json", files[0]));
+    assert_eq!(files.len(), 2);
     assert!(host.take_finished_session());
     assert!(!host.take_finished_session());
     // Nothing is left for a crash recovery to find.

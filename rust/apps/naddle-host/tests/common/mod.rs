@@ -122,7 +122,11 @@ impl CapturePort for FakeCapture {
         capture.calls.push("session stop".into());
         capture.session.take()?;
         let error = capture.session_error.take();
-        Some(Box::new(move || (90, error)))
+        Some(Box::new(move || naddle_windows::SessionEnd {
+            frames: 90,
+            markers: vec![std::time::Duration::from_secs(3)],
+            error,
+        }))
     }
 }
 

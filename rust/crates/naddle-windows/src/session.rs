@@ -22,10 +22,12 @@ const QUEUE_LIMIT_BYTES: u64 = 64 << 20;
 const HOLD: Duration = Duration::from_secs(1);
 
 /// How a session ended.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SessionEnd {
     /// Pictures in the file.
     pub frames: u64,
+    /// Marker times as offsets from the start of the file.
+    pub markers: Vec<Duration>,
     /// Why the session stopped by itself, with the file finished as far as it got. `None` for a
     /// stop that was asked for.
     pub error: Option<String>,
@@ -36,6 +38,7 @@ pub(crate) struct Shared {
     /// Length of the picture written so far, in whole seconds.
     seconds: AtomicU32,
     reason: Mutex<Option<String>>,
+    markers: Mutex<Vec<Duration>>,
     end: Mutex<Option<SessionEnd>>,
     done: Condvar,
 }
@@ -132,6 +135,11 @@ impl Session {
             drop(inbox);
             *writing.end.lock().unwrap_or_else(|p| p.into_inner()) = Some(SessionEnd {
                 frames,
+                markers: writing
+                    .markers
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone(),
                 error: writing.reason().or(error),
             });
             writing.done.notify_all();
@@ -150,7 +158,7 @@ impl Session {
         self.shared.clone()
     }
 
-    /// From the next keyframe on; before that nothing is kept.
+    /// From the first keyframe on; before that nothing is kept.
     pub fn push_video(&mut self, frame: &Arc<VideoFrame>) {
         if self.zero.is_none() {
             if !frame.keyframe {
@@ -166,6 +174,18 @@ impl Session {
             Ordering::Relaxed,
         );
         self.send(Item::Video(frame.clone()), frame.data.len());
+    }
+
+    /// Marks `at` on the replay clock.
+    pub fn push_marker(&self, at: Duration) {
+        if let Some(offset) = self.zero.and_then(|zero| at.checked_sub(zero)) {
+            let mut markers = self
+                .shared
+                .markers
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            markers.push(offset);
+        }
     }
 
     pub fn push_audio(&mut self, packet: &Arc<AudioPacket>) {
@@ -446,10 +466,18 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         recorder.start_session(&path).unwrap();
         assert!(recorder.start_session(&path).is_err(), "a second session");
-        std::thread::sleep(Duration::from_secs(4));
+        std::thread::sleep(Duration::from_secs(2));
+        recorder.add_marker().unwrap();
+        std::thread::sleep(Duration::from_secs(2));
         assert!(recorder.session_seconds().is_some());
         let end = recorder.stop_session().unwrap().wait();
         assert_eq!(end.error, None);
+        // Up to one group of pictures from before the start is in the file.
+        assert!(
+            matches!(end.markers[..], [at] if (1.8..4.5).contains(&at.as_secs_f64())),
+            "{:?}",
+            end.markers
+        );
         assert!(recorder.session_seconds().is_none());
         drop(recorder);
         let (streams, pictures, duration) = inspect(&path);
@@ -471,8 +499,8 @@ mod tests {
         assert!(thumbnail.is_ok(), "thumbnail: {thumbnail:?}");
         assert_eq!(streams, 4);
         assert_eq!(pictures as u64, end.frames);
-        assert!((60..=130).contains(&pictures), "{pictures} pictures");
-        assert!((2.0..=4.5).contains(&duration), "{duration} s");
+        assert!((115..=190).contains(&pictures), "{pictures} pictures");
+        assert!((3.8..=6.3).contains(&duration), "{duration} s");
     }
 
     #[test]

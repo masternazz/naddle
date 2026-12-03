@@ -120,17 +120,6 @@ pub(crate) fn sequence_header(
     Ok(format)
 }
 
-/// Asks for the next picture to be a keyframe, so a session file can begin at once. Drivers that
-/// ignore this simply make the session wait for the next keyframe.
-pub(crate) fn force_keyframe(transform: &IMFTransform) {
-    if let Ok(codec) = transform.cast::<ICodecAPI>() {
-        // SAFETY: a plain flag read during the call.
-        unsafe {
-            let _ = codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
-        }
-    }
-}
-
 /// Settings every encoder is asked for. Each is optional on some drivers.
 pub(crate) fn tune(transform: &IMFTransform, format: &VideoFormat) {
     let Ok(codec) = transform.cast::<ICodecAPI>() else {
@@ -308,10 +297,6 @@ impl HardwareEncoder {
     /// The format including the sequence header, which exists once output has started.
     pub fn format(&self) -> Result<VideoFormat, CapabilityError> {
         sequence_header(&self.transform, &self.format)
-    }
-
-    pub fn request_keyframe(&self) {
-        force_keyframe(&self.transform);
     }
 }
 

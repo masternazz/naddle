@@ -210,10 +210,7 @@ impl CapturePort for WindowsCapture {
 
     fn stop_session(&mut self) -> Option<SessionWait> {
         let ending = self.recorder.as_ref()?.stop_session()?;
-        Some(Box::new(move || {
-            let end = ending.wait();
-            (end.frames, end.error)
-        }))
+        Some(Box::new(move || ending.wait()))
     }
 
     fn add_marker(&mut self) -> Result<(), String> {

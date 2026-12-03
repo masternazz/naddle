@@ -7,6 +7,7 @@ use naddle_core::{
     StoreError, V3Config, decide_storage, has_profile, is_game, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
+use naddle_windows::SessionEnd;
 use std::path::{Path, PathBuf};
 
 /// Health checks run twice a second, so a failed target is retried every five seconds.
@@ -17,9 +18,8 @@ const GAME_CLOSED: &str = "The game closed. Its replay can still be saved.";
 /// Writes one frozen clip.
 pub type ClipWriter = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
-/// Waits for a stopped session's file to be finished. Returns the pictures in it, and why the
-/// session stopped by itself, if it did.
-pub type SessionWait = Box<dyn FnOnce() -> (u64, Option<String>) + Send>;
+/// Waits for a stopped session's file to be finished.
+pub type SessionWait = Box<dyn FnOnce() -> SessionEnd + Send>;
 
 /// A save that has been frozen and not yet written.
 pub struct PendingSave {
@@ -513,7 +513,14 @@ impl HostLifecycle {
         let Some(Recording { partial, finished }) = self.recording.take() else {
             return;
         };
-        let (frames, error) = self.capture.stop_session().map_or((0, None), |wait| wait());
+        let SessionEnd {
+            frames,
+            markers,
+            error,
+        } = self
+            .capture
+            .stop_session()
+            .map_or_else(SessionEnd::default, |wait| wait());
         let note = why
             .map(|text| format!("Recording finished. {text}"))
             .or(error);
@@ -528,8 +535,11 @@ impl HostLifecycle {
             self.notice = Some(format!("The recording was not named: {error}"));
             return;
         }
-        // The thumbnail is a convenience: a failure never fails the recording.
+        // Conveniences: a failure never fails the recording.
         let _ = naddle_windows::write_thumbnail(&finished);
+        if !markers.is_empty() {
+            let _ = naddle_core::write_markers(&finished, &markers);
+        }
         self.finished_sessions += 1;
         self.notice = self
             .journal

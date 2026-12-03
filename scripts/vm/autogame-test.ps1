@@ -1,4 +1,7 @@
-# Runs inside the test VM's signed-in session: V3 Auto Game and focus privacy, with a test tone.
+# Runs inside the test VM's signed-in session: Auto Game and focus privacy, the disk buffer, hotkeys
+# for a save, a marker and a session recording, per-program sound, and a session that survives the
+# recorder being killed. This script runs as voice.exe (a copy of PowerShell), whose test tone stands
+# in for a voice program.
 param([string]$Policy = 'MaskVideoKeepMic')
 $ErrorActionPreference = 'Stop'
 $base = 'C:\naddle'
@@ -13,6 +16,20 @@ Add-Type -Name U -Namespace N -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PostMessageW(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
 '@
 function Key($code, $up) { [N.U]::keybd_event($code, 0, $(if ($up) { 2 } else { 0 }), [UIntPtr]::Zero) }
+function Chord($code, $what) {
+  Write-Host ("t={0,5:N1} {1}" -f $clock.Elapsed.TotalSeconds, $what)
+  Key 0x11 $false; Key 0x10 $false; Key $code $false; Key $code $true; Key 0x10 $true; Key 0x11 $true
+}
+function Start-Recorder {
+  $info = New-Object Diagnostics.ProcessStartInfo "$base\naddle-host.exe"
+  $info.UseShellExecute = $false
+  $info.RedirectStandardOutput = $true
+  $info.RedirectStandardError = $true
+  $info.EnvironmentVariables['LOCALAPPDATA'] = $root
+  $info.EnvironmentVariables['USERPROFILE'] = $root
+  [Diagnostics.Process]::Start($info)
+}
+function Buffer-Files { @(Get-ChildItem "$root\Naddle\v3\replay" -ErrorAction SilentlyContinue).Count }
 function Show-App($process, $label) {
   Key 0x12 $false
   [N.U]::ShowWindow($process.MainWindowHandle, 9) | Out-Null
@@ -33,7 +50,9 @@ New-Item -ItemType Directory -Force "$root\Naddle\v3" | Out-Null
 $config = @{ schema_version = 1; clip_root = "$root\clips"
   defaults = @{ replay_seconds = 60; frames_per_second = 30; bitrate_bits_per_second = 8000000
     encoder = 'PreferHardware'; capture = 'AutoGame'; focus_privacy = $Policy; reserve_bytes = 1073741824
-    microphone = $true; system_audio = $true }
+    microphone = $true; system_audio = $true; buffer = 'Disk'; voice_programs = @('voice.exe') }
+  hotkeys = @(@{ keys = 'Ctrl+Shift+F9'; action = @{ SaveReplay = @{ seconds = 60 } } },
+    @{ keys = 'Ctrl+Shift+F7'; action = 'Marker' }, @{ keys = 'Ctrl+Shift+F6'; action = 'ToggleRecording' })
   profiles = @(@{ name = 'Map'; matcher = @{ FileName = 'charmap.exe' }; overrides = @{ replay_seconds = $null
       frames_per_second = $null; bitrate_bits_per_second = $null; microphone = $null; system_audio = $null } }) }
 [IO.File]::WriteAllText("$root\Naddle\v3\config.json", ($config | ConvertTo-Json -Depth 8))
@@ -57,21 +76,25 @@ $hostProcess = $null
 try {
   $clock = [Diagnostics.Stopwatch]::StartNew()
   Show-App $game game
-  $info = New-Object Diagnostics.ProcessStartInfo "$base\naddle-host.exe"
-  $info.UseShellExecute = $false
-  $info.RedirectStandardOutput = $true
-  $info.RedirectStandardError = $true
-  $info.EnvironmentVariables['LOCALAPPDATA'] = $root
-  $info.EnvironmentVariables['USERPROFILE'] = $root
-  $hostProcess = [Diagnostics.Process]::Start($info)
+  $hostProcess = Start-Recorder
   $out = $hostProcess.StandardOutput.ReadToEndAsync()
   $err = $hostProcess.StandardError.ReadToEndAsync()
-  Start-Sleep 10; Show-App $other other
+  Start-Sleep 6; Chord 0x75 'start recording'
+  Start-Sleep 4; Show-App $other other
   Start-Sleep 8; Show-App $game game
-  Start-Sleep 6
-  Write-Host ("t={0,5:N1} save hotkey" -f $clock.Elapsed.TotalSeconds)
-  Key 0x11 $false; Key 0x10 $false; Key 0x78 $false; Key 0x78 $true; Key 0x10 $true; Key 0x11 $true
-  Start-Sleep 6
+  Start-Sleep 3; Chord 0x76 'marker'
+  Start-Sleep 3; Chord 0x75 'stop recording'
+  Start-Sleep 3; Chord 0x78 'save'
+  Start-Sleep 6; Chord 0x75 'start recording, to be killed'
+  Start-Sleep 8
+  $hostProcess.Kill(); $hostProcess.WaitForExit()
+  Write-Host '--- first recorder'; Write-Host $out.Result; Write-Host $err.Result
+  Write-Host "buffer files after the kill: $(Buffer-Files)"
+  Show-App $game game
+  $hostProcess = Start-Recorder
+  $out = $hostProcess.StandardOutput.ReadToEndAsync()
+  $err = $hostProcess.StandardError.ReadToEndAsync()
+  Start-Sleep 8
   Write-Host ("t={0,5:N1} close the game" -f $clock.Elapsed.TotalSeconds)
   $game.CloseMainWindow() | Out-Null
   Start-Sleep 5
@@ -79,7 +102,8 @@ try {
   [N.U]::PostMessageW($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
   if (-not $hostProcess.WaitForExit(15000)) { Write-Host 'host did not exit' } else { Write-Host "host exit code $($hostProcess.ExitCode)" }
   Write-Host '--- host output'; Write-Host $out.Result; Write-Host $err.Result
-  Get-ChildItem "$root\clips" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "clip $($_.Name) $($_.Length) bytes" }
+  Get-ChildItem "$root\clips" -Recurse -File -Force -ErrorAction SilentlyContinue |
+    ForEach-Object { Write-Host "file $($_.FullName.Substring($root.Length)) $($_.Length) bytes" }
 } finally {
   $player.Stop()
   if ($hostProcess -and -not $hostProcess.HasExited) { $hostProcess.Kill() }

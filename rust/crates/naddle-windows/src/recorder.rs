@@ -214,13 +214,6 @@ impl Video {
         }
     }
 
-    fn request_keyframe(&self) {
-        match self {
-            Self::Graphics(parts) => parts.1.request_keyframe(),
-            Self::Processor(encoder) => encoder.request_keyframe(),
-        }
-    }
-
     fn format(&self) -> Result<VideoFormat, CapabilityError> {
         match self {
             Self::Graphics(parts) => parts.1.format(),
@@ -483,7 +476,7 @@ impl Recorder {
         }
     }
 
-    /// Starts writing everything from the next keyframe on to one fragmented MP4 at `path`,
+    /// Starts writing everything from the newest keyframe on to one fragmented MP4 at `path`,
     /// beside the replay. The file is finished when the session stops, ends by itself, or the
     /// recorder goes.
     pub fn start_session(&self, path: &Path) -> Result<(), CapabilityError> {
@@ -730,12 +723,21 @@ fn run(
                             notices.clear("session");
                             // Without the audio encoder the file has only the picture.
                             let routes: &[AudioRoute] = if audio.is_some() { &opened } else { &[] };
-                            let started =
+                            let mut started =
                                 Session::start(path, format, audio_config.clone(), routes);
+                            // Begins with the newest keyframe the replay holds, so that nothing
+                            // after the key press is missed.
+                            if let Ok((job, markers)) = replay.save_last(Duration::ZERO) {
+                                job.video.iter().for_each(|f| started.push_video(f));
+                                job.audio.iter().for_each(|p| started.push_audio(p));
+                                markers
+                                    .iter()
+                                    .for_each(|&at| started.push_marker(job.zero + at));
+                                replay.finished(job.id);
+                            }
                             *counters.session.lock().unwrap_or_else(|p| p.into_inner()) =
                                 Some(started.shared());
                             session = Some(started);
-                            encoder.request_keyframe();
                         })
                     };
                     let _ = reply.send(started);
@@ -752,6 +754,9 @@ fn run(
                         && let Some(at) = clock.map(now())
                     {
                         replay.push_marker(at);
+                        if let Some(session) = session.as_ref() {
+                            session.push_marker(at);
+                        }
                     }
                 }
                 // Only a recorder that follows focus has a policy to change.
