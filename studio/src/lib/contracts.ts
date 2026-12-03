@@ -10,7 +10,30 @@ export type Phase =
   | "StoragePaused"
   | "Faulted";
 
-export type AudioRoute = "Game" | "Microphone" | "VoiceChat" | "Music" | "System";
+/** Rust enum: "Game" or { Programs: [...] } and so on. A null device is the Windows default. */
+export type ChannelSource = "Game" | { Programs: string[] } | { Output: string | null } | { Input: string | null };
+
+/** One recorded channel, a setting. An empty list in Settings means Automatic. */
+export interface AudioChannel {
+  name: string;
+  source: ChannelSource;
+  record: boolean;
+  in_mix: boolean;
+  /** 0 to 200. */
+  volume_percent: number;
+  /** -500 to 500; edited on the Advanced tab. */
+  delay_ms: number;
+  voice: boolean;
+}
+
+/** 0 is -60 dBFS, 100 is 0 dBFS. */
+export interface ChannelStatus {
+  name: string;
+  record: boolean;
+  level_percent: number;
+}
+
+export const MAX_CHANNELS = 8;
 
 export interface HostStatus {
   phase: Phase;
@@ -19,7 +42,7 @@ export interface HostStatus {
   capture_mode: "AutoGame" | "Window" | "Display";
   active_profile: string | null;
   storage: { free_bytes: number | null; reserve_bytes: number };
-  audio_routes: AudioRoute[];
+  channels: ChannelStatus[];
   revision: number;
   detail: string | null;
   /** Chords another program already holds, as text such as `Ctrl+Shift+F8`. */
@@ -64,6 +87,8 @@ export interface Settings {
   separate_audio: boolean;
   voice_programs: string[];
   buffer: "Auto" | "Memory" | "Disk";
+  /** Empty is Automatic. */
+  channels: AudioChannel[];
 }
 
 /** The presets the Rust side recommends. */

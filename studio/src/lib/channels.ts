@@ -1,0 +1,88 @@
+// Pure helpers for the channel list: what to suggest, how it reads, and what it costs.
+import { MAX_CHANNELS } from "./contracts";
+import type { AudioChannel, AudioDevice, ChannelSource, Settings } from "./contracts";
+
+const channel = (name: string, source: ChannelSource, voice = false): AudioChannel =>
+  ({ name, source, record: true, in_mix: true, volume_percent: 100, delay_ms: 0, voice });
+
+/** Sonar's own outputs, in the order they are offered. Its "Microphone" output is not a mic. */
+const SONAR: [string, string][] = [["Gaming", "Game"], ["Chat", "Voice chat"], ["Media", "Music"], ["Aux", "Aux"]];
+
+/** Channels for the virtual mixers found among the devices; "found" names them. Nothing found gives a plain start. */
+export function suggestChannels(devices: AudioDevice[], voicePrograms: string[] = []): { found: string[]; channels: AudioChannel[] } {
+  const found: string[] = [];
+  const channels: AudioChannel[] = [];
+  const outputs = devices.filter((d) => !d.input);
+
+  const sonar = (kind: string, input: boolean) =>
+    devices.find((d) => d.input === input && d.name.startsWith(`SteelSeries Sonar - ${kind} (`));
+  const sonarOutputs = SONAR.flatMap(([kind, name]) => {
+    const device = sonar(kind, false);
+    return device ? [channel(name, { Output: device.id })] : [];
+  });
+  const sonarMic = sonar("Microphone", true);
+  if (sonarOutputs.length > 0 || sonarMic) {
+    found.push("SteelSeries Sonar");
+    channels.push(...sonarOutputs);
+    if (sonarMic) channels.push(channel("Microphone", { Input: sonarMic.id }, true));
+  }
+
+  const voicemeeter: [string, string][] = [["Voicemeeter Input (", "Voicemeeter"], ["Voicemeeter Aux Input (", "Voicemeeter Aux"], ["Voicemeeter VAIO3 Input (", "Voicemeeter VAIO3"]];
+  const meeter = voicemeeter.flatMap(([prefix, name]) => {
+    const device = outputs.find((d) => d.name.startsWith(prefix));
+    return device ? [channel(name, { Output: device.id })] : [];
+  });
+  if (meeter.length > 0) {
+    found.push("Voicemeeter");
+    channels.push(...meeter);
+  }
+
+  // Wave Link: each channel has its own output, such as "Wave Link Music (Elgato Virtual Audio)".
+  const waves = outputs.filter((d) => /^(Elgato )?Wave Link /i.test(d.name));
+  if (waves.length > 0) {
+    found.push("Wave Link");
+    channels.push(...waves.map((d) => channel(d.name.replace(/\s*\(.*\)$/, ""), { Output: d.id })));
+  }
+
+  if (found.length === 0) {
+    return { found, channels: [channel("Game", "Game"), channel("Voice chat", { Programs: voicePrograms }), channel("Microphone", { Input: null }, true)] };
+  }
+  return { found, channels: channels.slice(0, MAX_CHANNELS) };
+}
+
+/** The source in words, for under a channel's name. */
+export function describeSource(source: ChannelSource, devices: AudioDevice[]): string {
+  if (source === "Game") return "The game";
+  if ("Programs" in source) {
+    const programs = source.Programs.filter(Boolean);
+    return programs.length > 0 ? `Programs: ${programs.join(", ")}` : "No programs chosen";
+  }
+  const output = "Output" in source;
+  const id = output ? source.Output : source.Input;
+  const name = id === null ? "Windows default" : (devices.find((d) => d.id === id)?.name ?? "Device not connected");
+  return `${output ? "Sound from" : "Input"}: ${name}`;
+}
+
+/** Track 1 is the mix, then every channel in list order. With one channel there is no mix. */
+export function trackNote(channels: AudioChannel[]): string {
+  if (channels.length === 0) return "";
+  const names = channels.map((c, i) => `${i + (channels.length > 1 ? 2 : 1)} ${c.name}`);
+  return `Tracks in the clip: ${channels.length > 1 ? "1 Mix, " : ""}${names.join(", ")}.`;
+}
+
+/** Size of a full replay in MB: video plus 192 kbit/s per audio track. Mirrors naddle-core. */
+export function estimateMb(settings: Settings): number {
+  let tracks: number;
+  if (settings.channels.length > 0) {
+    // One track per recorded channel, plus the mix when there are several.
+    const recorded = settings.channels.filter((c) => c.record).length;
+    tracks = recorded > 1 ? recorded + 1 : recorded;
+  } else {
+    // Separate audio splits what plays into game and voice chat; several sources also get a mix.
+    const played = settings.system_audio ? (settings.separate_audio ? 2 : 1) : 0;
+    const sources = played + Number(settings.microphone);
+    tracks = sources > 1 ? sources + 1 : sources;
+  }
+  const bitsPerSecond = settings.bitrate_bits_per_second + tracks * 192_000;
+  return Math.round((bitsPerSecond * settings.replay_seconds) / 8 / 1_000_000);
+}

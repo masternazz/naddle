@@ -1,5 +1,5 @@
 // Sample data for running the page in an ordinary browser. Never used in the desktop app.
-import type { Clip, Config, Phase } from "./contracts";
+import type { ChannelStatus, Clip, Config, Phase } from "./contracts";
 import type { Api } from "./host";
 
 export function demoApi(): Api {
@@ -26,6 +26,7 @@ export function demoApi(): Api {
       separate_audio: true,
       voice_programs: ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe", "Vesktop.exe", "ts3client_win64.exe", "TeamSpeak.exe", "mumble.exe"],
       buffer: "Auto",
+      channels: [],
     },
     profiles: [],
     hotkeys: [
@@ -49,7 +50,19 @@ export function demoApi(): Api {
   const change = (path: string, edit: Partial<Clip>) => {
     clips = clips.map((clip) => (clip.path === path ? { ...clip, ...edit } : clip));
   };
+  // Automatic is game, voice chat and microphone. Levels wobble so the bars can be seen moving.
+  const channelStatus = (): ChannelStatus[] => {
+    const names = config.defaults.channels.length > 0
+      ? config.defaults.channels.map(({ name, record }) => ({ name, record }))
+      : ["Game", "Voice chat", "Microphone"].map((name) => ({ name, record: true }));
+    return names.map(({ name, record }, index) => ({
+      name,
+      record,
+      level_percent: record ? Math.round(55 + 30 * Math.sin(Date.now() / (400 + index * 170))) : 0,
+    }));
+  };
   return {
+    channelLevels: async () => channelStatus(),
     status: async () => ({
       replaySeconds: config.defaults.replay_seconds,
       hotkeys: config.hotkeys,
@@ -60,7 +73,7 @@ export function demoApi(): Api {
         capture_mode: "AutoGame",
         active_profile: null,
         storage: { free_bytes: 212 * 1024 ** 3, reserve_bytes: config.defaults.reserve_bytes },
-        audio_routes: ["System", "Microphone"],
+        channels: channelStatus(),
         revision: 0,
         detail: null,
         unavailable_hotkeys: [],
@@ -84,8 +97,13 @@ export function demoApi(): Api {
     },
     displays: async () => [{ id: "display:\\\\.\\DISPLAY1", width: 2560, height: 1440, primary: true }],
     audioDevices: async () => [
-      { id: "demo-mic", name: "Demo microphone", input: true, default: true },
-      { id: "demo-speakers", name: "Demo speakers", input: false, default: true },
+      ...["Gaming", "Chat", "Media", "Aux", "Microphone"].map((kind, index) => ({
+        id: `sonar-out-${index}`, name: `SteelSeries Sonar - ${kind} (SteelSeries Sonar Virtual Audio Device)`, input: false, default: false,
+      })),
+      { id: "sonar-in", name: "SteelSeries Sonar - Microphone (SteelSeries Sonar Virtual Audio Device)", input: true, default: false },
+      { id: "focusrite-out", name: "Speakers (Focusrite USB Audio)", input: false, default: true },
+      { id: "focusrite-in", name: "Analogue 1 + 2 (Focusrite USB Audio)", input: true, default: true },
+      { id: "cable", name: "CABLE Input (VB-Audio Virtual Cable)", input: false, default: false },
     ],
     clipMarkers: async (path) => (path.endsWith("clip-0.mp4") ? [12, 47] : []),
     recommendedQuality: async () => "High",

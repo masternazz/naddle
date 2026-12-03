@@ -147,3 +147,27 @@ dd { text-align: right; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tabs button { border-color: transparent; border-bottom-color: transparent; border-radius: var(--radius) var(--radius) 0 0; background: transparent; color: var(--muted); }
+.tabs button[aria-selected="true"] { color: var(--text); background: var(--surface-1); border-color: var(--line); border-bottom-color: var(--surface-1); margin-bottom: -1px; }
+.channel { display: grid; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.channel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.mixer { display: grid; border-top: 1px solid var(--line); padding-top: 16px; }
+.mixer h2 { margin-bottom: 4px; }
+.mix-row { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr) auto; gap: 8px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mix-row:last-of-type { border-bottom: 0; }
+.mix-name { display: grid; min-width: 0; }
+.mix-name span { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+.mix-levels { display: grid; gap: 6px; min-width: 0; }
+.level { height: 6px; background: var(--surface-0); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.level div { height: 100%; background: var(--ready); }
+.mix-volume { display: grid; grid-template-columns: minmax(0, 1fr) 4ch; align-items: center; gap: 10px; min-height: 44px; }
+.mix-volume input { width: 100%; }
+.mix-volume span { font-family: "IBM Plex Mono", monospace; font-size: 0.85rem; text-align: right; }
+.mix-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+.mix-toggles button { min-width: 96px; }
+@media (max-width: 640px) {
+  .mix-row { grid-template-columns: minmax(0, 1fr); }
+}

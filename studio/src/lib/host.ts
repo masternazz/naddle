@@ -1,10 +1,12 @@
 // The only way the page reaches the computer: named commands handled by the Rust side.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AudioDevice, Clip, Config, Display, QualityPreset, Snapshot, V2State } from "./contracts";
+import type { AudioDevice, ChannelStatus, Clip, Config, Display, QualityPreset, Snapshot, V2State } from "./contracts";
 import { demoApi } from "./demo";
 
 export interface Api {
   status(): Promise<Snapshot>;
+  /** Light: only asks the Host for its channel levels. */
+  channelLevels(): Promise<ChannelStatus[]>;
   startRecorder(): Promise<void>;
   saveReplay(seconds: number): Promise<void>;
   setPaused(paused: boolean): Promise<void>;
@@ -32,6 +34,7 @@ export interface Api {
 
 const tauriApi: Api = {
   status: () => invoke("get_status"),
+  channelLevels: () => invoke("channel_levels"),
   startRecorder: () => invoke("start_recorder"),
   saveReplay: (seconds) => invoke("save_replay", { seconds }),
   setPaused: (paused) => invoke("set_paused", { paused }),
