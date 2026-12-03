@@ -1,6 +1,6 @@
 //! The rolling replay window. Saving takes shared references, so capture never waits.
 
-use crate::AudioRoute;
+use crate::Track;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,9 +15,14 @@ pub struct VideoFrame {
     pub data: Vec<u8>,
 }
 
+/// One compressed audio packet, timed so that decoding puts its sound at the right place on the
+/// replay clock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioPacket {
-    pub route: AudioRoute,
+    pub track: Track,
+    /// False while the packet carries only gap-filling silence, so a route that never delivered
+    /// anything in a clip gets no track.
+    pub live: bool,
     pub start: Duration,
     pub duration: Duration,
     pub data: Vec<u8>,
@@ -105,12 +110,8 @@ impl ReplayBuffer {
             .retain(|packet| packet.start + packet.duration > oldest);
     }
 
-    /// Capture-clock stamps jitter by a fraction of a buffer, so a packet never starts before the
-    /// previous one on its route ends. Real gaps are preserved.
-    pub fn push_audio(&mut self, mut packet: AudioPacket) {
-        if let Some(previous) = self.audio.iter().rev().find(|p| p.route == packet.route) {
-            packet.start = packet.start.max(previous.start + previous.duration);
-        }
+    /// Packets arrive in time order per track, already contiguous (see `Assembler`).
+    pub fn push_audio(&mut self, packet: AudioPacket) {
         self.audio.push_back(Arc::new(packet));
     }
 
@@ -147,44 +148,4 @@ impl ReplayBuffer {
     pub fn finished(&mut self, job: u64) {
         self.jobs.remove(&job);
     }
-}
-
-/// One route's packets on a timeline starting at `zero`, with every gap filled with silence.
-/// Encoders join packets end to end, so an unfilled gap would shift later sound earlier.
-/// `bytes_per_second` and `block` describe the PCM format.
-pub fn continuous_audio(
-    packets: &[Arc<AudioPacket>],
-    route: AudioRoute,
-    zero: Duration,
-    bytes_per_second: u32,
-    block: usize,
-) -> Vec<u8> {
-    let mut pcm = Vec::new();
-    for packet in packets.iter().filter(|packet| packet.route == route) {
-        let offset = packet.start.saturating_sub(zero).as_nanos();
-        let wanted =
-            (offset * u128::from(bytes_per_second) / 1_000_000_000) as usize / block * block;
-        // Rounding leaves at most one block of difference between contiguous packets.
-        if wanted > pcm.len() + block {
-            pcm.resize(wanted, 0);
-        }
-        pcm.extend_from_slice(&packet.data);
-    }
-    pcm
-}
-
-/// Adds 16-bit tracks into one, clamping instead of wrapping when loud sounds overlap.
-pub fn mix_pcm(tracks: &[Vec<u8>]) -> Vec<u8> {
-    let length = tracks.iter().map(Vec::len).max().unwrap_or(0) / 2 * 2;
-    let mut mixed = Vec::with_capacity(length);
-    for at in (0..length).step_by(2) {
-        let sum: i32 = tracks
-            .iter()
-            .filter_map(|track| track.get(at..at + 2))
-            .map(|pair| i32::from(i16::from_le_bytes([pair[0], pair[1]])))
-            .sum();
-        let sample = sum.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
-        mixed.extend_from_slice(&sample.to_le_bytes());
-    }
-    mixed
 }

@@ -2,6 +2,7 @@
 
 use crate::CapabilityError;
 use crate::mp4::{BLOCK_BYTES, CHANNELS, SAMPLE_RATE};
+use crate::wait::Wake;
 use naddle_core::AudioRoute;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +44,12 @@ impl AudioStream {
             let mut lost = false;
             let mut checked = Instant::now();
             while !stopping.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(10));
+                // Woken by the device when it has data. The timeout covers a loopback that
+                // plays nothing, Windows before 1703 (which signals no event for loopback), and
+                // the stop flag; the one-second device buffer holds everything meanwhile.
+                capture
+                    .event
+                    .wait(Duration::from_millis(if capture.events { 30 } else { 10 }));
                 if !lost {
                     lost = drain(&capture.capture, route, &sink).is_err();
                 }
@@ -72,6 +78,50 @@ impl AudioStream {
     }
 }
 
+impl AudioStream {
+    /// A generated tone in place of a device, for `naddle-doctor bench`. It delivers in real time
+    /// like a device does, and never plays.
+    pub fn synthetic(route: AudioRoute, sink: Sender<AudioChunk>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let thread = std::thread::spawn(move || {
+            let begin = crate::recorder::now();
+            let hertz = if route == AudioRoute::Microphone {
+                660.0
+            } else {
+                440.0
+            };
+            let mut done = 0u64;
+            while !stopping.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(10));
+                let due = (crate::recorder::now() - begin).as_nanos() as u64
+                    * u64::from(SAMPLE_RATE)
+                    / 1_000_000_000;
+                let data = (done..due)
+                    .flat_map(|n| {
+                        let phase = n as f32 * hertz * std::f32::consts::TAU / SAMPLE_RATE as f32;
+                        let sample = (phase.sin() * 6_000.0) as i16;
+                        [sample, sample]
+                    })
+                    .flat_map(i16::to_le_bytes)
+                    .collect();
+                let captured_at =
+                    begin + Duration::from_nanos(done * 1_000_000_000 / u64::from(SAMPLE_RATE));
+                done = due;
+                let _ = sink.send(AudioChunk {
+                    route,
+                    captured_at,
+                    data,
+                });
+            }
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
 impl Drop for AudioStream {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -85,6 +135,9 @@ struct Open {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     device: String,
+    event: Wake,
+    /// Whether the device was asked to signal `event` when data is ready.
+    events: bool,
 }
 
 impl Open {
@@ -140,24 +193,43 @@ fn open(route: AudioRoute) -> Result<Open, CapabilityError> {
     crate::com::initialise()?;
     let device = default_device(route)?;
     let id = device_id(&device)?;
-    // SAFETY: standard shared-mode capture set-up; `format` outlives the call.
+    let event = Wake::new()?;
+    // SAFETY: standard shared-mode capture set-up; `format` and the event outlive the calls.
     unsafe {
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
-        // A one-second buffer, in 100 ns units.
-        client.Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            flags,
-            10_000_000,
-            0,
-            &format,
-            None,
-        )?;
+        // A one-second buffer, in 100 ns units. A client whose set-up failed cannot be reused,
+        // so a device that refuses events gets a fresh one that is polled.
+        let start = |events: bool| -> windows::core::Result<IAudioClient> {
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            let wanted = if events {
+                flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+            } else {
+                flags
+            };
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                wanted,
+                10_000_000,
+                0,
+                &format,
+                None,
+            )?;
+            if events {
+                client.SetEventHandle(event.handle())?;
+            }
+            Ok(client)
+        };
+        let (client, events) = match start(true) {
+            Ok(client) => (client, true),
+            Err(_) => (start(false)?, false),
+        };
         let capture: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
         Ok(Open {
             client,
             capture,
             device: id,
+            event,
+            events,
         })
     }
 }

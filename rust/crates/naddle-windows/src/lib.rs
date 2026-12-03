@@ -1,5 +1,6 @@
 //! Windows APIs behind the interfaces the Host uses.
 
+mod aac;
 pub mod audio;
 mod capability;
 pub mod capture;

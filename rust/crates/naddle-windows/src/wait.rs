@@ -2,10 +2,10 @@
 //! millisecond.
 
 use std::time::Duration;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
     CREATE_EVENT, CreateEventExW, CreateWaitableTimerExW, INFINITE, SetEvent, SetWaitableTimer,
-    WaitForMultipleObjects,
+    WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::PCWSTR;
 
@@ -25,6 +25,17 @@ impl Wake {
     pub fn new() -> windows::core::Result<Self> {
         // SAFETY: an unnamed auto-reset event with default security.
         unsafe { CreateEventExW(None, PCWSTR::null(), CREATE_EVENT(0), EVENT_ALL_ACCESS).map(Self) }
+    }
+
+    /// For APIs that signal an event of their own accord.
+    pub fn handle(&self) -> HANDLE {
+        self.0
+    }
+
+    /// Waits for the event or the timeout; true if it was set.
+    pub fn wait(&self, timeout: Duration) -> bool {
+        // SAFETY: the handle lives as long as `self`.
+        unsafe { WaitForSingleObject(self.0, timeout.as_millis() as u32) == WAIT_OBJECT_0 }
     }
 
     pub fn set(&self) {

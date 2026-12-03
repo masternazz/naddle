@@ -1,9 +1,10 @@
-//! Writes a frozen clip to MP4. Video is stored as already encoded; audio is encoded to AAC.
+//! Writes a frozen clip to MP4. Video and audio are both stored as already encoded.
 
 use crate::CapabilityError;
+use crate::aac::aac_type;
 use crate::encoder::{VideoFormat, ticks, video_type};
 use crate::media_foundation::MediaFoundation;
-use naddle_core::{AudioRoute, ClipJob, continuous_audio, mix_pcm};
+use naddle_core::{AudioRoute, ClipJob, Track};
 use std::path::Path;
 use std::time::Duration;
 use windows::Win32::Media::MediaFoundation::*;
@@ -13,37 +14,6 @@ pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: u32 = 2;
 /// 16-bit samples.
 pub const BLOCK_BYTES: u32 = CHANNELS * 2;
-const PCM_BYTES_PER_SECOND: u32 = SAMPLE_RATE * BLOCK_BYTES;
-const AAC_BYTES_PER_SECOND: u32 = 24_000;
-/// Audio is handed to the writer in tenths of a second.
-const CHUNK_BYTES: usize = (PCM_BYTES_PER_SECOND / 10) as usize;
-
-fn audio_type(aac: bool) -> Result<IMFMediaType, CapabilityError> {
-    // SAFETY: a new media type, filled with plain attribute values.
-    unsafe {
-        let kind = MFCreateMediaType()?;
-        kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-        let subtype = if aac {
-            MFAudioFormat_AAC
-        } else {
-            MFAudioFormat_PCM
-        };
-        kind.SetGUID(&MF_MT_SUBTYPE, &subtype)?;
-        kind.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-        kind.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, SAMPLE_RATE)?;
-        kind.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, CHANNELS)?;
-        let bytes = if aac {
-            AAC_BYTES_PER_SECOND
-        } else {
-            PCM_BYTES_PER_SECOND
-        };
-        kind.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes)?;
-        if !aac {
-            kind.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, BLOCK_BYTES)?;
-        }
-        Ok(kind)
-    }
-}
 
 fn sample(data: &[u8], time: Duration, duration: Duration) -> Result<IMFSample, CapabilityError> {
     // SAFETY: the buffer is created with room for `data` and written only while locked.
@@ -63,10 +33,13 @@ fn sample(data: &[u8], time: Duration, duration: Duration) -> Result<IMFSample, 
 }
 
 /// Writes `job` to `path`, whatever its extension. With several audio routes the first track is
-/// their mix, which is the one ordinary players use; each route follows on its own track.
+/// their mix, which is the one ordinary players use; each route follows on its own track. A route
+/// that delivered no sound in the clip has no track. `audio_config` is the AAC encoder's
+/// description of its packets.
 pub fn write_mp4(
     path: &Path,
     format: &VideoFormat,
+    audio_config: &[u8],
     job: &ClipJob,
     routes: &[AudioRoute],
 ) -> Result<(), CapabilityError> {
@@ -74,31 +47,18 @@ pub fn write_mp4(
     let end = job.video.last().map_or(Duration::ZERO, |f| {
         (f.start + f.duration).saturating_sub(job.zero)
     });
-    let end_bytes = (end.as_nanos() * u128::from(PCM_BYTES_PER_SECOND) / 1_000_000_000) as usize
-        / BLOCK_BYTES as usize
-        * BLOCK_BYTES as usize;
-    let mut tracks: Vec<Vec<u8>> = routes
+    let mut tracks: Vec<Track> = routes
         .iter()
-        .map(|&route| {
-            continuous_audio(
-                &job.audio,
-                route,
-                job.zero,
-                PCM_BYTES_PER_SECOND,
-                BLOCK_BYTES as usize,
-            )
-        })
-        .filter(|pcm| !pcm.is_empty())
-        // Every track must reach the end of the picture. The writer waits for a lagging stream,
-        // and Windows delivers nothing while the computer is silent.
-        .map(|mut pcm| {
-            pcm.resize(end_bytes, 0);
-            pcm
-        })
+        .map(|&route| Track::Route(route))
+        .filter(|&track| job.audio.iter().any(|p| p.track == track && p.live))
         .collect();
     if tracks.len() > 1 {
-        tracks.insert(0, mix_pcm(&tracks));
+        tracks.insert(0, Track::Mix);
     }
+    let packets: Vec<Vec<_>> = tracks
+        .iter()
+        .map(|&track| job.audio.iter().filter(|p| p.track == track).collect())
+        .collect();
     // SAFETY: the writer is configured before BeginWriting and used only on this thread.
     unsafe {
         let mut attributes = None;
@@ -114,8 +74,10 @@ pub fn write_mp4(
         writer.SetInputMediaType(video_stream, &video, None)?;
         let mut audio_streams = Vec::new();
         for _ in &tracks {
-            let stream = writer.AddStream(&audio_type(true)?)?;
-            writer.SetInputMediaType(stream, &audio_type(false)?, None)?;
+            // The input is the output type, so the writer copies packets without encoding.
+            let kind = aac_type(Some(audio_config))?;
+            let stream = writer.AddStream(&kind)?;
+            writer.SetInputMediaType(stream, &kind, None)?;
             audio_streams.push(stream);
         }
         writer.BeginWriting()?;
@@ -123,21 +85,19 @@ pub fn write_mp4(
         let mut written = vec![0usize; tracks.len()];
         // Interleaved by time, so the writer never has to hold a whole stream back.
         let mut write_audio_until = |limit: Duration| -> Result<(), CapabilityError> {
-            for (index, pcm) in tracks.iter().enumerate() {
-                while written[index] < pcm.len() {
-                    let offset = written[index];
-                    let time = Duration::from_nanos(
-                        offset as u64 * 1_000_000_000 / u64::from(PCM_BYTES_PER_SECOND),
-                    );
+            for (index, track) in packets.iter().enumerate() {
+                while let Some(packet) = track.get(written[index]) {
+                    let Some(time) = packet.start.checked_sub(job.zero) else {
+                        written[index] += 1;
+                        continue;
+                    };
                     if time >= limit {
                         break;
                     }
-                    let chunk = &pcm[offset..pcm.len().min(offset + CHUNK_BYTES)];
-                    let length = Duration::from_nanos(
-                        chunk.len() as u64 * 1_000_000_000 / u64::from(PCM_BYTES_PER_SECOND),
-                    );
-                    writer.WriteSample(audio_streams[index], &sample(chunk, time, length)?)?;
-                    written[index] += chunk.len();
+                    let sample = sample(&packet.data, time, packet.duration)?;
+                    sample.SetUINT32(&MFSampleExtension_CleanPoint, 1)?;
+                    writer.WriteSample(audio_streams[index], &sample)?;
+                    written[index] += 1;
                 }
             }
             Ok(())
@@ -159,6 +119,7 @@ pub fn write_mp4(
 #[cfg(test)]
 mod tests {
     use super::write_mp4;
+    use crate::aac::{AudioPipeline, pcm_type};
     use crate::encoder::VideoFormat;
     use crate::media_foundation::MediaFoundation;
     use crate::software::SoftwareEncoder;
@@ -168,6 +129,8 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use windows::Win32::Media::MediaFoundation::*;
+    use windows::core::HSTRING;
 
     const FRAME: Duration = Duration::from_micros(33_333);
 
@@ -204,6 +167,35 @@ mod tests {
         Some((encoder.format().unwrap(), frames))
     }
 
+    /// Feeds each route's samples through the real audio pipeline in 10 ms pieces, as a device
+    /// would deliver them, and returns the compressed packets and the stream description.
+    fn compress(routes: &[(AudioRoute, Vec<i16>)]) -> Option<(Vec<Arc<AudioPacket>>, Vec<u8>)> {
+        let mut pipeline =
+            AudioPipeline::new(&routes.iter().map(|(r, _)| *r).collect::<Vec<_>>()).ok()?;
+        let seconds = routes
+            .iter()
+            .map(|(_, pcm)| pcm.len() / 96_000)
+            .max()
+            .unwrap_or(0);
+        let mut packets = Vec::new();
+        for piece in 0..seconds * 100 {
+            let start = Duration::from_millis(piece as u64 * 10);
+            for (route, pcm) in routes {
+                if let Some(part) = pcm.get(piece * 960..(piece + 1) * 960) {
+                    pipeline.push(*route, start, part);
+                }
+            }
+            packets.extend(pipeline.advance(start + Duration::from_millis(30)).unwrap());
+        }
+        packets.extend(
+            pipeline
+                .advance(Duration::from_secs(seconds as u64 + 1))
+                .unwrap(),
+        );
+        let config = pipeline.user_data.clone();
+        Some((packets.into_iter().map(Arc::new).collect(), config))
+    }
+
     #[test]
     fn a_sound_track_that_stops_early_does_not_stall_the_writer() {
         let (done, finished) = mpsc::channel();
@@ -215,16 +207,15 @@ mod tests {
                 return;
             };
             // The computer was silent after the first second; the microphone was not.
-            let packet = |route, index: u64| {
-                Arc::new(AudioPacket {
-                    route,
-                    start: Duration::from_millis(10 * index),
-                    duration: Duration::from_millis(10),
-                    data: vec![0; 1_920],
-                })
+            let tone = |seconds: usize| vec![3_000i16; seconds * 96_000];
+            let routes = [
+                (AudioRoute::System, tone(1)),
+                (AudioRoute::Microphone, tone(19)),
+            ];
+            let Some((audio, config)) = compress(&routes) else {
+                let _ = done.send(Ok(()));
+                return;
             };
-            let mut audio: Vec<_> = (0..100).map(|i| packet(AudioRoute::System, i)).collect();
-            audio.extend((0..2_000).map(|i| packet(AudioRoute::Microphone, i)));
             let job = ClipJob {
                 id: 0,
                 zero: Duration::ZERO,
@@ -234,14 +225,139 @@ mod tests {
             let path =
                 std::env::temp_dir().join(format!("naddle-v3-stall-{}.mp4", std::process::id()));
             let _ = std::fs::remove_file(&path);
-            let routes = [AudioRoute::System, AudioRoute::Microphone];
-            let result = write_mp4(&path, &format, &job, &routes);
+            let result = write_mp4(&path, &format, &config, &job, &[routes[0].0, routes[1].0]);
+            // SAFETY: a reader on this thread; the type outputs are valid locals.
+            let streams = unsafe {
+                let reader =
+                    MFCreateSourceReaderFromURL(&HSTRING::from(path.as_path()), None).unwrap();
+                (0..)
+                    .take_while(|&i| reader.GetNativeMediaType(i, 0).is_ok())
+                    .count()
+            };
             let _ = std::fs::remove_file(&path);
-            let _ = done.send(result.map_err(|error| error.to_string()));
+            // Picture, the mix first, then the two routes.
+            let _ = done.send(result.map_err(|error| error.to_string()).and_then(|()| {
+                if streams == 4 {
+                    Ok(())
+                } else {
+                    Err(format!("{streams} streams"))
+                }
+            }));
         });
         let result = finished
             .recv_timeout(Duration::from_secs(40))
             .expect("writing the clip stalled");
         assert_eq!(result, Ok(()));
+    }
+
+    /// Decodes the first audio track of `path` and returns the centre of its energy in seconds.
+    fn energy_centre(path: &std::path::Path) -> f64 {
+        let audio = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+        let (mut weighted, mut total) = (0f64, 0f64);
+        // SAFETY: the reader lives on this thread; every output pointer is a valid local, and
+        // each locked buffer is valid for its length until Unlock.
+        unsafe {
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).unwrap();
+            reader
+                .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)
+                .unwrap();
+            reader.SetStreamSelection(audio, true).unwrap();
+            reader
+                .SetCurrentMediaType(audio, None, &pcm_type().unwrap())
+                .unwrap();
+            loop {
+                let mut flags = 0;
+                let mut time = 0i64;
+                let mut sample = None;
+                reader
+                    .ReadSample(
+                        audio,
+                        0,
+                        None,
+                        Some(&mut flags),
+                        Some(&mut time),
+                        Some(&mut sample),
+                    )
+                    .unwrap();
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    break;
+                }
+                let Some(sample) = sample else { continue };
+                let buffer = sample.ConvertToContiguousBuffer().unwrap();
+                let (mut start, mut length) = (std::ptr::null_mut(), 0);
+                buffer.Lock(&mut start, None, Some(&mut length)).unwrap();
+                let bytes = std::slice::from_raw_parts(start, length as usize);
+                for (n, pair) in bytes.chunks_exact(4).enumerate() {
+                    let value = f64::from(i16::from_le_bytes([pair[0], pair[1]]));
+                    let at = time as f64 / 1e7 + n as f64 / 48_000.0;
+                    weighted += value * value * at;
+                    total += value * value;
+                }
+                buffer.Unlock().unwrap();
+            }
+        }
+        weighted / total
+    }
+
+    #[test]
+    fn a_click_in_a_saved_clip_lines_up_with_the_picture() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _media = MediaFoundation::start().unwrap();
+            let Some((format, video)) = video() else {
+                let _ = done.send(None);
+                return;
+            };
+            // A 10 ms burst of 1 kHz at 5.5 s on the replay clock, in 10 s of silence.
+            let mut pcm = vec![0i16; 10 * 96_000];
+            for n in 0..480 {
+                let wave = (n as f32 * std::f32::consts::TAU / 48.0).sin();
+                let at = (5 * 48_000 + 24_000 + n) * 2;
+                pcm[at] = (wave * 20_000.0) as i16;
+                pcm[at + 1] = pcm[at];
+            }
+            let Some((audio, config)) = compress(&[(AudioRoute::Microphone, pcm)]) else {
+                let _ = done.send(None);
+                return;
+            };
+            // The clip begins at the keyframe at or after 2 s (the encoder's own spacing decides which), so the file's zero is not the
+            // replay clock's.
+            let first = video
+                .iter()
+                .position(|f| f.keyframe && f.start >= Duration::from_secs(2))
+                .unwrap();
+            let zero = video[first].start;
+            let video: Vec<_> = video[first..]
+                .iter()
+                .filter(|f| f.start < Duration::from_secs(10))
+                .cloned()
+                .collect();
+            let audio = audio.into_iter().filter(|p| p.start >= zero).collect();
+            let job = ClipJob {
+                id: 0,
+                zero,
+                video,
+                audio,
+            };
+            let path =
+                std::env::temp_dir().join(format!("naddle-v3-click-{}.mp4", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            write_mp4(&path, &format, &config, &job, &[AudioRoute::Microphone]).unwrap();
+            let centre = energy_centre(&path);
+            let _ = std::fs::remove_file(&path);
+            // The burst is centred 5 ms after its start.
+            let expected = 5.5 + 0.005 - zero.as_secs_f64();
+            let _ = done.send(Some((centre, expected)));
+        });
+        let Some((centre, expected)) = finished
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the click test stalled")
+        else {
+            // No Direct3D device, H.264 or AAC encoder on this machine.
+            return;
+        };
+        let off = (centre - expected) * 1000.0;
+        eprintln!("click is {off:.2} ms from where the picture says");
+        assert!(off.abs() <= 20.0, "audio is {off:.1} ms off the picture");
     }
 }

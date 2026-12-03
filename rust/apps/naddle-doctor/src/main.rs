@@ -13,7 +13,7 @@ use std::time::Duration;
 const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor encoder
-       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--cpu | --amd | --nvidia]
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -103,6 +103,7 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
         start_paused: false,
         force_cpu: on == "--cpu",
         output_height: None,
+        synthetic_audio: false,
         adapter_vendor: match on {
             "--amd" => Some(0x1002),
             "--nvidia" => Some(0x10de),
@@ -134,15 +135,16 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
     Ok(())
 }
 
-/// Runs the real pipeline on a generated moving picture: no capture, no audio device.
+/// Runs the real pipeline on a generated moving picture and tones: no capture, no audio device.
 fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bad = |text: &str| CapabilityError(text.into());
     let (mut seconds, mut size, mut fps, mut height) = (None, (1920, 1080), 60, None);
-    let (mut cpu, mut vendor) = (false, None);
+    let (mut cpu, mut vendor, mut audio) = (false, None, true);
     let mut rest = arguments.iter();
     while let Some(&argument) = rest.next() {
         match argument {
             "--cpu" => cpu = true,
+            "--no-audio" => audio = false,
             "--amd" => vendor = Some(0x1002),
             "--nvidia" => vendor = Some(0x10de),
             "--fps" => {
@@ -177,7 +179,13 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         frames_per_second: fps,
         bits_per_second: 20_000_000,
         retention: Duration::from_secs(seconds),
-        routes: Vec::new(),
+        // Generated tones, never played: two routes, so memory includes audio.
+        routes: if audio {
+            vec![AudioRoute::System, AudioRoute::Microphone]
+        } else {
+            Vec::new()
+        },
+        synthetic_audio: true,
         start_paused: false,
         force_cpu: cpu,
         output_height: height,

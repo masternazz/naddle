@@ -1,6 +1,7 @@
 //! The replay pipeline: one thread owns capture and the encoder, and keeps the rolling buffer.
 
 use crate::CapabilityError;
+use crate::aac::AudioPipeline;
 use crate::audio::{AudioChunk, AudioStream};
 use crate::encoder::{EncodedFrame, H264Encoder, VideoFormat};
 use crate::foreground::is_foreground;
@@ -11,8 +12,7 @@ use crate::software::SoftwareEncoder;
 use crate::video::{Converter, adapter_name, create_device_on, create_texture, gpus, output_size};
 use crate::wait::{Timer, Wake};
 use naddle_core::{
-    AudioPacket, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
-    VideoFrame,
+    AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock, VideoFrame,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -35,6 +35,8 @@ pub struct RecorderOptions {
     pub retention: Duration,
     /// `System` records the default output, `Microphone` the default microphone.
     pub routes: Vec<AudioRoute>,
+    /// Generate a tone for each route instead of opening a device. For `naddle-doctor bench`.
+    pub synthetic_audio: bool,
     /// Record on this maker's graphics card (a PCI vendor number) instead of the default one.
     pub adapter_vendor: Option<u32>,
     /// Encode on the processor even where a graphics encoder exists.
@@ -77,6 +79,8 @@ struct Counters {
 
 struct Frozen {
     format: VideoFormat,
+    /// How the audio packets are described to the file.
+    audio_config: Vec<u8>,
     job: ClipJob,
 }
 
@@ -315,7 +319,7 @@ pub struct Recorder {
 }
 
 /// The performance counter, which stamps both captured frames and audio.
-fn now() -> Duration {
+pub(crate) fn now() -> Duration {
     let mut counter = 0;
     let mut frequency = 0;
     // SAFETY: both outputs are valid; these calls cannot fail on supported Windows.
@@ -449,7 +453,13 @@ pub struct Clip {
 
 impl Clip {
     pub fn write(self, path: &Path) -> Result<(), CapabilityError> {
-        write_mp4(path, &self.frozen.format, &self.frozen.job, &self.routes)
+        write_mp4(
+            path,
+            &self.frozen.format,
+            &self.frozen.audio_config,
+            &self.frozen.job,
+            &self.routes,
+        )
     }
 }
 
@@ -490,13 +500,35 @@ fn run(
     let timer = Timer::new()?;
     let (sink, sound) = mpsc::channel::<AudioChunk>();
     let mut streams = Vec::new();
+    let mut opened = Vec::new();
     let mut missing_audio = Vec::new();
     for &route in &options.routes {
+        if options.synthetic_audio {
+            streams.push(AudioStream::synthetic(route, sink.clone()));
+            opened.push(route);
+            continue;
+        }
         match AudioStream::start(route, sink.clone()) {
-            Ok(stream) => streams.push(stream),
+            Ok(stream) => {
+                streams.push(stream);
+                opened.push(route);
+            }
             Err(error) => missing_audio.push(format!("{route:?}: {error}")),
         }
     }
+    // Only the routes that opened are compressed. Without an AAC encoder there is no audio.
+    let mut audio = if streams.is_empty() {
+        None
+    } else {
+        match AudioPipeline::new(&opened) {
+            Ok(pipeline) => Some(pipeline),
+            Err(error) => {
+                missing_audio.push(format!("AAC encoder: {error}"));
+                streams.clear();
+                None
+            }
+        }
+    };
 
     let interval = Duration::from_secs(1) / frames_per_second;
     let mut replay = ReplayBuffer::new(options.retention, 2);
@@ -539,7 +571,14 @@ fn run(
                         let job = replay
                             .save_last(window)
                             .map_err(|error| format!("nothing to save: {error:?}"))?;
-                        Ok(Frozen { format, job })
+                        Ok(Frozen {
+                            format,
+                            audio_config: audio
+                                .as_ref()
+                                .map(|a| a.user_data.clone())
+                                .unwrap_or_default(),
+                            job,
+                        })
                     });
                     let _ = reply.send(frozen);
                 }
@@ -649,13 +688,26 @@ fn run(
             ) else {
                 continue;
             };
-            if end - start == duration {
-                replay.push_audio(AudioPacket {
-                    route: chunk.route,
-                    start,
-                    duration,
-                    data: chunk.data,
-                });
+            if end - start == duration
+                && let Some(audio) = audio.as_mut()
+            {
+                let pcm: Vec<i16> = chunk
+                    .data
+                    .chunks_exact(2)
+                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                    .collect();
+                audio.push(chunk.route, start, &pcm);
+            }
+        }
+        // A silent device sends nothing, so time itself completes the frames.
+        if let (Some(pipeline), Some(at)) = (audio.as_mut(), clock.map(now())) {
+            match pipeline.advance(at) {
+                Ok(packets) => packets.into_iter().for_each(|p| replay.push_audio(p)),
+                // The picture is what matters: lose the sound and say nothing more.
+                Err(_) => {
+                    audio = None;
+                    streams.clear();
+                }
             }
         }
         // Sleep until the next frame is due; commands cut the sleep short.

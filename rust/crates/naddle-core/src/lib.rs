@@ -1,5 +1,6 @@
 //! Platform-independent Naddle V3 types and policies.
 
+mod assembler;
 mod auto_game;
 mod catalog;
 mod config;
@@ -13,6 +14,7 @@ mod storage;
 mod storage_policy;
 mod v2_import;
 
+pub use assembler::{Assembler, AudioFrame, FRAME_SAMPLES, SAMPLE_RATE, Track};
 pub use auto_game::{GameWindow, Settle, has_profile, is_game};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
 pub use config::{CaptureMode, EncoderChoice, FocusPrivacy, RecorderSettings, V3Config};
@@ -22,9 +24,7 @@ pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, Vi
 pub use profile::{
     EffectiveProfile, ExecutableIdentity, GameProfile, Matcher, Overrides, resolve_profile,
 };
-pub use replay::{
-    AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame, continuous_audio, mix_pcm,
-};
+pub use replay::{AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame};
 pub use status::{AudioRoute, CaptureKind, HostStatus, RecorderPhase, StorageHealth};
 pub use storage::{Document, LocalStore};
 pub use storage_policy::{StorageDecision, decide_storage};

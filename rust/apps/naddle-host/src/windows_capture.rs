@@ -82,6 +82,7 @@ impl CapturePort for WindowsCapture {
             force_cpu: settings.encoder == EncoderChoice::Cpu,
             adapter_vendor: None,
             output_height: None,
+            synthetic_audio: false,
             start_paused: plan.paused,
         })
         .map_err(|error| error.to_string())?;

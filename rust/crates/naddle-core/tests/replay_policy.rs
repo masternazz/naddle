@@ -1,7 +1,4 @@
-use naddle_core::{
-    AudioPacket, AudioRoute, ReplayBuffer, ReplayError, VideoFrame, continuous_audio,
-};
-use std::sync::Arc;
+use naddle_core::{AudioPacket, AudioRoute, ReplayBuffer, ReplayError, Track, VideoFrame};
 use std::time::Duration;
 
 const fn ms(value: u64) -> Duration {
@@ -20,7 +17,8 @@ fn frame(start: u64) -> VideoFrame {
 
 fn audio(start: u64) -> AudioPacket {
     AudioPacket {
-        route: AudioRoute::Microphone,
+        track: Track::Route(AudioRoute::Microphone),
+        live: true,
         start: ms(start),
         duration: ms(10),
         data: vec![7; 10],
@@ -96,56 +94,4 @@ fn the_job_queue_is_bounded() {
     assert_eq!(replay.save_last(ms(1_000)).unwrap_err(), ReplayError::Busy);
     replay.finished(first.id);
     replay.save_last(ms(1_000)).unwrap();
-}
-
-#[test]
-fn audio_clock_jitter_never_overlaps_and_real_gaps_remain() {
-    let mut replay = ReplayBuffer::new(ms(5_000), 2);
-    replay.push_video(frame(0)).unwrap();
-    replay.push_audio(audio(0));
-    replay.push_audio(AudioPacket {
-        start: ms(10) - Duration::from_nanos(1_000),
-        ..audio(0)
-    });
-    replay.push_audio(audio(500));
-    let starts: Vec<_> = replay
-        .save_last(ms(1_000))
-        .unwrap()
-        .audio
-        .iter()
-        .map(|packet| packet.start)
-        .collect();
-    assert_eq!(starts, [ms(0), ms(10), ms(500)]);
-}
-
-#[test]
-fn gaps_become_silence_at_the_right_place() {
-    // 1000 bytes a second, so one byte per millisecond.
-    let packets = [
-        Arc::new(audio(20)),
-        Arc::new(audio(30)),
-        Arc::new(audio(100)),
-    ];
-    let pcm = continuous_audio(&packets, AudioRoute::Microphone, ms(0), 1_000, 1);
-    assert_eq!(pcm.len(), 110);
-    assert!(
-        pcm[..20].iter().all(|&b| b == 0),
-        "silence before the first"
-    );
-    assert!(pcm[20..40].iter().all(|&b| b == 7));
-    assert!(pcm[40..100].iter().all(|&b| b == 0), "the real gap");
-    assert!(pcm[100..].iter().all(|&b| b == 7));
-    assert!(continuous_audio(&packets, AudioRoute::System, ms(0), 1_000, 1).is_empty());
-}
-
-#[test]
-fn mixing_adds_samples_clamps_and_keeps_the_longer_tail() {
-    let pcm =
-        |samples: &[i16]| -> Vec<u8> { samples.iter().flat_map(|s| s.to_le_bytes()).collect() };
-    let mixed = naddle_core::mix_pcm(&[
-        pcm(&[100, 30_000, -30_000]),
-        pcm(&[-40, 30_000, -30_000, 7]),
-    ]);
-    assert_eq!(mixed, pcm(&[60, i16::MAX, i16::MIN, 7]));
-    assert!(naddle_core::mix_pcm(&[]).is_empty());
 }
