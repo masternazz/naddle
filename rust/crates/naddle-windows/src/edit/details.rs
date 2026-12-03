@@ -4,6 +4,7 @@ use super::{Source, seconds_to_ticks};
 use crate::CapabilityError;
 use crate::media_foundation::MediaFoundation;
 use naddle_core::ClipTrack;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use windows::Win32::Media::MediaFoundation::IMFSample;
 
@@ -63,6 +64,30 @@ pub(super) fn by_seeking(source: &Source) -> Result<Option<Found>, CapabilityErr
     Ok(Some((found, end)))
 }
 
+/// Whether the file is written in fragments, as a recorded session is: it has a `moof` box at the
+/// top level. Seeking there finds fragments, not keyframes, and can skip some.
+pub(super) fn is_fragmented(clip: &Path) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(clip)?;
+    let mut header = [0u8; 16];
+    while file.read_exact(&mut header).is_ok() {
+        if &header[4..8] == b"moof" {
+            return Ok(true);
+        }
+        let short = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        let size = match short {
+            // The last box, up to the end of the file.
+            0 => return Ok(false),
+            1 => header[8..].iter().fold(0, |n, &b| n << 8 | u64::from(b)),
+            size => u64::from(size),
+        };
+        let Some(rest) = size.checked_sub(8).and_then(|n| i64::try_from(n).ok()) else {
+            return Ok(false);
+        };
+        file.seek(SeekFrom::Current(rest - 8))?;
+    }
+    Ok(false)
+}
+
 /// Reads through the whole picture once, without decoding it.
 fn by_scanning(source: &Source) -> Result<Found, CapabilityError> {
     let (mut keyframes, mut end) = (Vec::new(), 0i64);
@@ -99,7 +124,7 @@ fn details(clip: &Path, seek: bool) -> Result<ClipDetails, CapabilityError> {
 
 pub fn clip_details(clip: &Path) -> Result<ClipDetails, CapabilityError> {
     let _started = MediaFoundation::start()?;
-    details(clip, true)
+    details(clip, !is_fragmented(clip)?)
 }
 
 /// The same answer found by reading everything: what the seeking is checked against.

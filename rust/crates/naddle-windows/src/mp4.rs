@@ -85,6 +85,40 @@ pub(crate) unsafe fn open_writer(
     }
 }
 
+/// How often, in the file's own time, a fragmented file's writer calls [`settle`].
+pub(crate) const SETTLE_EVERY: Duration = Duration::from_millis(100);
+
+/// Waits until the file has taken every sample given to its `streams`, 50 ms at most so that a
+/// recording still keeps up. Each stream is written by a worker of its own, so after a burst a
+/// fragment can hold one stream's second and nothing of the others, and Windows then reads such a
+/// file back a second or more short.
+///
+/// # Safety
+/// The writer must be started and used on this thread only.
+pub(crate) unsafe fn settle(
+    writer: &IMFSinkWriter,
+    streams: &[u32],
+) -> Result<(), CapabilityError> {
+    let until = std::time::Instant::now() + Duration::from_millis(50);
+    for &stream in streams {
+        loop {
+            let mut state = MF_SINK_WRITER_STATISTICS {
+                cb: std::mem::size_of::<MF_SINK_WRITER_STATISTICS>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: the structure states its own size; the caller keeps the writer on this thread.
+            unsafe { writer.GetStatistics(stream, &mut state)? };
+            if state.qwNumSamplesProcessed >= state.qwNumSamplesReceived
+                || std::time::Instant::now() > until
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    Ok(())
+}
+
 /// Writes `job` to `path`, whatever its extension. `tracks` are the sound tracks in file order,
 /// the mix first (the one ordinary players use), then channels; the caller decides which exist.
 /// `audio_config` is the AAC encoder's description of its packets.

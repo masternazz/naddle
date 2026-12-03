@@ -176,7 +176,7 @@ pub(crate) fn open_process(pid: u32) -> Result<Open, CapabilityError> {
             AUDCLNT_STREAMFLAGS_LOOPBACK
                 | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
                 | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-            // One second, as for a device: the default is so short that a busy PC loses sound.
+            // One second, as for a device.
             10_000_000,
             0,
             &format,

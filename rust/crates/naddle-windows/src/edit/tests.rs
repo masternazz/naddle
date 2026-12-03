@@ -1,6 +1,6 @@
 //! The editor engine against clips made from tones, clicks and flashes.
 
-use super::details::{by_seeking, clip_details_by_scanning};
+use super::details::{by_seeking, clip_details_by_scanning, is_fragmented};
 use super::{Source, clip_details, export_edit, track_preview};
 use crate::media_foundation::MediaFoundation;
 use crate::test_clip::write_clip;
@@ -496,7 +496,13 @@ pub(super) fn fragmented(clip: &Path, target: &Path) {
                 .unwrap();
         }
         writer.BeginWriting().unwrap();
-        for (_, number, sample) in samples {
+        let numbers: Vec<u32> = (0..streams.len() as u32).collect();
+        let mut settled = 0;
+        for (time, number, sample) in samples {
+            if time - settled >= 1_000_000 {
+                crate::mp4::settle(&writer, &numbers).unwrap();
+                settled = time;
+            }
             writer.WriteSample(number, &sample).unwrap();
         }
         writer.Finalize().unwrap();
@@ -528,12 +534,11 @@ fn finding_keyframes_by_seeking_gives_what_reading_everything_gives() {
     fragmented(&clip, &session);
     let source = Source::open(&session).unwrap();
     source.select(&[source.video], true).unwrap();
-    // Windows seeks a fragmented file to the start of a fragment, which is not always a
-    // keyframe, so the check inside `by_seeking` refuses and the file is read through.
-    assert!(by_seeking(&source).unwrap().is_none());
+    // Windows seeks a fragmented file to the start of a fragment, so it is read through instead.
+    assert!(is_fragmented(&session).unwrap() && !is_fragmented(&clip).unwrap());
     let by_seek = clip_details(&session).unwrap();
     assert_eq!(by_seek, clip_details_by_scanning(&session).unwrap());
-    assert!((by_seek.seconds - 12.0).abs() < 0.1);
+    assert!((by_seek.seconds - 12.0).abs() < 0.1, "{by_seek:?}");
     assert_eq!(by_seek.tracks.len(), 3);
     // Only the real keyframes, though Windows also calls a fragment's first picture one.
     assert_eq!(by_seek.keyframes.len(), 6, "{:?}", by_seek.keyframes);

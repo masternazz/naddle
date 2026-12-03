@@ -4,7 +4,7 @@
 use crate::CapabilityError;
 use crate::encoder::VideoFormat;
 use crate::media_foundation::MediaFoundation;
-use crate::mp4::{bytes, open_writer, sample};
+use crate::mp4::{SETTLE_EVERY, bytes, open_writer, sample, settle};
 use naddle_core::{AudioPacket, ClipTrack, Payload, Track, VideoCodec, VideoFrame};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -256,9 +256,10 @@ fn write(
         let mut pending: Vec<VecDeque<Waiting>> = streams.iter().map(|_| VecDeque::new()).collect();
         let (mut zero, mut newest, mut frames) = (None::<Duration>, Duration::ZERO, 0u64);
         let mut outcome = Ok(());
-        let write_ready = |pending: &mut Vec<VecDeque<Waiting>>,
-                           newest: Duration,
-                           flush: bool|
+        let mut settled = Duration::ZERO;
+        let mut write_ready = |pending: &mut Vec<VecDeque<Waiting>>,
+                               newest: Duration,
+                               flush: bool|
          -> Result<u64, CapabilityError> {
             let mut pictures = 0;
             loop {
@@ -289,6 +290,10 @@ fn write(
                 });
                 queued.fetch_sub(length, Ordering::Relaxed);
                 result?;
+                if packet.time >= settled + SETTLE_EVERY {
+                    settled = packet.time;
+                    settle(&writer, &streams)?;
+                }
                 pictures += u64::from(index == 0);
             }
         };
