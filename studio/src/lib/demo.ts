@@ -1,8 +1,31 @@
 // Sample data for running the page in an ordinary browser. Never used in the desktop app.
-import type { ChannelStatus, Clip, Config, Phase } from "./contracts";
+import type { ChannelStatus, Clip, ClipDetails, Config, Phase } from "./contracts";
 import type { Api } from "./host";
 
+const demoDetails: ClipDetails = {
+  seconds: 94.3,
+  keyframes: Array.from({ length: 48 }, (_, i) => i * 2),
+  has_mix: true,
+  tracks: [
+    { name: "Game", in_mix: true, volume_percent: 100 },
+    { name: "Voice chat", in_mix: true, volume_percent: 120 },
+    { name: "Microphone", in_mix: false, volume_percent: 100 },
+  ],
+};
+
+// Believable shapes: steady game noise with explosions, talk in bursts, a mic that is mostly quiet.
+function demoPeaks(track: number, seconds: number, clean: boolean): number[] {
+  return Array.from({ length: Math.round(seconds * 20) }, (_, i) => {
+    const t = i / 20;
+    const jitter = Math.abs(Math.sin(i * 12.9898 + track * 78.233));
+    if (track === 0) return Math.round(35 + 25 * Math.abs(Math.sin(t / 3)) + 30 * jitter * (Math.sin(t * 1.7) > 0.8 ? 1 : 0.3));
+    const talking = Math.sin(t / (track === 1 ? 2.3 : 3.1) + track) > 0.35;
+    return Math.round(talking ? 25 + 55 * jitter : clean ? 0 : 4 + 6 * jitter);
+  });
+}
+
 export function demoApi(): Api {
+  let cancelled = false;
   let phase: Phase = "Buffering";
   let recordingSince: number | null = null;
   let config: Config = {
@@ -118,7 +141,24 @@ export function demoApi(): Api {
     trash: async (path) => change(path, { trashed: true }),
     restore: async (path) => change(path, { trashed: false }),
     reveal: async () => {},
-    trim: async (path) => path,
+    clipDetails: async () => demoDetails,
+    trackPreview: async (_path, track, cleanVoice) => {
+      await new Promise((done) => setTimeout(done, 300 + track * 400));
+      return { file: `demo-track-${track}${cleanVoice ? "-clean" : ""}.m4a`, peaks: demoPeaks(track, demoDetails.seconds, cleanVoice) };
+    },
+    exportEdit: async (path, _request, onProgress) => {
+      cancelled = false;
+      for (let step = 1; step <= 10; step++) {
+        await new Promise((done) => setTimeout(done, 250));
+        if (cancelled) throw new Error("Cancelled.");
+        onProgress(step / 10);
+      }
+      return path.replace(".mp4", " edit.mp4");
+    },
+    cancelEdit: async () => {
+      cancelled = true;
+    },
+    closeEditor: async () => {},
     thumbnail: async (path) => path,
     copy: async () => {},
     v2State: async () => ({

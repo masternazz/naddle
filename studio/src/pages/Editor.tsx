@@ -1,0 +1,431 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Run } from "../App";
+import { api } from "../lib/host";
+import type { Clip, ClipDetails, EditOutput, Shape, TrackEdit } from "../lib/contracts";
+import { clock } from "../lib/format";
+import { Preview } from "../lib/preview";
+import {
+  MIN_PART, ZOOMS, buildRequest, commit, cropBox, earlyStarts, keptSeconds, parseMegabytes, partIndexAt, preciseClock, redo,
+  removePart, replace, setEdge, settle, split, startHistory, undo, type History, type Part,
+} from "../lib/timeline";
+import { Timeline, type Row } from "./editor/Timeline";
+
+type Made = { url: string; peaks: Uint8Array } | "failed";
+type Kind = "Original" | "Vertical" | "Square";
+
+const asset = (path: string) => api.mediaUrl(path);
+
+export function Editor({ clip, run, onBack, onDirty }: {
+  clip: Clip;
+  run: Run;
+  onBack: () => void;
+  /** Tells the page whether leaving would lose edits. */
+  onDirty: (dirty: boolean) => void;
+}) {
+  const [details, setDetails] = useState<ClipDetails | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [markers, setMarkers] = useState<number[]>([]);
+  const [history, setHistory] = useState<History<Part[]>>(() => startHistory([]));
+  const [tracks, setTracks] = useState<TrackEdit[]>([]);
+  const [baseline, setBaseline] = useState("");
+  const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [zoom, setZoom] = useState(0);
+  const [aspect, setAspect] = useState(16 / 9);
+  const [made, setMade] = useState<Record<string, Made>>({});
+
+  const [kind, setKind] = useState<"copy" | "share">("copy");
+  const [shapeKind, setShapeKind] = useState<Kind>("Original");
+  const [center, setCenter] = useState(50);
+  const [height, setHeight] = useState(1080);
+  const [megabytes, setMegabytes] = useState("20");
+  const [progress, setProgress] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+
+  const video = useRef<HTMLVideoElement>(null);
+  const preview = useRef<Preview | null>(null);
+  const parts = history.present;
+  const partsRef = useRef(parts);
+  partsRef.current = parts;
+  const dragBase = useRef<Part[] | null>(null);
+  const cancelled = useRef(false);
+  const busy = useRef(false);
+  const asked = useRef(new Set<string>());
+  const gone = useRef(false);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
+  // --- Loading ---
+  useEffect(() => {
+    gone.current = false;
+    api.clipDetails(clip.path).then(
+      (d) => {
+        if (gone.current) return;
+        const initial = d.tracks.map((x) => ({ volume_percent: x.volume_percent, in_mix: x.in_mix, muted: false, clean_voice: false }));
+        const whole = [{ start: 0, end: d.seconds }];
+        setDetails(d);
+        setHistory(startHistory(whole));
+        setTracks(initial);
+        setBaseline(JSON.stringify({ parts: whole, tracks: initial }));
+      },
+      (error) => !gone.current && setProblem(`This clip cannot be opened for editing: ${String(error)}`),
+    );
+    api.clipMarkers(clip.path).then((m) => !gone.current && setMarkers(m), () => undefined);
+    return () => {
+      gone.current = true;
+      if (busy.current) void api.cancelEdit();
+      void api.closeEditor();
+    };
+  }, [clip.path]);
+
+  // --- Previews, one after another so a long session opens at once ---
+  const key = (track: number, clean: boolean) => `${track}:${clean}`;
+  const want = useCallback(
+    (track: number, clean: boolean) => {
+      const id = key(track, clean);
+      if (asked.current.has(id)) return;
+      asked.current.add(id);
+      queue.current = queue.current.then(async () => {
+        if (gone.current) return;
+        let result: Made;
+        try {
+          const r = await api.trackPreview(clip.path, track, clean);
+          result = { url: asset(r.file), peaks: Uint8Array.from(r.peaks) };
+        } catch {
+          result = "failed";
+        }
+        if (!gone.current) setMade((m) => ({ ...m, [id]: result }));
+      });
+    },
+    [clip.path],
+  );
+  useEffect(() => {
+    details?.tracks.forEach((_, i) => want(i, false));
+  }, [details, want]);
+  useEffect(() => {
+    tracks.forEach((x, i) => x.clean_voice && want(i, true));
+  }, [tracks, want]);
+
+  const shown = (i: number) => {
+    const clean = tracks[i]?.clean_voice ?? false;
+    const base = made[key(i, false)];
+    const cleaned = clean ? made[key(i, true)] : undefined;
+    const use = cleaned && cleaned !== "failed" ? cleaned : base && base !== "failed" ? base : null;
+    let status: string | null = null;
+    if (base === undefined) status = "Preparing the preview…";
+    else if (base === "failed") status = "No preview for this channel. It is still saved.";
+    else if (clean && cleaned === undefined) status = "Cleaning up the voice…";
+    else if (clean && cleaned === "failed") status = "No cleaned preview. The saved clip is still cleaned.";
+    return { use, status };
+  };
+  const everyPreviewFailed = details !== null && details.tracks.length > 0 && details.tracks.every((_, i) => made[key(i, false)] === "failed");
+
+  // --- Playing ---
+  useEffect(() => {
+    if (!details || !video.current) return;
+    const p = new Preview(video.current, setT, () => setPlaying(false));
+    preview.current = p;
+    return () => {
+      p.dispose();
+      preview.current = null;
+    };
+  }, [details]);
+  useEffect(() => preview.current?.setParts(parts), [parts, details]);
+  useEffect(() => preview.current?.setVideoSound(everyPreviewFailed), [everyPreviewFailed, details]);
+  useEffect(() => {
+    if (!details) return;
+    preview.current?.setTracks(
+      details.tracks.map((_, i) => {
+        const edit = tracks[i];
+        return {
+          id: i,
+          url: shown(i).use?.url ?? null,
+          level: (edit?.volume_percent ?? 100) / 100,
+          audible: !!edit && !edit.muted && (edit.in_mix || !details.has_mix),
+        };
+      }),
+    );
+  }); // cheap, and it must follow every change of tracks and previews
+
+  const seek = (to: number) => {
+    const at = Math.min(details?.seconds ?? 0, Math.max(0, to));
+    setT(at);
+    preview.current?.seek(at);
+  };
+  const toggle = () => {
+    const p = preview.current;
+    if (!p) return;
+    if (p.isPlaying) {
+      p.pause();
+      setPlaying(false);
+    } else {
+      p.play();
+      setPlaying(true);
+    }
+  };
+
+  // --- Cutting ---
+  const duration = details?.seconds ?? 0;
+  const edit = (next: Part[]) => setHistory((h) => commit(h, next));
+  const here = partIndexAt(parts, t);
+  const canSplit = split(parts, t) !== parts;
+  const canRemove = parts.length > 1 && here >= 0;
+  const doSplit = () => edit(split(partsRef.current, t));
+  const doRemove = () => canRemove && edit(removePart(partsRef.current, here));
+  const doUndo = () => setHistory(undo);
+  const doRedo = () => setHistory(redo);
+  const onEdgeKey = (i: number, edge: "start" | "end", to: number) => {
+    const next = setEdge(partsRef.current, i, edge, to, duration);
+    edit(next);
+    seek(next[i][edge]);
+  };
+  const onDrag = (i: number, edge: "start" | "end", to: number) => {
+    const next = setEdge(partsRef.current, i, edge, to, duration);
+    partsRef.current = next;
+    setHistory((h) => replace(h, next));
+    seek(next[i][edge]);
+  };
+
+  const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keys.current = (e) => {
+    const target = e.target as HTMLElement;
+    if (e.ctrlKey || e.metaKey) {
+      if (/INPUT|SELECT|TEXTAREA/.test(target.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z") (e.preventDefault(), e.shiftKey ? doRedo() : doUndo());
+      else if (k === "y") (e.preventDefault(), doRedo());
+      return;
+    }
+    if (/INPUT|SELECT|TEXTAREA|BUTTON/.test(target.tagName) || target.getAttribute("role") === "slider") return;
+    if (e.key === " ") (e.preventDefault(), toggle());
+    else if (e.key === "s" || e.key === "S") doSplit();
+    else if (e.key === "Delete") doRemove();
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      seek(t + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1));
+    }
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
+
+  // --- Channels ---
+  const setTrack = (i: number, patch: Partial<TrackEdit>) => setTracks((all) => all.map((x, at) => (at === i ? { ...x, ...patch } : x)));
+
+  // --- Saving ---
+  const shape: Shape = shapeKind === "Original" ? "Original" : shapeKind === "Vertical" ? { Vertical: { center_percent: center } } : { Square: { center_percent: center } };
+  const limit = parseMegabytes(megabytes);
+  const output: EditOutput = kind === "copy" ? "Copy" : { Share: { height, shape, max_megabytes: limit } };
+  const current = JSON.stringify({ parts, tracks });
+  const dirty = details !== null && current !== baseline;
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
+
+  const save = async () => {
+    busy.current = true;
+    cancelled.current = false;
+    setProgress(0);
+    setSaveError(null);
+    setSaved(null);
+    try {
+      const path = await api.exportEdit(clip.path, buildRequest(parts, tracks, output), (done) => setProgress(done));
+      if (gone.current) return;
+      setBaseline(current);
+      setSaved(path);
+    } catch (error) {
+      if (!gone.current) {
+        setSaveError(
+          cancelled.current
+            ? "Cancelled. No clip was made. Your edits are still here."
+            : `The clip was not saved: ${String(error)} Your edits are still here, so you can try again.`,
+        );
+      }
+    } finally {
+      busy.current = false;
+      if (!gone.current) setProgress(null);
+    }
+  };
+  const cancel = () => {
+    cancelled.current = true;
+    void api.cancelEdit();
+  };
+
+  // --- Drawing ---
+  const lines = kind === "copy" && details ? earlyStarts(parts, details.keyframes) : null;
+  const crop = cropBox(shape, aspect);
+  const rows: Row[] = useMemo(
+    () =>
+      details
+        ? details.tracks.map((track, i) => {
+            const edit = tracks[i];
+            const { use, status } = shown(i);
+            return {
+              key: String(i),
+              name: track.name,
+              peaks: use?.peaks ?? null,
+              dim: !edit || edit.muted || (details.has_mix && !edit.in_mix),
+              status,
+              controls: !edit ? null : (
+                <>
+                  <strong className="rname">{track.name}</strong>
+                  <label className="rvol">
+                    Volume
+                    <input type="range" min={0} max={200} step={5} value={edit.volume_percent}
+                      onChange={(e) => setTrack(i, { volume_percent: Number(e.target.value) })} />
+                    <span>{edit.volume_percent}%</span>
+                  </label>
+                  {details.has_mix && (
+                    <button aria-pressed={edit.in_mix} onClick={() => setTrack(i, { in_mix: !edit.in_mix })}>In mix</button>
+                  )}
+                  <button aria-pressed={edit.muted} onClick={() => setTrack(i, { muted: !edit.muted })}>Mute</button>
+                  <button aria-pressed={edit.clean_voice} onClick={() => setTrack(i, { clean_voice: !edit.clean_voice })}>
+                    Clean up voice
+                  </button>
+                  {edit.muted && <span className="note">Left out of the new clip.</span>}
+                  {!edit.muted && details.has_mix && !edit.in_mix && <span className="note">Kept as its own track, not in the mix.</span>}
+                </>
+              ),
+            };
+          })
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [details, tracks, made],
+  );
+
+  if (problem) {
+    return (
+      <section className="editor">
+        <button onClick={onBack}>Back to Library</button>
+        <p className="taken" role="alert">{problem}</p>
+      </section>
+    );
+  }
+  if (!details) return <section className="editor"><p className="note" role="status">Opening {clip.name}…</p></section>;
+
+  const saving = progress !== null;
+  const early = lines?.length ?? 0;
+  return (
+    <section className="editor" aria-label={`Edit ${clip.name}`}>
+      <header className="ed-head">
+        <button onClick={onBack} disabled={saving}>Back to Library</button>
+        <h1>{clip.name}</h1>
+        <span className="note">Keeping {clock(keptSeconds(parts))} of {clock(duration)}</span>
+      </header>
+
+      <div className="ed-top">
+        <div className="stage">
+          <div className="frame">
+            <video ref={video} src={asset(clip.path) || undefined} muted playsInline onClick={toggle}
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth && v.videoHeight) setAspect(v.videoWidth / v.videoHeight);
+              }} />
+            {crop && (
+              <>
+                <span className="shade" style={{ left: 0, width: `${crop.left}%` }} />
+                <span className="shade" style={{ right: 0, width: `${100 - crop.left - crop.width}%` }} />
+                <span className="cropbox" data-testid="crop" style={{ left: `${crop.left}%`, width: `${crop.width}%` }} />
+              </>
+            )}
+          </div>
+          <div className="playbar">
+            <button onClick={toggle}>{playing ? "Pause" : "Play"}</button>
+            <span className="clock">{preciseClock(t)} / {preciseClock(duration)}</span>
+          </div>
+        </div>
+
+        <fieldset className="saveas">
+          <legend>Save as</legend>
+          <label className="check">
+            <input type="radio" name="kind" checked={kind === "copy"} onChange={() => setKind("copy")} />
+            Full quality copy
+          </label>
+          <p className="note">
+            The picture is not re-encoded.
+            {early > 0 ? ` The thin lines show where each part really starts, up to one keyframe early.` : " Each part starts at the keyframe before your cut."}
+          </p>
+          <label className="check">
+            <input type="radio" name="kind" checked={kind === "share"} onChange={() => setKind("share")} />
+            Fit a size
+          </label>
+          {kind === "share" && (
+            <div className="share">
+              <label>
+                Biggest file (MB)
+                <input inputMode="numeric" value={megabytes} onChange={(e) => setMegabytes(e.target.value)} aria-invalid={limit === null} />
+              </label>
+              <p className="note">20 MB is Discord's free limit. The picture is cut exactly where you chose.</p>
+              <div role="group" aria-label="Shape" className="shapes">
+                {(["Original", "Vertical", "Square"] as const).map((name) => (
+                  <button key={name} aria-pressed={shapeKind === name} onClick={() => setShapeKind(name)}>
+                    {name === "Original" ? "Original" : name === "Vertical" ? "Vertical 9:16" : "Square"}
+                  </button>
+                ))}
+              </div>
+              {shapeKind !== "Original" && (
+                <label>
+                  Centre of the crop
+                  <input type="range" min={0} max={100} value={center} onChange={(e) => setCenter(Number(e.target.value))} />
+                </label>
+              )}
+              <label>
+                Height
+                <select value={height} onChange={(e) => setHeight(Number(e.target.value))}>
+                  {[1080, 720, 480].map((h) => <option key={h} value={h}>{h}p</option>)}
+                </select>
+              </label>
+            </div>
+          )}
+          {kind === "share" && limit === null && <p className="taken" role="alert">Type a whole number of MB, 1 or more.</p>}
+          {saving ? (
+            <div className="saving">
+              <progress max={1} value={progress ?? 0} aria-label="Saving" />
+              <span className="note">Saving… {Math.round((progress ?? 0) * 100)}%</span>
+              <button onClick={cancel}>Cancel</button>
+            </div>
+          ) : (
+            <button className="primary" disabled={kind === "share" && limit === null} onClick={save}>Save as a new clip</button>
+          )}
+          <p className="note">The original is never changed.</p>
+          {saveError && <p className="taken" role="alert">{saveError}</p>}
+          {saved && (
+            <div className="done" role="status">
+              <p>Saved a new clip. Your original is untouched.</p>
+              <div className="actions">
+                <button onClick={() => run(() => api.reveal(saved))}>Show clip</button>
+                <button onClick={() => run(() => api.copy(saved), "Copied. Paste it in Discord or Explorer.")}>Copy</button>
+                <button onClick={() => setSaved(null)}>Keep editing</button>
+              </div>
+            </div>
+          )}
+        </fieldset>
+      </div>
+
+      <div className="toolbar" role="toolbar" aria-label="Cutting">
+        <button onClick={doSplit} disabled={!canSplit}>Split</button>
+        <button onClick={doRemove} disabled={!canRemove}>Remove part</button>
+        <button onClick={doUndo} disabled={history.past.length === 0}>Undo</button>
+        <button onClick={doRedo} disabled={history.future.length === 0}>Redo</button>
+        <span className="spacer" />
+        <button onClick={() => setZoom((z) => Math.max(0, z - 1))} disabled={zoom === 0}>Zoom out</button>
+        <button onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))} disabled={zoom === ZOOMS.length - 1}>Zoom in</button>
+        <button onClick={() => setZoom(0)} disabled={zoom === 0}>Fit</button>
+      </div>
+      <p className="note">Space plays, S splits, Delete removes the part under the playhead, Ctrl+Z undoes. Drag the ends of a part, or focus one and use the arrow keys (Shift for 1 s). A part is at least {MIN_PART} s.</p>
+
+      <Timeline duration={duration} parts={parts} markers={markers} copyLines={lines} playhead={t} following={playing} zoom={ZOOMS[zoom]}
+        rows={rows} onSeek={seek} onEdgeKey={onEdgeKey}
+        onDragStart={() => (dragBase.current = partsRef.current)}
+        onDrag={onDrag}
+        onDragEnd={() => {
+          const base = dragBase.current;
+          dragBase.current = null;
+          if (base) setHistory((h) => settle(h, base));
+        }} />
+    </section>
+  );
+}

@@ -113,10 +113,6 @@ dd { text-align: right; }
 .viewer video { width: 100%; max-height: 56vh; background: #000; border-radius: 4px; }
 .tools { display: grid; gap: 16px; align-content: start; }
 .tools h2 { font-size: 1rem; color: var(--text); margin: 0; overflow-wrap: anywhere; }
-.trim { border: 0; display: grid; gap: 10px; }
-.trim label { display: grid; font-family: "IBM Plex Mono", monospace; font-size: 0.85rem; }
-.trim legend { color: var(--muted); font-size: 0.8rem; margin-bottom: 8px; }
-.ticks { position: relative; height: 14px; margin: 0 8px; }
 /* Wider than it looks, so it can be clicked. */
 .tick { position: absolute; top: 0; box-sizing: border-box; width: 11px; height: 14px; min-height: 0; margin-left: -5px; padding: 0; border: solid transparent; border-width: 0 4px; border-radius: 0; background: var(--ready); background-clip: padding-box; cursor: pointer; }
 .tick:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
@@ -170,4 +166,62 @@ dd { text-align: right; }
 .mix-toggles button { min-width: 96px; }
 @media (max-width: 640px) {
   .mix-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Clip editor */
+.editor { display: grid; gap: 16px; }
+.ed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.ed-head h1 { font-size: 1.3rem; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ed-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 20px; align-items: start; }
+.stage { display: grid; gap: 8px; min-width: 0; }
+.frame { position: relative; background: #000; border-radius: 4px; overflow: hidden; aspect-ratio: 16 / 9; }
+.frame video { width: 100%; height: 100%; display: block; object-fit: contain; }
+.shade { position: absolute; top: 0; bottom: 0; background: rgba(0, 0, 0, 0.65); pointer-events: none; }
+.cropbox { position: absolute; top: 0; bottom: 0; border: 2px solid var(--ready); pointer-events: none; }
+.playbar { display: flex; align-items: center; gap: 12px; }
+.clock { font-family: "IBM Plex Mono", monospace; font-size: 0.85rem; color: var(--muted); }
+.saveas { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 12px; background: var(--surface-1); min-width: 0; }
+.saveas legend { padding: 0 8px; font-weight: 600; }
+.saveas label { display: grid; gap: 4px; }
+.saveas label.check { grid-template-columns: auto 1fr; align-items: center; gap: 10px; min-height: 44px; }
+.saveas input[type="radio"] { width: 20px; height: 20px; }
+.share { display: grid; gap: 12px; padding-left: 8px; border-left: 2px solid var(--line); }
+.shapes { display: flex; flex-wrap: wrap; gap: 6px; }
+.saving { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.saving progress { flex: 1; min-width: 120px; accent-color: var(--ready); }
+.done { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; color: var(--ready); }
+.taken { color: var(--fault); font-size: 0.85rem; }
+.leave { display: grid; gap: 8px; padding: 12px 16px; margin-bottom: 16px; background: var(--surface-1); border: 1px solid var(--hold); border-radius: var(--radius); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.toolbar .spacer { flex: 1; }
+
+.tl { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); }
+.tl-in { position: relative; }
+.ruler, .lane { position: relative; height: 32px; cursor: pointer; }
+.ruler { border-bottom: 1px solid var(--line); }
+.tick-label { position: absolute; top: 8px; padding-left: 4px; border-left: 1px solid var(--line); font-family: "IBM Plex Mono", monospace; font-size: 0.7rem; color: var(--muted); white-space: nowrap; }
+.ruler .tick { top: 18px; height: 14px; }
+.lane { height: 44px; background: var(--surface-0); border-bottom: 1px solid var(--line); }
+.gap { position: absolute; top: 0; bottom: 0; }
+.part { position: absolute; top: 6px; bottom: 6px; background: color-mix(in srgb, var(--ready) 28%, var(--surface-1)); border: 1px solid var(--ready); border-radius: 4px; }
+.part.current { background: color-mix(in srgb, var(--ready) 45%, var(--surface-1)); }
+.early { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--hold); pointer-events: none; }
+.handle { position: absolute; top: 0; bottom: 0; width: 18px; cursor: ew-resize; touch-action: none; display: grid; place-items: center; }
+.handle::after { content: ""; width: 4px; height: 24px; border-radius: 2px; background: var(--text); }
+.handle.end { transform: translateX(-100%); }
+.handle:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.trow { border-bottom: 1px solid var(--line); }
+.trow:last-of-type { border-bottom: 0; }
+.strip { position: sticky; left: 0; background: var(--surface-0); }
+.strip canvas { display: block; }
+.strip-status { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 0.8rem; color: var(--muted); pointer-events: none; }
+.rcontrols { position: sticky; left: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; }
+.rname { min-width: 96px; }
+.rvol { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 0.85rem; color: var(--muted); }
+.rvol input { width: 140px; max-width: 40vw; }
+.rvol span { font-family: "IBM Plex Mono", monospace; min-width: 4ch; text-align: right; color: var(--text); }
+.playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--text); pointer-events: none; }
+
+@media (max-width: 800px) {
+  .ed-top { grid-template-columns: minmax(0, 1fr); }
 }

@@ -163,3 +163,44 @@ export interface V2State {
   found: { config: Config; notes: string[] } | null;
   canUndo: boolean;
 }
+
+export interface ClipTrack {
+  name: string;
+  in_mix: boolean;
+  volume_percent: number;
+}
+
+export interface ClipDetails {
+  seconds: number;
+  /** Times (seconds) where the video can be cut without re-encoding. */
+  keyframes: number[];
+  has_mix: boolean;
+  tracks: ClipTrack[];
+}
+
+export interface TrackPreview {
+  file: string;
+  /** 20 a second, 0 to 100. */
+  peaks: number[];
+}
+
+export interface KeepRange {
+  start: number;
+  end: number;
+}
+
+export interface TrackEdit {
+  volume_percent: number;
+  in_mix: boolean;
+  muted: boolean;
+  clean_voice: boolean;
+}
+
+export type Shape = "Original" | { Vertical: { center_percent: number } } | { Square: { center_percent: number } };
+export type EditOutput = "Copy" | { Share: { height: number; shape: Shape; max_megabytes: number | null } };
+
+export interface EditRequest {
+  keep: KeepRange[];
+  tracks: TrackEdit[];
+  output: EditOutput;
+}
