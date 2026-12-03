@@ -50,17 +50,19 @@ export function suggestChannels(devices: AudioDevice[], voicePrograms: string[] 
   return { found, channels: channels.slice(0, MAX_CHANNELS) };
 }
 
-/** The source in words, for under a channel's name. */
-export function describeSource(source: ChannelSource, devices: AudioDevice[]): string {
+/** The source in a few words for under a channel's name; `full` keeps the whole device name. */
+export function describeSource(source: ChannelSource, devices: AudioDevice[], full = false): string {
   if (source === "Game") return "The game";
   if ("Programs" in source) {
     const programs = source.Programs.filter(Boolean);
     return programs.length > 0 ? `Programs: ${programs.join(", ")}` : "No programs chosen";
   }
-  const output = "Output" in source;
-  const id = output ? source.Output : source.Input;
-  const name = id === null ? "Windows default" : (devices.find((d) => d.id === id)?.name ?? "Device not connected");
-  return `${output ? "Sound from" : "Input"}: ${name}`;
+  const id = "Output" in source ? source.Output : source.Input;
+  if (id === null) return "Windows default";
+  const name = devices.find((d) => d.id === id)?.name;
+  if (!name) return "Device not connected";
+  // The bracket at the end is the driver, which only makes the line long.
+  return full ? name : name.replace(/\s*\([^()]*\)$/, "");
 }
 
 /** Track 1 is the mix, then every channel in list order. With one channel there is no mix. */

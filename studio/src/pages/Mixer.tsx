@@ -17,18 +17,23 @@ const recordingNow = (status: HostStatus | null) =>
 function useChannelSaves(run: Run) {
   const pending = useRef(new Map<number, { name: string; patch: Patch }>());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const flush = useCallback(async () => {
+  // One read-change-save at a time, so a slow save never lets the next read miss it.
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const flush = useCallback(() => {
     clearTimeout(timer.current);
-    const batch = [...pending.current];
-    pending.current.clear();
-    if (batch.length === 0) return;
-    await run(async () => {
-      const config = await api.settings();
-      const list = config.defaults.channels;
-      // A channel renamed or removed since is left alone.
-      for (const [at, { name, patch }] of batch) if (list[at]?.name === name) list[at] = { ...list[at], ...patch };
-      await api.saveSettings(config);
+    chain.current = chain.current.then(async () => {
+      const batch = [...pending.current];
+      pending.current.clear();
+      if (batch.length === 0) return;
+      await run(async () => {
+        const config = await api.settings();
+        const list = config.defaults.channels;
+        // A channel renamed or removed since is left alone.
+        for (const [at, { name, patch }] of batch) if (list[at]?.name === name) list[at] = { ...list[at], ...patch };
+        await api.saveSettings(config);
+      });
     });
+    return chain.current;
   }, [run]);
   useEffect(() => () => void flush(), [flush]);
   return (at: number, name: string, patch: Patch) => {
@@ -95,7 +100,7 @@ export function Mixer({ status, run }: { status: HostStatus | null; run: Run }) 
           <div className="mix-row" key={at}>
             <div className="mix-name">
               <strong>{row.name}</strong>
-              {channel && <span>{describeSource(channel.source, devices)}</span>}
+              {channel && <span title={describeSource(channel.source, devices, true)}>{describeSource(channel.source, devices)}</span>}
             </div>
             <div className="mix-levels">
               <div className="level" role="meter" aria-label={`${row.name} level`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={level(at)}>

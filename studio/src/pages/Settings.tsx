@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
-import type { AudioDevice, Display } from "../lib/contracts";
+import type { AudioChannel, AudioDevice, Display } from "../lib/contracts";
 import { GeneralTab } from "./settings/GeneralTab";
 import { SoundTab } from "./settings/SoundTab";
 import { useConfig } from "./useConfig";
@@ -14,6 +14,8 @@ export function SettingsPage({ run }: { run: Run }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("General");
   const [displays, setDisplays] = useState<Display[]>([]);
   const [devices, setDevices] = useState<AudioDevice[] | null>(null);
+  // The channel list last edited, so Automatic and back does not lose it.
+  const keptChannels = useRef<AudioChannel[] | null>(null);
   const [taken, setTaken] = useState<string[]>([]);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
@@ -38,7 +40,7 @@ export function SettingsPage({ run }: { run: Run }) {
       {tab === "General" && (
         <GeneralTab draft={draft} setDraft={setDraft} displays={displays} taken={taken} run={run} reload={reload} />
       )}
-      {tab === "Sound" && <SoundTab draft={draft} setDraft={setDraft} devices={devices} />}
+      {tab === "Sound" && <SoundTab draft={draft} setDraft={setDraft} devices={devices} kept={keptChannels} />}
 
       <div className="savebar">
         <button type="submit" className="primary" disabled={!changed || draft.hotkeys.some((binding) => !binding.keys)}>Save settings</button>

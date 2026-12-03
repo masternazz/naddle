@@ -57,9 +57,10 @@ describe("channel words", () => {
   it("describes sources with real device names", () => {
     const all = [...ordinary, ...sonar];
     expect(describeSource("Game", all)).toBe("The game");
-    expect(describeSource({ Output: "out-Media" }, all)).toContain("Sonar - Media");
-    expect(describeSource({ Input: null }, all)).toBe("Input: Windows default");
-    expect(describeSource({ Output: "gone" }, all)).toContain("not connected");
+    expect(describeSource({ Output: "out-Media" }, all)).toBe("SteelSeries Sonar - Media");
+    expect(describeSource({ Output: "out-Media" }, all, true)).toContain("(SteelSeries Sonar Virtual Audio Device)");
+    expect(describeSource({ Input: null }, all)).toBe("Windows default");
+    expect(describeSource({ Output: "gone" }, all)).toBe("Device not connected");
     expect(describeSource({ Programs: ["Discord.exe", ""] }, all)).toBe("Programs: Discord.exe");
   });
 

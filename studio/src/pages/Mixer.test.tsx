@@ -52,3 +52,22 @@ describe("mixer", () => {
     expect(save.mock.calls[0][0].defaults.channels[0].volume_percent).toBe(180);
   });
 });
+
+describe("mixer saves", () => {
+  it("never lets a slow save hide the first change from the next one", async () => {
+    await withChannels();
+    const real = api.saveSettings.bind(api);
+    vi.spyOn(api, "saveSettings").mockImplementation(async (config) => {
+      await new Promise((done) => setTimeout(done, 400));
+      await real(config);
+    });
+    render(<Mixer status={null} run={async (action) => (await action(), true)} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Game record" }));
+    await new Promise((done) => setTimeout(done, 300)); // first save is now under way
+    fireEvent.click(screen.getByRole("button", { name: "Music in mix" }));
+    await waitFor(async () => {
+      const [game, , music] = (await api.settings()).defaults.channels;
+      expect([game.record, music.in_mix]).toEqual([false, false]);
+    }, { timeout: 3000 });
+  });
+});

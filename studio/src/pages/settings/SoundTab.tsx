@@ -1,12 +1,14 @@
+import type { MutableRefObject } from "react";
 import type { AudioChannel, AudioDevice, Config, Settings } from "../../lib/contracts";
 import { suggestChannels } from "../../lib/channels";
 import { ChannelList } from "./ChannelList";
 import { DeviceSelect } from "../DeviceSelect";
 
-export function SoundTab({ draft, setDraft, devices }: {
+export function SoundTab({ draft, setDraft, devices, kept }: {
   draft: Config;
   setDraft: (next: Config) => void;
   devices: AudioDevice[] | null;
+  kept: MutableRefObject<AudioChannel[] | null>;
 }) {
   const settings = draft.defaults;
   const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...settings, ...edit } });
@@ -20,11 +22,14 @@ export function SoundTab({ draft, setDraft, devices }: {
       <fieldset>
         <legend>Sound</legend>
         <label className="check">
-          <input type="radio" name="sound-mode" checked={!own} onChange={() => setChannels([])} />
+          <input type="radio" name="sound-mode" checked={!own} onChange={() => {
+            kept.current = settings.channels;
+            setChannels([]);
+          }} />
           Automatic: game, voice chat and microphone
         </label>
         <label className="check">
-          <input type="radio" name="sound-mode" checked={own} onChange={() => !own && setChannels(suggestion.channels)} />
+          <input type="radio" name="sound-mode" checked={own} onChange={() => !own && setChannels(kept.current ?? suggestion.channels)} />
           My own channels
         </label>
         <label className="check">

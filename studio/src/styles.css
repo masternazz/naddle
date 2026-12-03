@@ -159,7 +159,7 @@ dd { text-align: right; }
 .mix-row { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr) auto; gap: 8px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .mix-row:last-of-type { border-bottom: 0; }
 .mix-name { display: grid; min-width: 0; }
-.mix-name span { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+.mix-name span { color: var(--muted); font-size: 0.8rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mix-levels { display: grid; gap: 6px; min-width: 0; }
 .level { height: 6px; background: var(--surface-0); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
 .level div { height: 100%; background: var(--ready); }
