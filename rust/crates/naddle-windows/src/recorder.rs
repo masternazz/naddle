@@ -8,9 +8,8 @@ use crate::media_foundation::MediaFoundation;
 use crate::mp4::{BLOCK_BYTES, SAMPLE_RATE, write_mp4};
 use crate::screen::{ScreenSource, SourceHandle};
 use crate::software::SoftwareEncoder;
-use crate::video::{
-    Converter, adapter_name, create_black, create_device, create_device_on, create_texture,
-};
+use crate::video::{Converter, adapter_name, create_device_on, create_texture, gpus};
+use crate::wait::{Timer, Wake};
 use naddle_core::{
     AudioPacket, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
     VideoFrame,
@@ -21,8 +20,11 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::IDXGIAdapter1;
+use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 #[derive(Clone, Debug)]
@@ -88,35 +90,27 @@ enum Video {
 }
 
 impl Video {
-    /// The graphics encoder, or the processor if that is unavailable or not wanted.
+    /// The graphics encoder, or with `processor` the processor.
     fn open(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         source: (u32, u32),
         format: VideoFormat,
-        force_cpu: bool,
+        processor: bool,
     ) -> Result<Self, CapabilityError> {
-        let graphics = || {
-            let size = (format.width, format.height);
-            let rate = format.frames_per_second;
-            let converter = Converter::new(device, context, source, size, rate)?;
-            let encoder = H264Encoder::new(device, format.clone())?;
-            Ok::<_, CapabilityError>(Self::Graphics(Box::new((converter, encoder))))
-        };
-        let refused = if force_cpu {
-            None
-        } else {
-            match graphics() {
-                Ok(video) => return Ok(video),
-                Err(error) => Some(error),
-            }
-        };
-        SoftwareEncoder::new(device, context, source, format.clone())
-            .map(|encoder| Self::Processor(Box::new(encoder)))
-            .map_err(|error| match refused {
-                Some(first) => CapabilityError(format!("{first}; and on the processor: {error}")),
-                None => error,
-            })
+        if processor {
+            return SoftwareEncoder::new(device, context, source, format)
+                .map(|encoder| Self::Processor(Box::new(encoder)));
+        }
+        let converter = Converter::new(
+            device,
+            context,
+            source,
+            (format.width, format.height),
+            format.frames_per_second,
+        )?;
+        let encoder = H264Encoder::new(device, format)?;
+        Ok(Self::Graphics(Box::new((converter, encoder))))
     }
 
     fn name(&self) -> String {
@@ -152,20 +146,20 @@ impl Video {
 
     fn ready(&self) -> bool {
         match self {
-            Self::Graphics(parts) => parts.1.ready(),
+            Self::Graphics(parts) => parts.1.ready() && parts.0.ready(),
             Self::Processor(_) => true,
         }
     }
 
     fn submit(
         &mut self,
-        picture: &ID3D11Texture2D,
+        picture: Option<&ID3D11Texture2D>,
         time: Duration,
         duration: Duration,
     ) -> Result<(), CapabilityError> {
         match self {
             Self::Graphics(parts) => {
-                let converted = parts.0.convert(picture)?;
+                let converted = parts.0.convert(picture, time)?;
                 parts.1.submit(&converted, time, duration)
             }
             Self::Processor(encoder) => encoder.submit(picture, time, duration),
@@ -174,7 +168,14 @@ impl Video {
 
     fn poll(&mut self, output: &mut Vec<EncodedFrame>) -> Result<(), CapabilityError> {
         match self {
-            Self::Graphics(parts) => parts.1.poll(output),
+            Self::Graphics(parts) => {
+                let first = output.len();
+                parts.1.poll(output)?;
+                for frame in &output[first..] {
+                    parts.0.release_through(frame.time);
+                }
+                Ok(())
+            }
             Self::Processor(encoder) => {
                 encoder.poll(output);
                 Ok(())
@@ -190,8 +191,101 @@ impl Video {
     }
 }
 
+/// Everything tied to one graphics card: device, capture, and the encoder on it.
+struct Pipeline {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    screen: ScreenSource,
+    captured: ID3D11Texture2D,
+    video: Video,
+    size: (u32, u32),
+}
+
+impl Pipeline {
+    /// `processor` encodes on the CPU instead of the card's encoder.
+    fn open(
+        adapter: Option<&IDXGIAdapter1>,
+        options: &RecorderOptions,
+        processor: bool,
+    ) -> Result<Self, CapabilityError> {
+        let (device, context) = create_device_on(adapter)?;
+        let screen = ScreenSource::start(&device, options.source)?;
+        // H.264 needs even dimensions.
+        let size = (screen.width & !1, screen.height & !1);
+        let captured = create_texture(
+            &device,
+            screen.width,
+            screen.height,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+        )?;
+        let video = Video::open(
+            &device,
+            &context,
+            (screen.width, screen.height),
+            VideoFormat {
+                width: size.0,
+                height: size.1,
+                frames_per_second: options.frames_per_second,
+                bits_per_second: options.bits_per_second,
+                sequence_header: Vec::new(),
+            },
+            processor,
+        )?;
+        Ok(Self {
+            device,
+            context,
+            screen,
+            captured,
+            video,
+            size,
+        })
+    }
+}
+
+/// The card that drives the captured display first, then the others: a hardware encoder on any
+/// card beats the processor. A chosen maker narrows the list to its cards.
+fn open_pipeline(options: &RecorderOptions) -> Result<Pipeline, CapabilityError> {
+    let monitor = match options.source {
+        SourceHandle::Monitor(monitor) => Some(HMONITOR(monitor as *mut _)),
+        // SAFETY: a stale handle gives no monitor rather than a fault.
+        SourceHandle::Window(window) => {
+            Some(unsafe { MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST) })
+        }
+        SourceHandle::Synthetic(..) => None,
+    };
+    let cards = gpus(monitor, options.adapter_vendor)?;
+    let mut refusals = Vec::new();
+    if !options.force_cpu {
+        for card in &cards {
+            match Pipeline::open(Some(card), options, false) {
+                Ok(pipeline) => return Ok(pipeline),
+                Err(error) => refusals.push(error.0),
+            }
+        }
+    }
+    Pipeline::open(cards.first(), options, true).map_err(|error| {
+        refusals.push(format!("and on the processor: {error}"));
+        CapabilityError(refusals.join("; "))
+    })
+}
+
+/// Commands to the capture thread; each one also wakes it.
+#[derive(Clone)]
+struct Commands {
+    sender: Sender<Command>,
+    wake: Arc<Wake>,
+}
+
+impl Commands {
+    fn send(&self, command: Command) -> Result<(), mpsc::SendError<Command>> {
+        let sent = self.sender.send(command);
+        self.wake.set();
+        sent
+    }
+}
+
 pub struct Recorder {
-    commands: Sender<Command>,
+    commands: Commands,
     thread: Option<JoinHandle<()>>,
     alive: Arc<AtomicBool>,
     masked: Arc<AtomicBool>,
@@ -217,7 +311,12 @@ fn now() -> Duration {
 
 impl Recorder {
     pub fn start(options: RecorderOptions) -> Result<Self, CapabilityError> {
-        let (commands, inbox) = mpsc::channel();
+        let (sender, inbox) = mpsc::channel();
+        let wake = Arc::new(Wake::new()?);
+        let commands = Commands {
+            sender,
+            wake: wake.clone(),
+        };
         let (ready, started) = mpsc::channel();
         let alive = Arc::new(AtomicBool::new(true));
         let failure = Arc::new(Mutex::new(None));
@@ -231,7 +330,13 @@ impl Recorder {
         let (running, reason) = (alive.clone(), failure.clone());
         let thread = std::thread::spawn(move || {
             if let Err(error) = run(
-                options, &inbox, &ready, &running, &masking, &filling, &counting,
+                options,
+                (&inbox, &wake),
+                &ready,
+                &running,
+                &masking,
+                &filling,
+                &counting,
             ) {
                 // Before readiness this answers `start`; afterwards nobody is listening.
                 let _ = ready.send(Err(CapabilityError(error.0.clone())));
@@ -321,7 +426,7 @@ impl Recorder {
 pub struct Clip {
     frozen: Frozen,
     routes: Vec<AudioRoute>,
-    commands: Sender<Command>,
+    commands: Commands,
 }
 
 impl Clip {
@@ -347,7 +452,7 @@ impl Drop for Recorder {
 
 fn run(
     options: RecorderOptions,
-    inbox: &Receiver<Command>,
+    (inbox, wake): (&Receiver<Command>, &Wake),
     ready: &Sender<Result<Started, CapabilityError>>,
     alive: &AtomicBool,
     masked: &AtomicBool,
@@ -355,33 +460,15 @@ fn run(
     counters: &Counters,
 ) -> Result<(), CapabilityError> {
     let _media = MediaFoundation::start()?;
-    let (device, context) = match options.adapter_vendor {
-        Some(vendor) => create_device_on(vendor)?,
-        None => create_device()?,
-    };
-    let screen = ScreenSource::start(&device, options.source)?;
-    // H.264 needs even dimensions.
-    let size = (screen.width & !1, screen.height & !1);
-    let mut captured = create_texture(
-        &device,
-        screen.width,
-        screen.height,
-        DXGI_FORMAT_B8G8R8A8_UNORM,
-    )?;
-    let mut black = create_black(&device, screen.width, screen.height)?;
-    let mut encoder = Video::open(
-        &device,
-        &context,
-        (screen.width, screen.height),
-        VideoFormat {
-            width: size.0,
-            height: size.1,
-            frames_per_second: options.frames_per_second,
-            bits_per_second: options.bits_per_second,
-            sequence_header: Vec::new(),
-        },
-        options.force_cpu,
-    )?;
+    let Pipeline {
+        device,
+        context,
+        screen,
+        mut captured,
+        video: mut encoder,
+        size,
+    } = open_pipeline(&options)?;
+    let timer = Timer::new()?;
     let (sink, sound) = mpsc::channel::<AudioChunk>();
     let mut streams = Vec::new();
     let mut missing_audio = Vec::new();
@@ -448,7 +535,7 @@ fn run(
             streams.clear();
         }
         if ended {
-            std::thread::sleep(Duration::from_millis(20));
+            timer.sleep(wake, Duration::from_millis(200));
             continue;
         }
         // Decided before any audio or picture from this moment is handled.
@@ -484,7 +571,6 @@ fn run(
             && encoder.rescale(&device, &context, (width, height))?
         {
             captured = create_texture(&device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM)?;
-            black = create_black(&device, width, height)?;
             have_picture = false;
         }
         encoder.poll(&mut encoded)?;
@@ -499,6 +585,7 @@ fn run(
         }
         buffered.store(replay.span().as_secs() as u32, Ordering::SeqCst);
         let present = now();
+        let mut busy = false;
         if have_picture && present >= next {
             // Just after a pause the cadence can land almost on the previous picture; two frames
             // that close upset players, so the second one is skipped.
@@ -507,7 +594,7 @@ fn run(
                 .filter(|&time| last_time.is_none_or(|last| time >= last + interval * 3 / 4));
             match due {
                 // A busy encoder is given until the next frame is due before this one is dropped.
-                Some(_) if !encoder.ready() && present < next + interval => {}
+                Some(_) if !encoder.ready() && present < next + interval => busy = true,
                 due => {
                     if due.is_some() && !encoder.ready() {
                         counters.dropped.fetch_add(1, Ordering::Relaxed);
@@ -515,9 +602,9 @@ fn run(
                     if let Some(time) = due.filter(|_| encoder.ready()) {
                         last_time = Some(time);
                         counters.submitted.fetch_add(1, Ordering::Relaxed);
+                        // Masking encodes black: the converter's background, with no input.
                         let masked = policy == Some(FocusPrivacy::MaskVideoKeepMic);
-                        let picture = if masked { &black } else { &captured };
-                        encoder.submit(picture, time, interval)?;
+                        encoder.submit((!masked).then_some(&captured), time, interval)?;
                     }
                     next += interval;
                 }
@@ -551,6 +638,20 @@ fn run(
                 });
             }
         }
-        std::thread::sleep(Duration::from_millis(1));
+        // Sleep until the next frame is due; commands cut the sleep short.
+        let mut delay = if holding {
+            Duration::from_millis(50)
+        } else if !have_picture {
+            Duration::from_millis(4)
+        } else if busy {
+            Duration::from_millis(2)
+        } else {
+            next.saturating_sub(now())
+        };
+        // Focus changes are noticed by polling, so keep that quick.
+        if focus_privacy.is_some() && matches!(options.source, SourceHandle::Window(_)) {
+            delay = delay.min(Duration::from_millis(10));
+        }
+        timer.sleep(wake, delay);
     }
 }

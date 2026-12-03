@@ -1,7 +1,10 @@
 //! Direct3D plumbing between the capture surface and the encoder.
 
 use crate::CapabilityError;
+use crate::encoder::ticks;
+use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
+use std::time::Duration;
 use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP,
@@ -11,7 +14,10 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIAdapter1, IDXGIFactory1,
+};
+use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::core::Interface;
 
 /// The name of the graphics card `device` runs on.
@@ -42,18 +48,48 @@ pub fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), Capability
     .or_else(|_| device_of(None, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT))
 }
 
-/// A device on the graphics card made by `vendor` (a PCI vendor number).
-pub(crate) fn create_device_on(
-    vendor: u32,
-) -> Result<(ID3D11Device, ID3D11DeviceContext), CapabilityError> {
-    // SAFETY: a factory and its adapters are only read; enumeration ends with an error.
-    let adapter = unsafe {
+/// The hardware graphics cards (a PCI vendor number narrows them), the one that drives `monitor`
+/// first. Empty on a machine with only a software renderer.
+pub(crate) fn gpus(
+    monitor: Option<HMONITOR>,
+    vendor: Option<u32>,
+) -> Result<Vec<IDXGIAdapter1>, CapabilityError> {
+    // SAFETY: a factory and its adapters and outputs are only read; enumeration ends with an error.
+    let mut found: Vec<IDXGIAdapter1> = unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
         (0..)
             .map_while(|index| factory.EnumAdapters1(index).ok())
-            .find(|adapter| adapter.GetDesc1().is_ok_and(|d| d.VendorId == vendor))
+            .filter(|adapter| {
+                adapter.GetDesc1().is_ok_and(|d| {
+                    d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
+                        && vendor.is_none_or(|v| d.VendorId == v)
+                })
+            })
+            .collect()
+    };
+    if let (Some(vendor), true) = (vendor, found.is_empty()) {
+        return Err(CapabilityError(format!(
+            "no graphics card from vendor {vendor:#06x}"
+        )));
     }
-    .ok_or_else(|| CapabilityError(format!("no graphics card from vendor {vendor:#06x}")))?;
+    // SAFETY: as above.
+    let drives = |adapter: &IDXGIAdapter1| unsafe {
+        (0..)
+            .map_while(|index| adapter.EnumOutputs(index).ok())
+            .any(|output| output.GetDesc().is_ok_and(|d| Some(d.Monitor) == monitor))
+    };
+    // A stable sort: only the owner moves to the front.
+    found.sort_by_key(|adapter| !drives(adapter));
+    Ok(found)
+}
+
+/// A device on one graphics card, or on the default one.
+pub(crate) fn create_device_on(
+    adapter: Option<&IDXGIAdapter1>,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), CapabilityError> {
+    let Some(adapter) = adapter else {
+        return create_device();
+    };
     device_of(
         Some(&adapter.cast()?),
         D3D_DRIVER_TYPE_UNKNOWN,
@@ -147,35 +183,55 @@ pub(crate) fn create_staging(
     texture.ok_or_else(|| CapabilityError("no staging texture".into()))
 }
 
-/// A black picture the same size as the captured one.
-pub(crate) fn create_black(
-    device: &ID3D11Device,
-    width: u32,
-    height: u32,
-) -> Result<ID3D11Texture2D, CapabilityError> {
-    let black = create_texture(device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM)?;
-    // SAFETY: the view is created for a render-target texture on this device.
+fn input_view(
+    video: &ID3D11VideoDevice,
+    enumerator: &ID3D11VideoProcessorEnumerator,
+    picture: &ID3D11Texture2D,
+) -> Result<ID3D11VideoProcessorInputView, CapabilityError> {
+    let description = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
+        FourCC: 0,
+        ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+        Anonymous: Default::default(),
+    };
+    let mut view = None;
+    // SAFETY: the view is created for a live texture on this device.
     unsafe {
-        let mut view = None;
-        device.CreateRenderTargetView(&black, None, Some(&mut view))?;
-        let view = view.ok_or_else(|| CapabilityError("no render target".into()))?;
-        let immediate = device.GetImmediateContext()?;
-        immediate.ClearRenderTargetView(&view, &[0.0, 0.0, 0.0, 1.0]);
+        video.CreateVideoProcessorInputView(picture, enumerator, &description, Some(&mut view))?;
     }
-    Ok(black)
+    view.ok_or_else(|| CapabilityError("no input view".into()))
 }
 
-/// Converts and scales a BGRA picture to the NV12 the encoder takes.
+/// Output pictures kept in rotation. The encoder may hold several; see `Converter::ready`.
+const RING: usize = 6;
+
+struct Slot {
+    texture: ID3D11Texture2D,
+    view: ID3D11VideoProcessorOutputView,
+}
+
+/// Converts and scales a BGRA picture to the NV12 the encoder takes, into a fixed ring of
+/// textures.
 pub struct Converter {
-    device: ID3D11Device,
     video: ID3D11VideoDevice,
     context: ID3D11VideoContext,
     enumerator: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
-    width: u32,
-    height: u32,
-    /// Where the picture lands: whole, undistorted and centred.
+    ring: Vec<Slot>,
+    /// The slot the next picture goes to.
+    next: usize,
+    /// Sample times (in Media Foundation ticks) of pictures the encoder may still hold, oldest
+    /// first. They leave in order, so the oldest slot is always the next one to come free.
+    held: VecDeque<i64>,
+    /// A one-pixel black picture, stretched over the output for a masked frame. (A stream with no
+    /// input crashes some drivers.)
+    black: ID3D11VideoProcessorInputView,
+    /// Where the picture lands, and the whole output.
     area: RECT,
+    whole: RECT,
+    /// Whether the destination rectangle is currently the whole output.
+    stretched: bool,
+    /// The last input picture and its view, since the same picture is often converted again.
+    input: Option<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
 }
 
 /// The largest centred rectangle of the output with the input's shape.
@@ -244,74 +300,199 @@ impl Converter {
             context.VideoProcessorSetOutputBackgroundColor(&processor, false, &black);
             (enumerator, processor)
         };
+        let ring = (0..RING)
+            .map(|_| {
+                let texture = create_texture(device, output.0, output.1, DXGI_FORMAT_NV12)?;
+                let description = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                    ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+                    Anonymous: Default::default(),
+                };
+                let mut view = None;
+                // SAFETY: the view is created for a live texture on this device.
+                unsafe {
+                    video.CreateVideoProcessorOutputView(
+                        &texture,
+                        &enumerator,
+                        &description,
+                        Some(&mut view),
+                    )?;
+                }
+                let view = view.ok_or_else(|| CapabilityError("no output view".into()))?;
+                Ok::<_, CapabilityError>(Slot { texture, view })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let area = fit(input, output);
+        let whole = RECT {
+            left: 0,
+            top: 0,
+            right: output.0 as i32,
+            bottom: output.1 as i32,
+        };
+        // SAFETY: the processor is live; the rectangle is copied during the call.
+        unsafe {
+            context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&area));
+        }
+        let pixel = create_texture(device, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+        // SAFETY: the view is created for a render-target texture on this device.
+        unsafe {
+            let mut target = None;
+            device.CreateRenderTargetView(&pixel, None, Some(&mut target))?;
+            let target = target.ok_or_else(|| CapabilityError("no render target".into()))?;
+            device
+                .GetImmediateContext()?
+                .ClearRenderTargetView(&target, &[0.0, 0.0, 0.0, 1.0]);
+        }
+        let black = input_view(&video, &enumerator, &pixel)?;
         Ok(Self {
-            device: device.clone(),
+            black,
+            area,
+            whole,
+            stretched: false,
             video,
             context,
             enumerator,
             processor,
-            width: output.0,
-            height: output.1,
-            area: fit(input, output),
+            ring,
+            next: 0,
+            held: VecDeque::new(),
+            input: None,
         })
     }
 
-    /// A new NV12 texture of `picture`.
-    // ponytail: a texture per frame, because the encoder holds them for an unknown time. Pool
-    // them if allocation shows up in a profile.
-    pub fn convert(&self, picture: &ID3D11Texture2D) -> Result<ID3D11Texture2D, CapabilityError> {
-        let target = create_texture(&self.device, self.width, self.height, DXGI_FORMAT_NV12)?;
-        let input_description = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
-            FourCC: 0,
-            ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-            Anonymous: Default::default(),
+    /// False while the encoder may still hold every texture of the ring: handing one out then
+    /// would overwrite a picture it is encoding.
+    pub fn ready(&self) -> bool {
+        self.held.len() < self.ring.len()
+    }
+
+    /// The encoder has produced the frame stamped `time`, so it is done with that picture and
+    /// every earlier one.
+    pub fn release_through(&mut self, time: Duration) {
+        let done = ticks(time);
+        while self.held.front().is_some_and(|&held| held <= done) {
+            self.held.pop_front();
+        }
+    }
+
+    /// The next ring texture holding `picture` as NV12, or black for `None`. Only call while
+    /// [`Self::ready`]; `time` is the sample time the encoder will be given.
+    pub fn convert(
+        &mut self,
+        picture: Option<&ID3D11Texture2D>,
+        time: Duration,
+    ) -> Result<ID3D11Texture2D, CapabilityError> {
+        debug_assert!(self.ready());
+        let input = match picture {
+            None => self.black.clone(),
+            Some(picture) => {
+                if self
+                    .input
+                    .as_ref()
+                    .is_none_or(|(cached, _)| cached.as_raw() != picture.as_raw())
+                {
+                    let view = input_view(&self.video, &self.enumerator, picture)?;
+                    self.input = Some((picture.clone(), view));
+                }
+                self.input.as_ref().map(|(_, view)| view.clone()).unwrap()
+            }
         };
-        let output_description = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-            ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-            Anonymous: Default::default(),
-        };
-        // SAFETY: both views are created for live textures on this device. The stream structure
-        // owns one reference to the input view, which is released after the blit.
+        let stretch = picture.is_none();
+        if stretch != self.stretched {
+            let area = if stretch { &self.whole } else { &self.area };
+            // SAFETY: the processor is live; the rectangle is copied during the call.
+            unsafe {
+                self.context
+                    .VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(area));
+            }
+            self.stretched = stretch;
+        }
+        let slot = &self.ring[self.next];
+        // SAFETY: the view and processor are live. The stream structure owns one reference to
+        // the input view, which is released after the blit.
         unsafe {
-            let mut input = None;
-            self.video.CreateVideoProcessorInputView(
-                picture,
-                &self.enumerator,
-                &input_description,
-                Some(&mut input),
-            )?;
-            let mut output = None;
-            self.video.CreateVideoProcessorOutputView(
-                &target,
-                &self.enumerator,
-                &output_description,
-                Some(&mut output),
-            )?;
-            let output = output.ok_or_else(|| CapabilityError("no output view".into()))?;
-            self.context.VideoProcessorSetStreamDestRect(
-                &self.processor,
-                0,
-                true,
-                Some(&self.area),
-            );
             let mut streams = [D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
-                pInputSurface: ManuallyDrop::new(input),
+                pInputSurface: ManuallyDrop::new(Some(input)),
                 ..Default::default()
             }];
             let result = self
                 .context
-                .VideoProcessorBlt(&self.processor, &output, 0, &streams);
+                .VideoProcessorBlt(&self.processor, &slot.view, 0, &streams);
             ManuallyDrop::drop(&mut streams[0].pInputSurface);
             result?;
         }
-        Ok(target)
+        self.held.push_back(ticks(time));
+        let texture = slot.texture.clone();
+        self.next = (self.next + 1) % self.ring.len();
+        Ok(texture)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fit;
+    use super::*;
+    use std::time::Duration;
+
+    /// The first luma byte of an NV12 texture.
+    fn first_luma(device: &ID3D11Device, texture: &ID3D11Texture2D) -> u8 {
+        let mut description = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: plain reads and a copy between textures of the same size and format on one
+        // device; the mapped pointer is valid for the first row until Unmap.
+        unsafe {
+            texture.GetDesc(&mut description);
+            description.Usage = D3D11_USAGE_STAGING;
+            description.BindFlags = 0;
+            description.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            let mut staging = None;
+            device
+                .CreateTexture2D(&description, None, Some(&mut staging))
+                .unwrap();
+            let staging = staging.unwrap();
+            let context = device.GetImmediateContext().unwrap();
+            context.CopyResource(&staging, texture);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .unwrap();
+            let luma = *mapped.pData.cast::<u8>();
+            context.Unmap(&staging, 0);
+            luma
+        }
+    }
+
+    #[test]
+    fn the_ring_waits_for_the_encoder_and_a_masked_frame_is_black() {
+        // Needs a Direct3D device with video support; hosted runners without one skip.
+        let Ok((device, context)) = create_device() else {
+            return;
+        };
+        let Ok(mut converter) = Converter::new(&device, &context, (320, 240), (320, 240), 60)
+        else {
+            return;
+        };
+        let white = create_texture(&device, 320, 240, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
+        // SAFETY: a render-target view of a texture made on this device.
+        unsafe {
+            let mut view = None;
+            device
+                .CreateRenderTargetView(&white, None, Some(&mut view))
+                .unwrap();
+            context.ClearRenderTargetView(&view.unwrap(), &[1.0; 4]);
+        }
+        let frame = Duration::from_millis(17);
+        for index in 0..RING as u32 {
+            assert!(converter.ready());
+            let texture = converter.convert(Some(&white), frame * index).unwrap();
+            assert!(first_luma(&device, &texture) > 200);
+        }
+        // Every texture may still be in the encoder: none is handed out.
+        assert!(!converter.ready());
+        converter.release_through(frame);
+        assert!(converter.ready());
+        // The slot that comes round again held white; a masked frame must overwrite it.
+        let masked = converter.convert(None, frame * 10).unwrap();
+        assert!(first_luma(&device, &masked) < 30);
+    }
 
     #[test]
     fn a_picture_of_another_shape_is_fitted_not_stretched() {

@@ -48,6 +48,11 @@ pub(crate) fn video_type(
         kind.SetUINT64(&MF_MT_FRAME_RATE, pair(format.frames_per_second, 1))?;
         kind.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pair(1, 1))?;
         kind.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        // BT.709 with studio range: what the converter writes and players assume for HD.
+        kind.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
+        kind.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
+        kind.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
+        kind.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
         if *subtype == MFVideoFormat_H264 {
             kind.SetUINT32(&MF_MT_AVG_BITRATE, format.bits_per_second)?;
             kind.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
@@ -104,15 +109,28 @@ pub(crate) fn tune(transform: &IMFTransform, format: &VideoFormat) {
     let Ok(codec) = transform.cast::<ICodecAPI>() else {
         return;
     };
-    let rate = eAVEncCommonRateControlMode_CBR.0 as u32;
     // SAFETY: each value is a plain number or flag read during the call.
     unsafe {
         // No B-frames keeps decode order equal to time order.
         let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
         let two_seconds = VARIANT::from(format.frames_per_second * 2);
         let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &two_seconds);
-        // Without a rate mode some drivers spend far more than the requested bitrate.
-        let _ = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &VARIANT::from(rate));
+        // Without a rate mode some drivers spend far more than the requested bitrate. Variable
+        // rate with a ceiling saves bits on still scenes; where the encoder refuses it, constant.
+        let mode = |mode: i32| VARIANT::from(mode as u32);
+        let variable = codec.SetValue(
+            &CODECAPI_AVEncCommonRateControlMode,
+            &mode(eAVEncCommonRateControlMode_PeakConstrainedVBR.0),
+        );
+        if variable.is_ok() {
+            let peak = VARIANT::from(format.bits_per_second / 2 * 3);
+            let _ = codec.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &peak);
+        } else {
+            let _ = codec.SetValue(
+                &CODECAPI_AVEncCommonRateControlMode,
+                &mode(eAVEncCommonRateControlMode_CBR.0),
+            );
+        }
         let bits = VARIANT::from(format.bits_per_second);
         let _ = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bits);
     }

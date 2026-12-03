@@ -19,6 +19,7 @@ mod tray;
 mod trim;
 mod usage;
 mod video;
+mod wait;
 pub mod wasapi;
 
 pub use capability::CapabilityError;

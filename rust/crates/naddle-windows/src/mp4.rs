@@ -185,7 +185,9 @@ mod tests {
         let picture = create_texture(&device, 320, 240, DXGI_FORMAT_B8G8R8A8_UNORM).ok()?;
         let mut encoded = Vec::new();
         for index in 0..600u32 {
-            encoder.submit(&picture, FRAME * index, FRAME).unwrap();
+            encoder
+                .submit(Some(&picture), FRAME * index, FRAME)
+                .unwrap();
         }
         encoder.poll(&mut encoded);
         let frames = encoded

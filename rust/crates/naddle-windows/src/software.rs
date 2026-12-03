@@ -13,6 +13,13 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Media::MediaFoundation::*;
 
+/// An NV12 picture of studio-range black.
+fn black(width: usize, height: usize) -> Vec<u8> {
+    let mut picture = vec![16; width * height];
+    picture.resize(width * height * 3 / 2, 128);
+    picture
+}
+
 pub(crate) struct SoftwareEncoder {
     transform: IMFTransform,
     context: ID3D11DeviceContext,
@@ -56,25 +63,30 @@ impl SoftwareEncoder {
         })
     }
 
+    /// `None` encodes a black picture.
     pub fn submit(
         &mut self,
-        picture: &ID3D11Texture2D,
+        picture: Option<&ID3D11Texture2D>,
         time: Duration,
         duration: Duration,
     ) -> Result<(), CapabilityError> {
         let (width, height) = (self.format.width as usize, self.format.height as usize);
         // SAFETY: the staging texture matches the picture's size and format. The mapped pointer
         // covers `RowPitch` bytes for each of its rows until Unmap.
-        let nv12 = unsafe {
-            self.context.CopyResource(&self.staging, picture);
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context
-                .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-            let stride = mapped.RowPitch as usize;
-            let bgra = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), stride * height);
-            let nv12 = nv12::from_bgra(bgra, stride, width, height);
-            self.context.Unmap(&self.staging, 0);
-            nv12
+        let nv12 = match picture {
+            None => black(width, height),
+            // SAFETY: as above.
+            Some(picture) => unsafe {
+                self.context.CopyResource(&self.staging, picture);
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                self.context
+                    .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                let stride = mapped.RowPitch as usize;
+                let bgra = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), stride * height);
+                let nv12 = nv12::from_bgra(bgra, stride, width, height);
+                self.context.Unmap(&self.staging, 0);
+                nv12
+            },
         };
         // SAFETY: the buffer is created for exactly these bytes and written while locked.
         unsafe {
