@@ -117,7 +117,7 @@ export function Replay({ snapshot, clips, run, open }: Props) {
               <dt>Source</dt>
               <dd>{status.capture_mode === "AutoGame" ? "Auto Game" : status.capture_mode}</dd>
               <dt>Sound</dt>
-              <dd>{status.audio_routes.join(", ") || "None"}</dd>
+              <dd>{status.audio_routes.map((r) => (r === "VoiceChat" ? "Voice chat" : r)).join(", ") || "None"}</dd>
               <dt>Free space</dt>
               <dd>{status.storage.free_bytes === null ? "Unknown" : size(status.storage.free_bytes)}</dd>
             </dl>

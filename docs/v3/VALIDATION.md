@@ -24,6 +24,11 @@ GPU), AI box (Quadro P400; it also has an RTX 5000 and a GTX 970 that were not r
 | Half-Life 2 at 4K60 on the owner's HDR screen, borderless and exclusive full screen, H.264 and HEVC: every frame present, no gap over 16.7 ms; save, marker and recording by key presses sent by script; saving after three minutes from disk | desktop, played by script |
 | HDR to SDR: a recorded frame against the game's own screenshot is within about 1 level of 255, and 252 becomes 248 at the highlight roll-off | desktop, LG 4K HDR screen |
 | Game sound on its own track | desktop, real devices |
+| Cyberpunk 2077 with its own HDR output (scRGB, 4K), start-up and main menu: natural colours, one frame missed in 47 s, while loading | desktop |
+| A spoken voice on the microphone track and the mix only | desktop, computer speech through a virtual cable |
+| A voice program built like Discord (Chromium, sound from a child process) on the voice track and the mix only | desktop, a Chromium window |
+| The save sound plays | desktop, measured from the Host's own output |
+| Studio: save, Library, Copy; the clip pastes as a complete MP4 file into a Chromium page | desktop |
 | Clips, recordings, recovered and trimmed files play and seek with the right length | Chromium |
 
 ## Passed with the engine before it (2026-11-26), not repeated
@@ -33,12 +38,11 @@ recording; V2 settings import and undo. All on the desktop.
 
 ## Not run
 
-- Switching HDR while recording; a game that itself outputs HDR (Half-Life 2 is SDR on an HDR desktop).
-- Games other than Half-Life 2 with this engine.
-- A voice call on its own track: Discord's sound can be opened, but nobody was talking. The microphone track held
-  only faint noise (peak -56 dB), so a spoken voice is not checked.
+- Switching HDR while recording.
+- Playing a modern game (only Cyberpunk 2077's menu was recorded), and games with anti-cheat.
+- Discord itself, in a call and as the place to paste. A Chromium window stood in for it. A clip over Discord's
+  upload limit is refused by Discord.
 - A device unplugged while recording.
-- The save sound by ear, and pasting a copied clip into Discord.
 - The recommended-settings button judged on real PCs.
 - A slow or full disk, low disk space, a long recording, the 2-hour soak.
 - Sleep and resume, a crash during a save, replugging a display, an Explorer restart, exclusive full screen.

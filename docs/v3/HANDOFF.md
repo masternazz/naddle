@@ -31,15 +31,16 @@ GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3
 
 ## Next steps
 
-1. With the owner: talk on Discord while recording and check the voice and microphone tracks; hear the save
-   sound; paste a copied clip into Discord; try a game they play.
+1. With the owner, optional: one Discord call while recording, and one evening of normal play. Everything else in
+   their list was checked with stand-ins (`VALIDATION.md`).
 2. Fix what that finds. Then ask before pushing and releasing 0.3.0.
 3. After that: the 2-hour soak, weak PCs with a real game, and code signing, without which Smart App Control can
    block Naddle.
 
 How the real-game test ran: Half-Life 2 started as `hl2.exe -game <temporary folder>` with a copied `gameinfo.txt`
 whose write path is that folder, so the owner's saves and settings were not touched; Steam must be running. Keys
-were sent only while the game was in front. `timedemo` gives the frame rate without extra tools.
+were sent only while the game was in front. Studio was driven through UI Automation, because this WebView2 ignores
+its remote debugging port. `timedemo` gives the frame rate without extra tools.
 
 ## Where to look in the code
 
