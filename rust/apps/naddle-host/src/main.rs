@@ -3,7 +3,7 @@
 
 mod self_test;
 
-use naddle_host::{HostApp, HostPaths, WindowsCapture, default_hotkeys};
+use naddle_host::{HostApp, HostPaths, WindowsCapture};
 use naddle_windows::Shell;
 use std::error::Error;
 use std::path::PathBuf;
@@ -24,22 +24,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &naddle_ipc::user_pipe_name()?,
         Box::new(WindowsCapture::default()),
     )?;
-    let hotkeys = default_hotkeys().map(|(hotkey, _)| hotkey);
     let (sender, events) = tokio::sync::mpsc::channel(16);
-    let shell = Shell::start(&hotkeys, move |event| {
+    let shell = Shell::start(move |event| {
         // A full queue means the Host is busy; dropping a repeat key press is harmless.
         let _ = sender.try_send(event);
     })?;
-    for index in shell.unavailable_hotkeys() {
-        eprintln!("hotkey {} is in use by another program", hotkeys[*index]);
-    }
     println!("Naddle V3 Host is running (experimental). Quit from the tray icon.");
     if let Some(detail) = app.service().status_now().detail {
         println!("{detail}");
     }
     let notifier = shell.notifier();
     let outcome = app
-        .run(events, move |tip, balloon| notifier.show(tip, balloon))
+        .run(
+            events,
+            move |tip, balloon| notifier.show(tip, balloon),
+            move |chords| notifier.set_hotkeys(chords),
+        )
         .await;
     drop(shell);
     outcome

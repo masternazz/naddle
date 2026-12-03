@@ -1,6 +1,7 @@
 //! The Host's tray icon and hotkeys, on a thread that does nothing but pump their messages.
 
-use crate::hotkeys::{self, Hotkey};
+use crate::hotkeys;
+use naddle_core::Chord;
 use std::cell::RefCell;
 use std::io;
 use std::sync::mpsc;
@@ -14,15 +15,18 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_STRING, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW,
+    SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
+    WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WNDCLASSW,
 };
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
 /// Carries a boxed [`Notice`] to the shell thread.
 const NOTICE_MESSAGE: u32 = WM_APP + 2;
+/// Carries a [`HotkeyRequest`]; sent, so the answer is ready when the call returns.
+const HOTKEYS_MESSAGE: u32 = WM_APP + 3;
 const CLASS: &str = "NaddleV3HostWindow";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +48,7 @@ const MENU: [(&str, TrayAction); 4] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellEvent {
     Tray(TrayAction),
-    /// Index into the hotkeys given to [`Shell::start`].
+    /// Index into the chords last given to [`Notifier::set_hotkeys`].
     Hotkey(usize),
 }
 
@@ -55,6 +59,13 @@ thread_local! {
     static TIP: RefCell<String> = RefCell::new("Naddle".into());
     /// The message Explorer broadcasts when it has made a new taskbar.
     static TASKBAR_CREATED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// How many hotkeys are registered on the shell thread.
+    static REGISTERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct HotkeyRequest {
+    chords: Vec<Chord>,
+    unavailable: Vec<usize>,
 }
 
 struct Notice {
@@ -69,6 +80,25 @@ pub struct Notifier {
 }
 
 impl Notifier {
+    /// Replaces the registered hotkeys. Returns the indexes another program already holds.
+    pub fn set_hotkeys(&self, chords: &[Chord]) -> Vec<usize> {
+        let mut request = HotkeyRequest {
+            chords: chords.to_vec(),
+            unavailable: Vec::new(),
+        };
+        // SAFETY: SendMessageW returns only after the window procedure has finished with
+        // `request`, which lives on this stack frame until then.
+        unsafe {
+            SendMessageW(
+                self.window as HWND,
+                HOTKEYS_MESSAGE,
+                0,
+                (&raw mut request) as LPARAM,
+            )
+        };
+        request.unavailable
+    }
+
     /// Sets the tooltip, and pops up `balloon` if given.
     pub fn show(&self, tip: &str, balloon: Option<&str>) {
         let notice = Box::into_raw(Box::new(Notice {
@@ -111,16 +141,12 @@ fn wide(text: &str) -> Vec<u16> {
 pub struct Shell {
     window: isize,
     thread: Option<JoinHandle<()>>,
-    unavailable: Vec<usize>,
 }
 
 impl Shell {
-    /// `on_event` runs on the shell thread and must return quickly.
-    pub fn start(
-        hotkeys: &[Hotkey],
-        on_event: impl Fn(ShellEvent) + Send + 'static,
-    ) -> io::Result<Self> {
-        let hotkeys = hotkeys.to_vec();
+    /// `on_event` runs on the shell thread and must return quickly. No hotkeys are registered
+    /// until [`Notifier::set_hotkeys`] is called.
+    pub fn start(on_event: impl Fn(ShellEvent) + Send + 'static) -> io::Result<Self> {
         let (ready, started) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             SINK.set(Some(Box::new(on_event)));
@@ -131,12 +157,11 @@ impl Shell {
                     return;
                 }
             };
-            let unavailable = hotkeys::register(window, &hotkeys);
             let mut icon = icon_data(window);
             // SAFETY: `icon` is fully initialised and names a window owned by this thread. A
             // failure (no taskbar yet) leaves hotkeys working.
             unsafe { Shell_NotifyIconW(NIM_ADD, &icon) };
-            let _ = ready.send(Ok((window as isize, unavailable)));
+            let _ = ready.send(Ok(window as isize));
             // SAFETY: a standard message loop over a zero-initialised, writable MSG.
             unsafe {
                 let mut message: MSG = std::mem::zeroed();
@@ -147,13 +172,12 @@ impl Shell {
                 Shell_NotifyIconW(NIM_DELETE, &icon);
             }
         });
-        let (window, unavailable) = started
+        let window = started
             .recv()
             .map_err(|_| io::Error::other("the tray thread ended during startup"))??;
         Ok(Self {
             window,
             thread: Some(thread),
-            unavailable,
         })
     }
 
@@ -161,11 +185,6 @@ impl Shell {
         Notifier {
             window: self.window,
         }
-    }
-
-    /// Indexes of hotkeys another program already owns.
-    pub fn unavailable_hotkeys(&self) -> &[usize] {
-        &self.unavailable
     }
 }
 
@@ -287,6 +306,13 @@ unsafe extern "system" fn window_procedure(
             unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) };
         }
         WM_HOTKEY => emit(ShellEvent::Hotkey(wparam)),
+        HOTKEYS_MESSAGE => {
+            // SAFETY: the pointer is the request that `Notifier::set_hotkeys` is blocked on.
+            let request = unsafe { &mut *(lparam as *mut HotkeyRequest) };
+            let previous = REGISTERED.get();
+            request.unavailable = hotkeys::replace(window, previous, &request.chords);
+            REGISTERED.set(request.chords.len());
+        }
         TRAY_MESSAGE => {
             if matches!(lparam as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
                 show_menu(window);

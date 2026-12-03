@@ -1,7 +1,7 @@
 //! One serialised entry point for Studio, hotkeys and the tray.
 
-use crate::{HostLifecycle, HotkeyAction};
-use naddle_core::HostStatus;
+use crate::{HostLifecycle, hotkeys};
+use naddle_core::{HostStatus, HotkeyAction};
 use naddle_ipc::{HostCommand, HostHandler, ReplyCode};
 use std::sync::{Mutex, MutexGuard};
 
@@ -22,8 +22,8 @@ impl HostService {
         self.lifecycle().status()
     }
 
-    pub fn perform(&self, action: HotkeyAction) -> ReplyCode {
-        let command = action.command(&self.status_now());
+    pub fn perform(&self, action: &HotkeyAction) -> ReplyCode {
+        let command = hotkeys::command(action, &self.status_now());
         self.execute(&command)
     }
 }

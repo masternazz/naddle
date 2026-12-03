@@ -4,6 +4,7 @@ mod auto_game;
 mod catalog;
 mod config;
 mod error;
+mod hotkey;
 mod library;
 mod privacy;
 mod profile;
@@ -15,8 +16,12 @@ mod v2_import;
 
 pub use auto_game::{GameWindow, Settle, has_profile, is_game};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
-pub use config::{CaptureMode, EncoderChoice, FocusPrivacy, RecorderSettings, V3Config};
+pub use config::{
+    CaptureMode, EncoderChoice, FocusPrivacy, RecorderSettings, V3Config, parse_window_value,
+    window_value,
+};
 pub use error::StoreError;
+pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, default_hotkeys};
 pub use library::{ClipFile, Favorites, clip_inside, clip_key, restore, scan, trash, unused_path};
 pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, VideoOutput};
 pub use profile::{

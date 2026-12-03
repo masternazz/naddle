@@ -1,17 +1,83 @@
 import { useEffect, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
-import type { Display, FocusPrivacy, Settings } from "../lib/contracts";
+import type { Display, FocusPrivacy, HotkeyAction, HotkeyBinding, Settings } from "../lib/contracts";
 import { useConfig } from "./useConfig";
 import { V2Import } from "./V2Import";
 
 const GB = 1024 ** 3;
 
+const NAMED_KEYS: Record<string, string> = {
+  Insert: "Insert", Delete: "Delete", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown",
+  ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
+  Pause: "Pause", PrintScreen: "PrintScreen", ScrollLock: "ScrollLock",
+  NumpadAdd: "NumpadAdd", NumpadSubtract: "NumpadSubtract", NumpadMultiply: "NumpadMultiply",
+  NumpadDecimal: "NumpadDecimal", NumpadDivide: "NumpadDivide",
+};
+
+/** The chord text for a key press, or null for a modifier alone or a key Naddle cannot bind. */
+function chordFrom(event: React.KeyboardEvent): string | null {
+  const code = event.code;
+  let key = NAMED_KEYS[code];
+  const letter = /^Key([A-Z])$/.exec(code);
+  const digit = /^(?:Digit|Numpad)([0-9])$/.exec(code);
+  const fkey = /^F(\d{1,2})$/.exec(code);
+  if (letter) key = letter[1];
+  else if (digit) key = code.startsWith("Numpad") ? `Numpad${digit[1]}` : digit[1];
+  else if (fkey && Number(fkey[1]) >= 1 && Number(fkey[1]) <= 24 && Number(fkey[1]) !== 12) key = `F${fkey[1]}`;
+  if (!key) return null;
+  const modifiers = [
+    event.ctrlKey && "Ctrl",
+    event.altKey && "Alt",
+    event.shiftKey && "Shift",
+    event.metaKey && "Win",
+  ].filter(Boolean);
+  return [...modifiers, key].join("+");
+}
+
+function HotkeyRow({ binding, taken, onChange, onRemove }: {
+  binding: HotkeyBinding;
+  taken: boolean;
+  onChange: (next: HotkeyBinding) => void;
+  onRemove: () => void;
+}) {
+  const kind = typeof binding.action === "string" ? binding.action : "SaveReplay";
+  const seconds = typeof binding.action === "string" ? 30 : binding.action.SaveReplay.seconds;
+  const setAction = (action: HotkeyAction) => onChange({ ...binding, action });
+  return (
+    <div className="hotkey-row">
+      <select aria-label="Action" value={kind}
+        onChange={(e) => setAction(e.target.value === "SaveReplay" ? { SaveReplay: { seconds } } : (e.target.value as "PauseResume" | "Marker"))}>
+        <option value="SaveReplay">Save the last</option>
+        <option value="PauseResume">Pause or resume</option>
+        <option value="Marker">Add a marker</option>
+      </select>
+      {kind === "SaveReplay" ? (
+        <input aria-label="Seconds" type="number" min={5} max={1200} required value={seconds}
+          onChange={(e) => setAction({ SaveReplay: { seconds: Number(e.target.value) } })} />
+      ) : <span className="note">&nbsp;</span>}
+      <div>
+        <input aria-label="Keys" readOnly placeholder="Press keys" value={binding.keys}
+          onKeyDown={(e) => {
+            const chord = chordFrom(e);
+            if (!chord) return;
+            e.preventDefault();
+            onChange({ ...binding, keys: chord });
+          }} />
+        {taken && <span className="taken">In use by another program</span>}
+      </div>
+      <button type="button" onClick={onRemove}>Remove</button>
+    </div>
+  );
+}
+
 export function SettingsPage({ run }: { run: Run }) {
   const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
   const [displays, setDisplays] = useState<Display[]>([]);
+  const [taken, setTaken] = useState<string[]>([]);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
+    api.status().then((snapshot) => setTaken(snapshot.status?.unavailable_hotkeys ?? []), () => setTaken([]));
   }, []);
   if (!draft) return <p className="empty">Loading settings…</p>;
 
@@ -124,10 +190,24 @@ export function SettingsPage({ run }: { run: Run }) {
         </label>
       </fieldset>
 
+      <fieldset>
+        <legend>Hotkeys</legend>
+        {draft.hotkeys.map((binding, index) => (
+          <HotkeyRow key={index} binding={binding}
+            taken={taken.some((chord) => chord.toLowerCase() === binding.keys.toLowerCase())}
+            onChange={(next) => setDraft({ ...draft, hotkeys: draft.hotkeys.map((item, at) => (at === index ? next : item)) })}
+            onRemove={() => setDraft({ ...draft, hotkeys: draft.hotkeys.filter((_, at) => at !== index) })} />
+        ))}
+        <button type="button" onClick={() => setDraft({ ...draft, hotkeys: [...draft.hotkeys, { keys: "", action: "Marker" }] })}>
+          Add hotkey
+        </button>
+        <p className="note">Hotkeys work while the recorder runs. Windows keys and F12 are not available.</p>
+      </fieldset>
+
       <V2Import run={run} onChanged={reload} />
 
       <div className="savebar">
-        <button type="submit" className="primary" disabled={!changed}>Save settings</button>
+        <button type="submit" className="primary" disabled={!changed || draft.hotkeys.some((binding) => !binding.keys)}>Save settings</button>
         <button type="button" disabled={!changed} onClick={discard}>Discard</button>
         <span className="note">Changing capture or quality restarts the buffer.</span>
       </div>

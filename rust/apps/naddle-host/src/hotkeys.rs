@@ -1,31 +1,13 @@
-use naddle_core::HostStatus;
+use naddle_core::{HostStatus, HotkeyAction};
 use naddle_ipc::HostCommand;
-use naddle_windows::Hotkey;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HotkeyAction {
-    Save(u32),
-    TogglePause,
-    Marker,
-}
-
-impl HotkeyAction {
-    pub fn command(self, status: &HostStatus) -> HostCommand {
-        match self {
-            Self::Save(seconds) => HostCommand::SaveReplay { seconds },
-            Self::TogglePause => HostCommand::SetPaused {
-                paused: !status.paused,
-            },
-            Self::Marker => HostCommand::AddMarker,
-        }
+/// The command a hotkey or tray item sends to the Host.
+pub(crate) fn command(action: &HotkeyAction, status: &HostStatus) -> HostCommand {
+    match *action {
+        HotkeyAction::SaveReplay { seconds } => HostCommand::SaveReplay { seconds },
+        HotkeyAction::PauseResume => HostCommand::SetPaused {
+            paused: !status.paused,
+        },
+        HotkeyAction::Marker => HostCommand::AddMarker,
     }
-}
-
-/// Ctrl+Shift+F8, F9 and F10, as in V2.
-pub fn default_hotkeys() -> [(Hotkey, HotkeyAction); 3] {
-    [
-        (Hotkey::ctrl_shift_function(8), HotkeyAction::Save(30)),
-        (Hotkey::ctrl_shift_function(9), HotkeyAction::Save(60)),
-        (Hotkey::ctrl_shift_function(10), HotkeyAction::Save(120)),
-    ]
 }

@@ -20,6 +20,11 @@ export function demoApi(): Api {
       excluded_executables: [],
     },
     profiles: [],
+    hotkeys: [
+      { keys: "Ctrl+Shift+F8", action: { SaveReplay: { seconds: 30 } } },
+      { keys: "Ctrl+Shift+F9", action: { SaveReplay: { seconds: 60 } } },
+      { keys: "Ctrl+Shift+F10", action: { SaveReplay: { seconds: 120 } } },
+    ],
   };
   const hour = 3_600_000;
   let beforeImport: Config | null = null;
@@ -48,6 +53,7 @@ export function demoApi(): Api {
         audio_routes: ["System", "Microphone"],
         revision: 0,
         detail: null,
+        unavailable_hotkeys: [],
       },
     }),
     startRecorder: async () => {},

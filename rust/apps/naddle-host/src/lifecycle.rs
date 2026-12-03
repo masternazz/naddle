@@ -3,8 +3,8 @@
 use crate::{RecoveryJournal, SettingsSource};
 use naddle_core::{
     AudioRoute, CaptureKind, CaptureMode, Document, ExecutableIdentity, FocusPrivacy, GameWindow,
-    HostStatus, RecorderPhase, RecorderSettings, StorageDecision, StorageHealth, StoreError,
-    V3Config, decide_storage, has_profile, is_game, resolve_profile,
+    HostStatus, HotkeyBinding, RecorderPhase, RecorderSettings, StorageDecision, StorageHealth,
+    StoreError, V3Config, decide_storage, has_profile, is_game, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
 use std::path::{Path, PathBuf};
@@ -98,6 +98,8 @@ pub struct HostLifecycle {
     broke: bool,
     /// A problem that does not stop the buffer, such as a failed save.
     notice: Option<String>,
+    /// Hotkey chords another program holds, as the Shell reported them.
+    unavailable_hotkeys: Vec<String>,
 }
 
 /// The folder a clip belongs in: the game's program name, or what kind of source was recorded.
@@ -171,6 +173,7 @@ impl HostLifecycle {
             waited: 0,
             broke: false,
             notice: None,
+            unavailable_hotkeys: Vec::new(),
         })
     }
 
@@ -219,6 +222,15 @@ impl HostLifecycle {
 
     pub fn clip_root(&self) -> &Path {
         &self.config.clip_root
+    }
+
+    /// The hotkeys as saved. The app registers them and reports back with `set_unavailable_hotkeys`.
+    pub fn hotkeys(&self) -> Vec<HotkeyBinding> {
+        self.config.hotkeys.clone()
+    }
+
+    pub fn set_unavailable_hotkeys(&mut self, chords: Vec<String>) {
+        self.unavailable_hotkeys = chords;
     }
 
     /// Applies the storage reserve, then restarts a pipeline whose target or device went away.
@@ -452,6 +464,7 @@ impl HostLifecycle {
             audio_routes,
             revision: self.revision,
             detail,
+            unavailable_hotkeys: self.unavailable_hotkeys.clone(),
         }
     }
 

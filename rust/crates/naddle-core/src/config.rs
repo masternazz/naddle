@@ -1,6 +1,7 @@
-use crate::{Document, GameProfile};
+use crate::{Document, GameProfile, HotkeyBinding, default_hotkeys};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::path::Path;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +84,21 @@ pub struct V3Config {
     pub clip_root: PathBuf,
     pub defaults: RecorderSettings,
     pub profiles: Vec<GameProfile>,
+    /// Missing in an older file means the defaults; an empty list means no hotkeys.
+    #[serde(default = "default_hotkeys")]
+    pub hotkeys: Vec<HotkeyBinding>,
+}
+
+/// The saved form of a chosen window: its handle, then the program that owned it.
+pub fn window_value(handle: isize, executable: &Path) -> String {
+    format!("window:0x{handle:x}:{}", executable.display())
+}
+
+/// Reads a saved window back. `None` for values saved before the program was kept.
+pub fn parse_window_value(value: &str) -> Option<(isize, PathBuf)> {
+    let (hex, executable) = value.strip_prefix("window:0x")?.split_once(':')?;
+    let handle = isize::from_str_radix(hex, 16).ok()?;
+    (!executable.is_empty()).then(|| (handle, PathBuf::from(executable)))
 }
 
 impl V3Config {
@@ -92,6 +108,7 @@ impl V3Config {
             clip_root,
             defaults: RecorderSettings::default(),
             profiles: Vec::new(),
+            hotkeys: default_hotkeys(),
         }
     }
 }
@@ -107,6 +124,13 @@ impl Document for V3Config {
             return Err("clip folder must be an absolute path".into());
         }
         self.defaults.validate()?;
+        let mut chords = HashSet::new();
+        for binding in &self.hotkeys {
+            let chord = binding.chord()?;
+            if !chords.insert(chord.clone()) {
+                return Err(format!("two hotkeys use {chord}"));
+            }
+        }
         let mut matchers = HashSet::new();
         for profile in &self.profiles {
             let key = profile.matcher.key();
