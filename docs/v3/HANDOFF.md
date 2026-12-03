@@ -8,53 +8,46 @@ build order, open questions).
 The owner wants V3 to replace Medal and NVIDIA's Instant Replay: reliable, light on RAM, CPU and
 GPU, separate audio tracks, and a real Studio app.
 
-## Where things are
+## Plan
 
-All under `H:\vscode\_archive\`:
+`docs/superpowers/plans/2026-12-02-v3-lightweight-and-parity.md` (approved by the owner): tasks A1-A7
+(engine) and B1-B6 (app), the rules for agents, and the decisions. The lead dispatches helper
+agents per task, reviews every diff, merges and verifies. Measured numbers: `docs/v3/PERFORMANCE.md`.
 
-| Folder | What | State |
+## Where things are (paused 2026-12-02, evening)
+
+All under `H:scode\_archive\`. Nothing since `6b52e1e` is pushed.
+
+| Folder | Branch | State |
 |---|---|---|
-| `naddle-v3-rust-rewrite` | V3: `rust/` host, `studio/` Tauri + React. Branch `feat/naddle-v3` | pushed at `6b52e1e`; newer work uncommitted |
-| `naddle-v2-recorder-core` | V2, C++. PR 28 open | `6c2e1f0` |
+| `naddle-v3-rust-rewrite` | `feat/naddle-v3` | A1-A3, B1, B2, B4 merged at `f9f4edd`, checks passed. **Uncommitted, unfinished A4** (devices, per-program audio): `audio_plan.rs`, `process_audio.rs`, edits in `audio.rs`, `recorder.rs`, `mp4.rs`, Host, doctor. Not known to compile. |
+| `naddle-v3-app` | `feat/naddle-v3-app` | B3 (audio device settings) committed at `7ed2399`, **not reviewed or merged**. **Uncommitted, unfinished B5** (markers): `replay.rs`, `library.rs`, `recorder.rs`. |
+| `naddle-v3-lead` | `lead/fixes` | Lead's fixes, committed, **not merged**: recording without a graphics driver works again (A1 broke it), missed frames are counted, fastest processor encoding. |
+| `naddle-v2-recorder-core` | V2, C++, PR 28 open | `6c2e1f0` |
 | `naddle` | base checkout | has an uncommitted `apps/recorder-host/main.cpp`; leave it alone |
 
 GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 (V3).
-alpha.3 has the installer zip; its CI passed.
 
-## Work in progress (uncommitted)
+## Next steps
 
-The owner approved this order: **four bug fixes, then custom hotkeys, mic/output device choice,
-separate game and voice audio.**
-
-The four fixes are written:
-
-1. A reused window handle is no longer captured: `window_owner` plus `check_owner` in
-   `windows_capture.rs`.
-2. Hotkey and tray actions run in a `JoinSet`, so a save no longer blocks the main loop (`app.rs`).
-3. A failed capture shows "Capture failed: ..." and is retried, instead of "The game closed"
-   (`CapturePort::failure`, `broke` in `lifecycle.rs`).
-4. `HostStatus.paused` carries the user's choice, so tray and Studio Pause cannot get stuck.
-
-**Not verified yet.** `tsc` and the 8 Studio tests passed. Rust did not compile on the first try
-(missing `failure` in `self_test.rs`; since added). The rerun was stopped by the owner, so Rust
-lint, tests, release build and self-test still need to run:
-
-```
-cd rust; cargo fmt; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace
-cargo build --release --workspace; target\release\naddle-host.exe --self-test
-cd ..\studio; npx tsc --noEmit; npx vitest run; cd src-tauri; cargo clippy --all-targets -- -D warnings
-```
-
-No new tests cover fixes 1 and 2. Commit after they pass; push only when asked.
-`docs/v3/RESEARCH-FEATURES.md` is also uncommitted. Its findings were not independently checked.
+1. Finish A4 in `naddle-v3-rust-rewrite` and B5 in `naddle-v3-app` from the uncommitted edits (read the
+   diff first). B5's remaining list: marker command and `add_marker`, sidecar JSON in `.markers`, companion
+   files moved together on trash/restore, trim shifts markers, the hidden marker hotkey option back in
+   Settings, ticks on the trim timeline.
+2. Review B3, then merge `lead/fixes` and the app branch. Both A4 and B5 edit `recorder.rs`.
+3. Without any graphics driver (VM 159, software renderer) 1080p30 reaches about half its frames, 720p30
+   holds. Cap that case at 720p30. The processor time is about 27 s per 15 s whatever the size, so look for
+   something other than the encoder; the generated test picture is also drawn on the processor there.
+4. Wave 3: A5 disk buffer, A6 HEVC and HDR, A7 session recording, B6 settings.
+5. Test on the AI box (below), the VM, and then a real game on the owner's PC with the owner present.
 
 ## Also still open
 
-- Never measured: CPU, GPU and game FPS cost. The owner asked how long a comparison against NVIDIA
-  would take (estimate 30 to 45 minutes, off the PC; PresentMon download needs permission).
-- Not run: see `VALIDATION.md` "Not run".
-- V2 desktop window pass (Phase 5 of `docs/superpowers/plans/2026-11-27-v3-bugfix-and-vm-test.md`).
-- Open product questions: end of `RESEARCH-FEATURES.md`.
+- Not tried on real hardware: real window capture with the new engine, focus privacy, real audio devices,
+  hotkeys by real key press, the save sound, pasting a copied clip into Discord, the recommendation button.
+- Game FPS cost was never measured (PresentMon download needs permission).
+- Not run: see `VALIDATION.md` "Not run". It predates the new engine.
+- Intel Quick Sync: no Intel graphics is available to test on.
 
 ## Build, package, test
 
@@ -64,6 +57,11 @@ No new tests cover fixes 1 and 2. Commit after they pass; push only when asked.
 - VM: Proxmox 159 `naddle-test` on the host (`qm start 159`, user `naddle`, last at test-machine,
   key `~/.ssh/test_key`). No GPU. `scripts/vm/` has the capture and install tests.
   It is stopped.
+- AI box `test-machine` (`private-notes/services/ai-box.md`): the owner approved **one** boot into Windows for
+  tests (RTX 5000, GTX 970, P400; use `naddle-doctor bench`, which needs no display). its other service is down meanwhile;
+  return to Debian and check its services. Not done yet. Smart App Control there may block unsigned programs;
+  do not turn it off without asking.
+- Studio without the app: `npm run dev` in `studio/` shows it with demo data.
 - Desktop test scripts were in a session temp folder and may be gone. Recreate as needed: launch
   with throwaway `LOCALAPPDATA` and `USERPROFILE`; the Host window class is `NaddleV3HostWindow`
   (a hidden top-level window).
