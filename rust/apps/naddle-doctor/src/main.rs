@@ -3,7 +3,8 @@
 
 use naddle_core::AudioRoute;
 use naddle_windows::{
-    CapabilityError, Recorder, RecorderOptions, capture, media_foundation, wasapi,
+    CapabilityError, Recorder, RecorderOptions, SourceHandle, capture, media_foundation,
+    process_usage, wasapi,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -12,6 +13,7 @@ use std::time::Duration;
 const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor encoder
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -131,9 +133,88 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
     Ok(())
 }
 
+/// Runs the real pipeline on a generated moving picture: no capture, no audio device.
+fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
+    let bad = |text: &str| CapabilityError(text.into());
+    let (mut seconds, mut size, mut fps) = (None, (1920, 1080), 60);
+    let (mut cpu, mut vendor) = (false, None);
+    let mut rest = arguments.iter();
+    while let Some(&argument) = rest.next() {
+        match argument {
+            "--cpu" => cpu = true,
+            "--amd" => vendor = Some(0x1002),
+            "--nvidia" => vendor = Some(0x10de),
+            "--fps" => {
+                fps = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| bad("--fps needs a number"))?;
+            }
+            "--size" => {
+                size = rest
+                    .next()
+                    .and_then(|v| v.split_once('x'))
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .ok_or_else(|| bad("--size needs WxH"))?;
+            }
+            number => seconds = number.parse::<u64>().ok().filter(|s| (1..=120).contains(s)),
+        }
+    }
+    let seconds = seconds.ok_or_else(|| bad("seconds must be 1 to 120"))?;
+    let path = std::env::temp_dir().join(format!("naddle-bench-{}.mp4", std::process::id()));
+    let before = process_usage();
+    let started = std::time::Instant::now();
+    let recorder = Recorder::start(RecorderOptions {
+        source: SourceHandle::Synthetic(size.0, size.1),
+        frames_per_second: fps,
+        bits_per_second: 20_000_000,
+        retention: Duration::from_secs(seconds),
+        routes: Vec::new(),
+        start_paused: false,
+        force_cpu: cpu,
+        adapter_vendor: vendor,
+        focus_privacy: None,
+    })?;
+    let info = recorder.started.clone();
+    std::thread::sleep(Duration::from_secs(seconds).saturating_sub(started.elapsed()));
+    if let Some(failure) = recorder.failure() {
+        return Err(CapabilityError(failure));
+    }
+    let stats = recorder.stats();
+    let saved = recorder.save(Duration::from_secs(seconds), &path);
+    drop(recorder);
+    let usage = process_usage();
+    let file = std::fs::metadata(&path).map_or(0, |file| file.len());
+    let _ = std::fs::remove_file(&path);
+    saved?;
+    println!("encoder: {}", info.encoder);
+    println!("adapter: {}", info.adapter);
+    println!(
+        "size: {}x{} at {fps} fps for {seconds} s",
+        info.width, info.height
+    );
+    println!(
+        "frames encoded: {}, dropped: {}",
+        stats.submitted, stats.dropped
+    );
+    println!("cpu seconds: {:.2}", usage.cpu_seconds - before.cpu_seconds);
+    println!("peak private bytes: {}", usage.peak_private_bytes);
+    println!("file bytes: {file}");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let mut arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    if arguments.first() == Some(&"bench") {
+        return match bench_report(&arguments[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("naddle-doctor: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let on = match arguments[..] {
         ["record", choice @ ("--cpu" | "--amd" | "--nvidia"), ..] => {
             arguments.remove(1);

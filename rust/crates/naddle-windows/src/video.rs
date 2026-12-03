@@ -10,8 +10,25 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1};
 use windows::core::Interface;
+
+/// The name of the graphics card `device` runs on.
+pub fn adapter_name(device: &ID3D11Device) -> String {
+    // SAFETY: reads the adapter description of a live device.
+    unsafe {
+        device
+            .cast::<IDXGIDevice>()
+            .and_then(|dxgi| dxgi.GetAdapter())
+            .and_then(|adapter| adapter.GetDesc())
+            .map(|desc| {
+                let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(128);
+                String::from_utf16_lossy(&desc.Description[..end])
+            })
+            .unwrap_or_else(|_| "unknown adapter".into())
+    }
+}
 
 /// A hardware device that capture, conversion and encoding can share across threads.
 pub fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), CapabilityError> {

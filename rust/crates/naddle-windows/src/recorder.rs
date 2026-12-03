@@ -8,13 +8,15 @@ use crate::media_foundation::MediaFoundation;
 use crate::mp4::{BLOCK_BYTES, SAMPLE_RATE, write_mp4};
 use crate::screen::{ScreenSource, SourceHandle};
 use crate::software::SoftwareEncoder;
-use crate::video::{Converter, create_black, create_device, create_device_on, create_texture};
+use crate::video::{
+    Converter, adapter_name, create_black, create_device, create_device_on, create_texture,
+};
 use naddle_core::{
     AudioPacket, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
     VideoFrame,
 };
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -46,8 +48,24 @@ pub struct Started {
     pub width: u32,
     pub height: u32,
     pub encoder: String,
+    /// The graphics card capture and encoding run on.
+    pub adapter: String,
     /// Audio routes that could not be opened, with the reason.
     pub missing_audio: Vec<String>,
+}
+
+/// Frame counts since start: pictures given to the encoder, and due frames skipped because the
+/// encoder was busy.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stats {
+    pub submitted: u64,
+    pub dropped: u64,
+}
+
+#[derive(Default)]
+struct Counters {
+    submitted: AtomicU64,
+    dropped: AtomicU64,
 }
 
 struct Frozen {
@@ -178,6 +196,7 @@ pub struct Recorder {
     alive: Arc<AtomicBool>,
     masked: Arc<AtomicBool>,
     buffered: Arc<AtomicU32>,
+    counters: Arc<Counters>,
     failure: Arc<Mutex<Option<String>>>,
     routes: Vec<AudioRoute>,
     pub started: Started,
@@ -207,9 +226,13 @@ impl Recorder {
         let masking = masked.clone();
         let buffered = Arc::new(AtomicU32::new(0));
         let filling = buffered.clone();
+        let counters = Arc::new(Counters::default());
+        let counting = counters.clone();
         let (running, reason) = (alive.clone(), failure.clone());
         let thread = std::thread::spawn(move || {
-            if let Err(error) = run(options, &inbox, &ready, &running, &masking, &filling) {
+            if let Err(error) = run(
+                options, &inbox, &ready, &running, &masking, &filling, &counting,
+            ) {
                 // Before readiness this answers `start`; afterwards nobody is listening.
                 let _ = ready.send(Err(CapabilityError(error.0.clone())));
                 *reason.lock().unwrap_or_else(|p| p.into_inner()) = Some(error.0);
@@ -225,6 +248,7 @@ impl Recorder {
             alive,
             masked,
             buffered,
+            counters,
             failure,
             routes,
             started,
@@ -259,6 +283,13 @@ impl Recorder {
     /// Whole seconds of replay held.
     pub fn buffered_seconds(&self) -> u32 {
         self.buffered.load(Ordering::SeqCst)
+    }
+
+    pub fn stats(&self) -> Stats {
+        Stats {
+            submitted: self.counters.submitted.load(Ordering::SeqCst),
+            dropped: self.counters.dropped.load(Ordering::SeqCst),
+        }
     }
 
     /// Writes the last `window` to `path`. Capture continues while the file is written.
@@ -321,6 +352,7 @@ fn run(
     alive: &AtomicBool,
     masked: &AtomicBool,
     buffered: &AtomicU32,
+    counters: &Counters,
 ) -> Result<(), CapabilityError> {
     let _media = MediaFoundation::start()?;
     let (device, context) = match options.adapter_vendor {
@@ -377,6 +409,7 @@ fn run(
         width: size.0,
         height: size.1,
         encoder: encoder.name(),
+        adapter: adapter_name(&device),
         missing_audio,
     }));
 
@@ -476,8 +509,12 @@ fn run(
                 // A busy encoder is given until the next frame is due before this one is dropped.
                 Some(_) if !encoder.ready() && present < next + interval => {}
                 due => {
+                    if due.is_some() && !encoder.ready() {
+                        counters.dropped.fetch_add(1, Ordering::Relaxed);
+                    }
                     if let Some(time) = due.filter(|_| encoder.ready()) {
                         last_time = Some(time);
+                        counters.submitted.fetch_add(1, Ordering::Relaxed);
                         let masked = policy == Some(FocusPrivacy::MaskVideoKeepMic);
                         let picture = if masked { &black } else { &captured };
                         encoder.submit(picture, time, interval)?;
