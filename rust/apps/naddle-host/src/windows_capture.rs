@@ -62,9 +62,14 @@ impl CapturePort for WindowsCapture {
             routes.push(AudioRoute::Microphone);
         }
         let retention = Duration::from_secs(settings.replay_seconds.into());
-        if let CaptureMode::Window(value) = &settings.capture {
-            let (window, executable) = window_target(value)?;
-            check_owner(window, &executable)?;
+        // Auto Game may retry a window some time after it was seen.
+        match (&settings.capture, &plan.game) {
+            (CaptureMode::Window(value), _) => {
+                let (window, executable) = window_target(value)?;
+                check_owner(window, &executable)?;
+            }
+            (CaptureMode::AutoGame, Some(game)) => check_owner(game.window, &game.executable)?,
+            _ => {}
         }
         let target = source(&settings.capture, plan.game.as_ref())?;
         let recorder = Recorder::start(RecorderOptions {

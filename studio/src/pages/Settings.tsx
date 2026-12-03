@@ -50,7 +50,6 @@ function HotkeyRow({ binding, taken, onChange, onRemove }: {
         onChange={(e) => setAction(e.target.value === "SaveReplay" ? { SaveReplay: { seconds } } : (e.target.value as "PauseResume" | "Marker"))}>
         <option value="SaveReplay">Save the last</option>
         <option value="PauseResume">Pause or resume</option>
-        <option value="Marker">Add a marker</option>
       </select>
       {kind === "SaveReplay" ? (
         <input aria-label="Seconds" type="number" min={5} max={1200} required value={seconds}
@@ -198,7 +197,7 @@ export function SettingsPage({ run }: { run: Run }) {
             onChange={(next) => setDraft({ ...draft, hotkeys: draft.hotkeys.map((item, at) => (at === index ? next : item)) })}
             onRemove={() => setDraft({ ...draft, hotkeys: draft.hotkeys.filter((_, at) => at !== index) })} />
         ))}
-        <button type="button" onClick={() => setDraft({ ...draft, hotkeys: [...draft.hotkeys, { keys: "", action: "Marker" }] })}>
+        <button type="button" onClick={() => setDraft({ ...draft, hotkeys: [...draft.hotkeys, { keys: "", action: { SaveReplay: { seconds: 30 } } }] })}>
           Add hotkey
         </button>
         <p className="note">Hotkeys work while the recorder runs. Windows keys and F12 are not available.</p>
