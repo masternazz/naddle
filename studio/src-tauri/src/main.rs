@@ -13,6 +13,7 @@ fn main() {
             commands::get_settings,
             commands::save_settings,
             commands::list_displays,
+            commands::recommended_quality,
             commands::v2_state,
             commands::v2_import,
             commands::v2_undo,

@@ -14,6 +14,7 @@ mod nv12;
 mod recorder;
 mod screen;
 mod software;
+pub mod system_facts;
 mod time;
 mod tray;
 mod trim;

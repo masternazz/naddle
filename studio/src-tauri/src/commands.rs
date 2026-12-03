@@ -1,8 +1,8 @@
 //! Everything the page can ask for. It has no other access to the computer.
 
 use naddle_core::{
-    ClipFile, Favorites, LocalStore, StoreError, V3Config, clip_inside, clip_key, import_v2,
-    restore, scan, trash, unused_path,
+    ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside, clip_key,
+    import_v2, recommend, restore, scan, trash, unused_path,
 };
 use naddle_ipc::{HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token};
 use naddle_windows::capture;
@@ -252,6 +252,12 @@ pub fn list_displays() -> Outcome<Vec<Display>> {
             primary: d.primary,
         })
         .collect())
+}
+
+#[tauri::command]
+pub fn recommended_quality() -> Outcome<QualityPreset> {
+    let facts = naddle_windows::system_facts::read().map_err(text)?;
+    Ok(recommend(&facts))
 }
 
 #[tauri::command]

@@ -1,0 +1,146 @@
+//! Quality presets, the size of a replay, and the preset a PC can comfortably record.
+
+use crate::RecorderSettings;
+use serde::{Deserialize, Serialize};
+
+const GIB: u64 = 1 << 30;
+/// Bits per second for each audio track.
+const AUDIO_BITS_PER_TRACK: u64 = 192_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QualityPreset {
+    Low,
+    Medium,
+    High,
+    Native,
+}
+
+/// What a preset sets. `height` of `None` is the native height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quality {
+    pub height: Option<u32>,
+    pub frames_per_second: u32,
+    pub bitrate_bits_per_second: u32,
+}
+
+impl QualityPreset {
+    pub fn quality(self) -> Quality {
+        let (height, frames_per_second, mbps) = match self {
+            Self::Low => (Some(720), 30, 5),
+            Self::Medium => (Some(1080), 60, 12),
+            Self::High => (Some(1440), 60, 20),
+            Self::Native => (None, 60, 30),
+        };
+        Quality {
+            height,
+            frames_per_second,
+            bitrate_bits_per_second: mbps * 1_000_000,
+        }
+    }
+}
+
+/// What this PC has, as far as the recommendation cares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PcFacts {
+    pub memory_bytes: u64,
+    pub hardware_encoder: bool,
+    pub dedicated_video_memory_bytes: u64,
+    pub display_height: u32,
+}
+
+/// Size of a full replay: the video bitrate plus 192 kbit/s for each audio track.
+pub fn estimated_bytes(settings: &RecorderSettings) -> u64 {
+    // With separate tracks each source has its own; mixed, they share one.
+    let tracks = if settings.separate_audio {
+        u64::from(settings.microphone) + u64::from(settings.system_audio)
+    } else {
+        u64::from(settings.microphone || settings.system_audio)
+    };
+    let bits_per_second =
+        u64::from(settings.bitrate_bits_per_second) + tracks * AUDIO_BITS_PER_TRACK;
+    bits_per_second * u64::from(settings.replay_seconds) / 8
+}
+
+/// Without a hardware encoder a game and the recorder fight for the processor, so Low.
+/// Under 8 GB of RAM or 1 GB of video memory is also Low, so the game keeps its frame rate.
+/// Medium needs a 1080p screen; High needs 1440p and 6 GB of video memory. Never above the screen.
+pub fn recommend(facts: &PcFacts) -> QualityPreset {
+    if !facts.hardware_encoder
+        || facts.memory_bytes < 8 * GIB
+        || facts.dedicated_video_memory_bytes < GIB
+    {
+        return QualityPreset::Low;
+    }
+    if facts.display_height >= 1440 && facts.dedicated_video_memory_bytes >= 6 * GIB {
+        QualityPreset::High
+    } else if facts.display_height >= 1080 {
+        QualityPreset::Medium
+    } else {
+        QualityPreset::Low
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FULL: PcFacts = PcFacts {
+        memory_bytes: 32 * GIB,
+        hardware_encoder: true,
+        dedicated_video_memory_bytes: 8 * GIB,
+        display_height: 1440,
+    };
+
+    #[test]
+    fn strong_pc_gets_high_and_never_above_the_screen() {
+        assert_eq!(recommend(&FULL), QualityPreset::High);
+        let small_screen = PcFacts {
+            display_height: 1080,
+            ..FULL
+        };
+        assert_eq!(recommend(&small_screen), QualityPreset::Medium);
+        let laptop = PcFacts {
+            display_height: 900,
+            ..FULL
+        };
+        assert_eq!(recommend(&laptop), QualityPreset::Low);
+    }
+
+    #[test]
+    fn weak_or_encoderless_pcs_get_low() {
+        let no_encoder = PcFacts {
+            hardware_encoder: false,
+            ..FULL
+        };
+        let little_ram = PcFacts {
+            memory_bytes: 4 * GIB,
+            ..FULL
+        };
+        let little_vram = PcFacts {
+            dedicated_video_memory_bytes: GIB / 2,
+            ..FULL
+        };
+        assert_eq!(recommend(&no_encoder), QualityPreset::Low);
+        assert_eq!(recommend(&little_ram), QualityPreset::Low);
+        assert_eq!(recommend(&little_vram), QualityPreset::Low);
+    }
+
+    #[test]
+    fn estimate_counts_video_and_one_track_per_source() {
+        let settings = RecorderSettings {
+            replay_seconds: 120,
+            bitrate_bits_per_second: 20_000_000,
+            microphone: true,
+            system_audio: true,
+            ..RecorderSettings::default()
+        };
+        // (20 Mbps + 2 x 192 kbps) x 120 s / 8
+        assert_eq!(estimated_bytes(&settings), 305_760_000);
+        let silent = RecorderSettings {
+            microphone: false,
+            system_audio: false,
+            ..settings
+        };
+        assert_eq!(estimated_bytes(&silent), 300_000_000);
+    }
+}

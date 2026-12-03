@@ -7,6 +7,34 @@ import { V2Import } from "./V2Import";
 
 const GB = 1024 ** 3;
 
+type Preset = "Low" | "Medium" | "High" | "Native";
+const PRESET_NAMES: Preset[] = ["Low", "Medium", "High", "Native"];
+const PRESETS: Record<Preset, Pick<Settings, "output_height" | "frames_per_second" | "bitrate_bits_per_second">> = {
+  Low: { output_height: 720, frames_per_second: 30, bitrate_bits_per_second: 5_000_000 },
+  Medium: { output_height: 1080, frames_per_second: 60, bitrate_bits_per_second: 12_000_000 },
+  High: { output_height: 1440, frames_per_second: 60, bitrate_bits_per_second: 20_000_000 },
+  Native: { output_height: null, frames_per_second: 60, bitrate_bits_per_second: 30_000_000 },
+};
+
+/** The preset whose values these are, or "Custom". */
+function presetOf(settings: Settings): Preset | "Custom" {
+  return PRESET_NAMES.find((name) => {
+    const preset = PRESETS[name];
+    return preset.output_height === settings.output_height
+      && preset.frames_per_second === settings.frames_per_second
+      && preset.bitrate_bits_per_second === settings.bitrate_bits_per_second;
+  }) ?? "Custom";
+}
+
+/** Size of a full replay in MB: video plus 192 kbit/s per audio track. Mirrors naddle-core. */
+function estimateMb(settings: Settings): number {
+  const tracks = settings.separate_audio
+    ? Number(settings.microphone) + Number(settings.system_audio)
+    : Number(settings.microphone || settings.system_audio);
+  const bitsPerSecond = settings.bitrate_bits_per_second + tracks * 192_000;
+  return Math.round((bitsPerSecond * settings.replay_seconds) / 8 / 1_000_000);
+}
+
 const NAMED_KEYS: Record<string, string> = {
   Insert: "Insert", Delete: "Delete", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown",
   ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
@@ -74,6 +102,8 @@ export function SettingsPage({ run }: { run: Run }) {
   const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
   const [displays, setDisplays] = useState<Display[]>([]);
   const [taken, setTaken] = useState<string[]>([]);
+  const [custom, setCustom] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
     api.status().then((snapshot) => setTaken(snapshot.status?.unavailable_hotkeys ?? []), () => setTaken([]));
@@ -82,6 +112,25 @@ export function SettingsPage({ run }: { run: Run }) {
 
   const settings = draft.defaults;
   const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...settings, ...edit } });
+  const shownPreset = custom ? "Custom" : presetOf(settings);
+  const choosePreset = (name: string) => {
+    if (name === "Custom") {
+      setCustom(true);
+      return;
+    }
+    setCustom(false);
+    set(PRESETS[name as Preset]);
+  };
+  const recommend = async () => {
+    try {
+      const name = (await api.recommendedQuality()) as Preset;
+      setCustom(false);
+      set(PRESETS[name]);
+      setNote(`Set to ${name} for this PC.`);
+    } catch (error) {
+      setNote(`Could not check this PC: ${String(error)}`);
+    }
+  };
   const capture =
     typeof settings.capture === "string"
       ? settings.capture
@@ -126,20 +175,48 @@ export function SettingsPage({ run }: { run: Run }) {
           <input type="number" min={5} max={1200} required value={settings.replay_seconds}
             onChange={(e) => set({ replay_seconds: Number(e.target.value) })} />
         </label>
+        <p className="note">About {estimateMb(settings)} MB for a full replay.</p>
         <label>
-          Frames per second
-          <select value={settings.frames_per_second}
-            onChange={(e) => set({ frames_per_second: Number(e.target.value) })}>
-            {[...new Set([30, 60, 120, settings.frames_per_second])].sort((a, b) => a - b).map((fps) => (
-              <option key={fps}>{fps}</option>
-            ))}
+          Quality preset
+          <select value={shownPreset} onChange={(e) => choosePreset(e.target.value)}>
+            <option value="Low">Low: 720p, 30 fps, 5 Mbps</option>
+            <option value="Medium">Medium: 1080p, 60 fps, 12 Mbps</option>
+            <option value="High">High: 1440p, 60 fps, 20 Mbps</option>
+            <option value="Native">Native: screen size, 60 fps, 30 Mbps</option>
+            <option value="Custom">Custom</option>
           </select>
         </label>
-        <label>
-          Quality (Mbps)
-          <input type="number" min={1} max={150} required value={settings.bitrate_bits_per_second / 1_000_000}
-            onChange={(e) => set({ bitrate_bits_per_second: Math.round(Number(e.target.value) * 1_000_000) })} />
-        </label>
+        <button type="button" onClick={recommend}>Recommended for this PC</button>
+        {note && <p className="note">{note}</p>}
+        {shownPreset === "Custom" && (
+          <>
+            <label>
+              Height
+              <select value={settings.output_height ?? ""}
+                onChange={(e) => set({ output_height: e.target.value === "" ? null : Number(e.target.value) })}>
+                <option value="">Native (screen size)</option>
+                <option value="1440">1440p</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+              </select>
+            </label>
+            <label>
+              Frames per second
+              <select value={settings.frames_per_second}
+                onChange={(e) => set({ frames_per_second: Number(e.target.value) })}>
+                {[...new Set([30, 60, 120, settings.frames_per_second])].sort((a, b) => a - b).map((fps) => (
+                  <option key={fps}>{fps}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Quality (Mbps)
+              <input type="number" min={1} max={150} required value={settings.bitrate_bits_per_second / 1_000_000}
+                onChange={(e) => set({ bitrate_bits_per_second: Math.round(Number(e.target.value) * 1_000_000) })} />
+            </label>
+          </>
+        )}
         <label>
           Encoder
           <select value={settings.encoder} onChange={(e) => set({ encoder: e.target.value as Settings["encoder"] })}>
@@ -147,10 +224,6 @@ export function SettingsPage({ run }: { run: Run }) {
             <option value="Cpu">Processor</option>
           </select>
         </label>
-        <p className="note">
-          About {Math.round((settings.bitrate_bits_per_second * settings.replay_seconds) / 8 / 1_000_000)} MB of memory
-          for a full buffer.
-        </p>
       </fieldset>
 
       <fieldset>

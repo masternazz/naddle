@@ -8,7 +8,13 @@ const INHERIT: Overrides = {
   bitrate_bits_per_second: null,
   microphone: null,
   system_audio: null,
+  output_height: null,
 };
+
+const heightShown = (height: Overrides["output_height"]) =>
+  height === null ? "" : height === "Native" ? "native" : String(height.Height);
+const heightFrom = (value: string): Overrides["output_height"] =>
+  value === "" ? null : value === "native" ? "Native" : { Height: Number(value) };
 
 export function Profiles({ run }: { run: Run }) {
   const { draft, setDraft, changed, discard, save } = useConfig(run);
@@ -70,6 +76,18 @@ export function Profiles({ run }: { run: Run }) {
                   const mbps = number(e.target.value);
                   set({ bitrate_bits_per_second: mbps === null ? null : Math.round(mbps * 1_000_000) });
                 }} />
+            </label>
+            <label>
+              Height
+              <select value={heightShown(profile.overrides.output_height)}
+                onChange={(e) => set({ output_height: heightFrom(e.target.value) })}>
+                <option value="">Normal setting</option>
+                <option value="native">Native (screen size)</option>
+                <option value="1440">1440p</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+              </select>
             </label>
             <label>
               Computer sound

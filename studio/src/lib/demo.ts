@@ -18,6 +18,13 @@ export function demoApi(): Api {
       microphone: true,
       system_audio: true,
       excluded_executables: [],
+      output_height: null,
+      codec: "H264",
+      microphone_device: null,
+      output_device: null,
+      separate_audio: true,
+      voice_programs: ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe", "Vesktop.exe", "ts3client_win64.exe", "TeamSpeak.exe", "mumble.exe"],
+      buffer: "Auto",
     },
     profiles: [],
     hotkeys: [
@@ -25,6 +32,7 @@ export function demoApi(): Api {
       { keys: "Ctrl+Shift+F9", action: { SaveReplay: { seconds: 60 } } },
       { keys: "Ctrl+Shift+F10", action: { SaveReplay: { seconds: 120 } } },
     ],
+    save_sound: true,
   };
   const hour = 3_600_000;
   let beforeImport: Config | null = null;
@@ -66,6 +74,7 @@ export function demoApi(): Api {
       config = structuredClone(next);
     },
     displays: async () => [{ id: "display:\\\\.\\DISPLAY1", width: 2560, height: 1440, primary: true }],
+    recommendedQuality: async () => "High",
     clips: async () => clips,
     setFavorite: async (path, favorite) => change(path, { favorite }),
     trash: async (path) => change(path, { trashed: true }),

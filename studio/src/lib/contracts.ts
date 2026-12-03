@@ -53,7 +53,18 @@ export interface Settings {
   microphone: boolean;
   system_audio: boolean;
   excluded_executables: string[];
+  /** null is the native height. */
+  output_height: number | null;
+  codec: "H264" | "Hevc";
+  microphone_device: string | null;
+  output_device: string | null;
+  separate_audio: boolean;
+  voice_programs: string[];
+  buffer: "Auto" | "Memory" | "Disk";
 }
+
+/** The presets the Rust side recommends. */
+export type QualityPreset = "Low" | "Medium" | "High" | "Native";
 
 export interface Overrides {
   replay_seconds: number | null;
@@ -61,6 +72,7 @@ export interface Overrides {
   bitrate_bits_per_second: number | null;
   microphone: boolean | null;
   system_audio: boolean | null;
+  output_height: "Native" | { Height: number } | null;
 }
 
 export interface Profile {
@@ -75,6 +87,7 @@ export interface Config {
   defaults: Settings;
   profiles: Profile[];
   hotkeys: HotkeyBinding[];
+  save_sound: boolean;
 }
 
 export interface Display {

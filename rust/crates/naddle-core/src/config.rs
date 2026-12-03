@@ -24,6 +24,42 @@ pub enum EncoderChoice {
     Cpu,
 }
 
+/// The heights a replay can be scaled to. `None` in settings means the native height.
+pub const OUTPUT_HEIGHTS: [u32; 4] = [1440, 1080, 720, 480];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VideoCodec {
+    #[default]
+    H264,
+    Hevc,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BufferStorage {
+    #[default]
+    Auto,
+    Memory,
+    Disk,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_voice_programs() -> Vec<String> {
+    [
+        "Discord.exe",
+        "DiscordPTB.exe",
+        "DiscordCanary.exe",
+        "Vesktop.exe",
+        "ts3client_win64.exe",
+        "TeamSpeak.exe",
+        "mumble.exe",
+    ]
+    .map(String::from)
+    .into()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecorderSettings {
     pub replay_seconds: u32,
@@ -38,6 +74,22 @@ pub struct RecorderSettings {
     /// Programs Auto Game must never record.
     #[serde(default)]
     pub excluded_executables: Vec<String>,
+    /// `None` is the native height; otherwise one of `OUTPUT_HEIGHTS`.
+    #[serde(default)]
+    pub output_height: Option<u32>,
+    #[serde(default)]
+    pub codec: VideoCodec,
+    /// `None` is the Windows default device.
+    #[serde(default)]
+    pub microphone_device: Option<String>,
+    #[serde(default)]
+    pub output_device: Option<String>,
+    #[serde(default = "yes")]
+    pub separate_audio: bool,
+    #[serde(default = "default_voice_programs")]
+    pub voice_programs: Vec<String>,
+    #[serde(default)]
+    pub buffer: BufferStorage,
 }
 
 impl Default for RecorderSettings {
@@ -54,6 +106,13 @@ impl Default for RecorderSettings {
             microphone: true,
             system_audio: true,
             excluded_executables: Vec::new(),
+            output_height: None,
+            codec: VideoCodec::default(),
+            microphone_device: None,
+            output_device: None,
+            separate_audio: true,
+            voice_programs: default_voice_programs(),
+            buffer: BufferStorage::default(),
         }
     }
 }
@@ -68,6 +127,19 @@ impl RecorderSettings {
         }
         if self.bitrate_bits_per_second < 1_000_000 {
             return Err("bitrate must be at least 1 Mbps".into());
+        }
+        if let Some(height) = self.output_height
+            && !OUTPUT_HEIGHTS.contains(&height)
+        {
+            return Err("output height must be 1440, 1080, 720 or 480".into());
+        }
+        for device in [&self.microphone_device, &self.output_device]
+            .into_iter()
+            .flatten()
+        {
+            if device.is_empty() {
+                return Err("a device name cannot be empty".into());
+            }
         }
         match &self.capture {
             CaptureMode::Window(id) | CaptureMode::Display(id) if id.is_empty() => {
@@ -87,6 +159,8 @@ pub struct V3Config {
     /// Missing in an older file means the defaults; an empty list means no hotkeys.
     #[serde(default = "default_hotkeys")]
     pub hotkeys: Vec<HotkeyBinding>,
+    #[serde(default = "yes")]
+    pub save_sound: bool,
 }
 
 /// The saved form of a chosen window: its handle, then the program that owned it.
@@ -109,6 +183,7 @@ impl V3Config {
             defaults: RecorderSettings::default(),
             profiles: Vec::new(),
             hotkeys: default_hotkeys(),
+            save_sound: true,
         }
     }
 }
@@ -147,5 +222,27 @@ impl Document for V3Config {
             profile.overrides.apply(&self.defaults).validate()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_file_loads_with_new_defaults() {
+        // A settings file written before the new fields existed.
+        let old = r#"{"replay_seconds":120,"frames_per_second":60,"bitrate_bits_per_second":20000000,
+            "encoder":"PreferHardware","capture":"AutoGame","focus_privacy":"MaskVideoKeepMic",
+            "reserve_bytes":2147483648,"microphone":true,"system_audio":true}"#;
+        let loaded: RecorderSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(loaded, RecorderSettings::default());
+        assert!(loaded.separate_audio);
+        assert_eq!(loaded.codec, VideoCodec::H264);
+        let text = serde_json::to_string(&loaded).unwrap();
+        assert_eq!(
+            serde_json::from_str::<RecorderSettings>(&text).unwrap(),
+            loaded
+        );
     }
 }

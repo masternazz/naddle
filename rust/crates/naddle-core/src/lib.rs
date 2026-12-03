@@ -8,6 +8,7 @@ mod hotkey;
 mod library;
 mod privacy;
 mod profile;
+mod quality;
 mod replay;
 mod status;
 mod storage;
@@ -17,16 +18,18 @@ mod v2_import;
 pub use auto_game::{GameWindow, Settle, has_profile, is_game};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
 pub use config::{
-    CaptureMode, EncoderChoice, FocusPrivacy, RecorderSettings, V3Config, parse_window_value,
-    window_value,
+    BufferStorage, CaptureMode, EncoderChoice, FocusPrivacy, OUTPUT_HEIGHTS, RecorderSettings,
+    V3Config, VideoCodec, parse_window_value, window_value,
 };
 pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, default_hotkeys};
 pub use library::{ClipFile, Favorites, clip_inside, clip_key, restore, scan, trash, unused_path};
 pub use privacy::{AudioRouteSet, PrivacyOutput, PrivacyTimeline, ReplayClock, VideoOutput};
 pub use profile::{
-    EffectiveProfile, ExecutableIdentity, GameProfile, Matcher, Overrides, resolve_profile,
+    EffectiveProfile, ExecutableIdentity, GameProfile, HeightOverride, Matcher, Overrides,
+    resolve_profile,
 };
+pub use quality::{PcFacts, QualityPreset, estimated_bytes, recommend};
 pub use replay::{
     AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame, continuous_audio, mix_pcm,
 };

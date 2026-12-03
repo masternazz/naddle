@@ -19,6 +19,31 @@ const NEVER: [&str; 11] = [
     "naddle-studio.exe",
 ];
 
+/// Browsers and video players often go full screen, so they are never games unless the user
+/// makes a profile for them.
+const BROWSERS_AND_PLAYERS: &[&str] = &[
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "opera.exe",
+    "opera_gx.exe",
+    "vivaldi.exe",
+    "zen.exe",
+    "vlc.exe",
+    "mpv.exe",
+    "mpc-hc64.exe",
+    "mpc-be64.exe",
+    "potplayermini64.exe",
+    "spotify.exe",
+    "plex.exe",
+    "plex htpc.exe",
+    "jellyfin media player.exe",
+    "stremio.exe",
+    "video.ui.exe",
+    "microsoft.media.player.exe",
+];
+
 /// A window that is in front.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameWindow {
@@ -41,7 +66,16 @@ pub fn is_game(candidate: &GameWindow, profiles: &[GameProfile], excluded: &[Str
     {
         return false;
     }
-    candidate.fills_monitor || has_profile(candidate, profiles)
+    if has_profile(candidate, profiles) {
+        return true;
+    }
+    if BROWSERS_AND_PLAYERS
+        .iter()
+        .any(|program| program.eq_ignore_ascii_case(name))
+    {
+        return false;
+    }
+    candidate.fills_monitor
 }
 
 pub fn has_profile(candidate: &GameWindow, profiles: &[GameProfile]) -> bool {
@@ -81,5 +115,54 @@ impl<T: Clone + PartialEq> Settle<T> {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Matcher, Overrides};
+
+    fn window(executable: &str, fills_monitor: bool) -> GameWindow {
+        GameWindow {
+            window: 1,
+            executable: PathBuf::from(executable),
+            fills_monitor,
+        }
+    }
+
+    fn profile(file: &str) -> GameProfile {
+        GameProfile {
+            name: file.into(),
+            matcher: Matcher::FileName(file.into()),
+            overrides: Overrides::default(),
+        }
+    }
+
+    #[test]
+    fn full_screen_browsers_and_players_are_not_games() {
+        assert!(!is_game(&window(r"C:\Apps\chrome.exe", true), &[], &[]));
+        assert!(!is_game(&window(r"C:\Apps\VLC.EXE", true), &[], &[]));
+        assert!(!is_game(
+            &window(r"C:\Apps\Jellyfin Media Player.exe", true),
+            &[],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn a_profile_for_a_browser_wins_over_the_list() {
+        let profiles = [profile("chrome.exe")];
+        assert!(is_game(
+            &window(r"C:\Apps\chrome.exe", false),
+            &profiles,
+            &[]
+        ));
+    }
+
+    #[test]
+    fn full_screen_games_still_arm() {
+        assert!(is_game(&window(r"C:\Games\Game.exe", true), &[], &[]));
+        assert!(!is_game(&window(r"C:\Games\Game.exe", false), &[], &[]));
     }
 }

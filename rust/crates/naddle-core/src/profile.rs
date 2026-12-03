@@ -24,6 +24,13 @@ fn normalise(text: &str) -> String {
     text.replace('/', r"\").to_lowercase()
 }
 
+/// A profile either keeps the native height or sets one. Leaving the field out keeps the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HeightOverride {
+    Native,
+    Height(u32),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overrides {
     pub replay_seconds: Option<u32>,
@@ -31,6 +38,7 @@ pub struct Overrides {
     pub bitrate_bits_per_second: Option<u32>,
     pub microphone: Option<bool>,
     pub system_audio: Option<bool>,
+    pub output_height: Option<HeightOverride>,
 }
 
 impl Overrides {
@@ -43,6 +51,11 @@ impl Overrides {
             .unwrap_or(settings.bitrate_bits_per_second);
         settings.microphone = self.microphone.unwrap_or(settings.microphone);
         settings.system_audio = self.system_audio.unwrap_or(settings.system_audio);
+        settings.output_height = match self.output_height {
+            None => settings.output_height,
+            Some(HeightOverride::Native) => None,
+            Some(HeightOverride::Height(height)) => Some(height),
+        };
         settings
     }
 }
