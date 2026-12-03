@@ -1,6 +1,6 @@
 // The only way the page reaches the computer: named commands handled by the Rust side.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AudioDevice, ChannelStatus, Clip, Config, Display, QualityPreset, Snapshot, V2State } from "./contracts";
+import type { AudioDevice, ChannelStatus, Clip, Config, Display, QualityPreset, Snapshot, V2State, VoiceSettings } from "./contracts";
 import { demoApi } from "./demo";
 
 export interface Api {
@@ -29,6 +29,10 @@ export interface Api {
   v2State(): Promise<V2State>;
   v2Import(): Promise<void>;
   v2Undo(): Promise<void>;
+  /** Listens for 3 seconds and gives the level (dB) the gate should open at. null is the Windows default mic. */
+  measureNoise(device: string | null, voice: VoiceSettings): Promise<number>;
+  getAutostart(): Promise<boolean>;
+  setAutostart(on: boolean): Promise<void>;
   mediaUrl(path: string): string;
 }
 
@@ -57,6 +61,9 @@ const tauriApi: Api = {
   v2State: () => invoke("v2_state"),
   v2Import: () => invoke("v2_import"),
   v2Undo: () => invoke("v2_undo"),
+  measureNoise: (device, voice) => invoke("measure_noise", { device, voice }),
+  getAutostart: () => invoke("get_autostart"),
+  setAutostart: (on) => invoke("set_autostart", { on }),
   mediaUrl: (path) => convertFileSrc(path),
 };
 

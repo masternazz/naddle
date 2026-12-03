@@ -27,6 +27,10 @@ export function demoApi(): Api {
       voice_programs: ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe", "Vesktop.exe", "ts3client_win64.exe", "TeamSpeak.exe", "mumble.exe"],
       buffer: "Auto",
       channels: [],
+      voice: { noise_suppression: false, gate: false, gate_open_db: -45, gain_db: 0 },
+      show_cursor: true,
+      rate_control: "Variable",
+      keyframe_seconds: 2,
     },
     profiles: [],
     hotkeys: [
@@ -35,7 +39,9 @@ export function demoApi(): Api {
       { keys: "Ctrl+Shift+F10", action: { SaveReplay: { seconds: 120 } } },
     ],
     save_sound: true,
+    storage_limit_gb: null,
   };
+  let autostart = false;
   const hour = 3_600_000;
   let beforeImport: Config | null = null;
   let clips: Clip[] = ["Deadlock", "Deadlock", "Rocket League", "Desktop"].map((game, index) => ({
@@ -129,6 +135,14 @@ export function demoApi(): Api {
     v2Undo: async () => {
       config = beforeImport ?? config;
       beforeImport = null;
+    },
+    measureNoise: async () => {
+      await new Promise((done) => setTimeout(done, 3000));
+      return -52;
+    },
+    getAutostart: async () => autostart,
+    setAutostart: async (on) => {
+      autostart = on;
     },
     mediaUrl: () => "",
   };

@@ -68,6 +68,14 @@ export interface HotkeyBinding {
   action: HotkeyAction;
 }
 
+/** Mic clean-up; all off by default. gate_open_db -80..-10, gain_db -20..30. */
+export interface VoiceSettings {
+  noise_suppression: boolean;
+  gate: boolean;
+  gate_open_db: number;
+  gain_db: number;
+}
+
 export interface Settings {
   replay_seconds: number;
   frames_per_second: number;
@@ -89,6 +97,11 @@ export interface Settings {
   buffer: "Auto" | "Memory" | "Disk";
   /** Empty is Automatic. */
   channels: AudioChannel[];
+  voice: VoiceSettings;
+  show_cursor: boolean;
+  rate_control: "Variable" | "Steady";
+  /** 1, 2 or 4. */
+  keyframe_seconds: number;
 }
 
 /** The presets the Rust side recommends. */
@@ -116,6 +129,8 @@ export interface Config {
   profiles: Profile[];
   hotkeys: HotkeyBinding[];
   save_sound: boolean;
+  /** Oldest clips that are not favorites go to the Recycle Bin above this. null is off. */
+  storage_limit_gb: number | null;
 }
 
 export interface Display {

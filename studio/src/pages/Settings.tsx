@@ -3,11 +3,11 @@ import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { AudioChannel, AudioDevice, Display } from "../lib/contracts";
 import { GeneralTab } from "./settings/GeneralTab";
+import { AdvancedTab } from "./settings/AdvancedTab";
 import { SoundTab } from "./settings/SoundTab";
 import { useConfig } from "./useConfig";
 
-// The Advanced tab joins this list when it has something in it.
-const TABS = ["General", "Sound"] as const;
+const TABS = ["General", "Sound", "Advanced"] as const;
 
 export function SettingsPage({ run }: { run: Run }) {
   const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
@@ -41,6 +41,7 @@ export function SettingsPage({ run }: { run: Run }) {
         <GeneralTab draft={draft} setDraft={setDraft} displays={displays} taken={taken} run={run} reload={reload} />
       )}
       {tab === "Sound" && <SoundTab draft={draft} setDraft={setDraft} devices={devices} kept={keptChannels} />}
+      {tab === "Advanced" && <AdvancedTab draft={draft} setDraft={setDraft} devices={devices} />}
 
       <div className="savebar">
         <button type="submit" className="primary" disabled={!changed || draft.hotkeys.some((binding) => !binding.keys)}>Save settings</button>
