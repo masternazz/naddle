@@ -289,7 +289,7 @@ fn open_pipeline(options: &RecorderOptions) -> Result<Pipeline, CapabilityError>
         SourceHandle::Window(window) => {
             Some(unsafe { MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST) })
         }
-        SourceHandle::Synthetic(..) => None,
+        SourceHandle::Synthetic(..) | SourceHandle::SyntheticHdr(..) => None,
     };
     let cards = gpus(monitor, options.adapter_vendor)?;
     let mut refusals = Vec::new();

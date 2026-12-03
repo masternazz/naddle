@@ -1,7 +1,9 @@
 //! A running Windows Graphics Capture of one display or window.
 
 use crate::CapabilityError;
-use std::cell::Cell;
+use crate::hdr::sdr_white_nits;
+use crate::tonemap::{ToneMap, hdr_texture};
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -13,8 +15,9 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_BOX, D3D11_TEXTURE2D_DESC, ID3D11Device, ID3D11DeviceContext, ID3D11DeviceContext1,
     ID3D11Texture2D,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::Graphics::Gdi::HMONITOR;
+use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
@@ -28,6 +31,55 @@ pub enum SourceHandle {
     Window(isize),
     /// A generated picture of this size, drawn on the GPU. For `naddle-doctor bench`.
     Synthetic(u32, u32),
+    /// The same, drawn as half-float HDR and tone mapped through the real pass.
+    SyntheticHdr(u32, u32),
+}
+
+/// How often the captured monitor is asked whether it is in HDR.
+const HDR_CHECK: Duration = Duration::from_secs(1);
+
+/// The HDR to SDR state of a capture. The pass is built the first time a monitor is in HDR and
+/// kept. If it cannot be built, capture stays on the plain BGRA path.
+struct Hdr {
+    pass: Option<ToneMap>,
+    on: bool,
+    broken: bool,
+    /// None asks for a check at the next frame.
+    checked: Option<Instant>,
+}
+
+impl Hdr {
+    /// Asks the monitor about HDR and returns the format the frame pool should have. Builds
+    /// the pass the first time it is needed; if that fails, HDR is given up for good.
+    fn settle(&mut self, device: &ID3D11Device, handle: SourceHandle) -> DirectXPixelFormat {
+        let monitor = match handle {
+            SourceHandle::Monitor(monitor) => Some(HMONITOR(monitor as *mut _)),
+            // SAFETY: a stale handle gives the nearest monitor rather than a fault.
+            SourceHandle::Window(window) => {
+                Some(unsafe { MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST) })
+            }
+            _ => None,
+        };
+        let white = monitor.filter(|_| !self.broken).and_then(sdr_white_nits);
+        self.on = false;
+        if let Some(nits) = white {
+            if self.pass.is_none() {
+                match ToneMap::new(device) {
+                    Ok(pass) => self.pass = Some(pass),
+                    Err(_) => self.broken = true,
+                }
+            }
+            if let Some(pass) = &mut self.pass {
+                pass.set_white(nits);
+                self.on = true;
+            }
+        }
+        if self.on {
+            DirectXPixelFormat::R16G16B16A16Float
+        } else {
+            DirectXPixelFormat::B8G8R8A8UIntNormalized
+        }
+    }
 }
 
 pub struct ScreenSource {
@@ -39,6 +91,11 @@ pub struct ScreenSource {
     /// The captured picture's size when it last changed and has not been collected.
     resized: Cell<Option<(u32, u32)>>,
     current: Cell<(u32, u32)>,
+    handle: SourceHandle,
+    device: ID3D11Device,
+    hdr: RefCell<Hdr>,
+    /// The half-float canvas of a generated HDR source.
+    canvas: Option<ID3D11Texture2D>,
     pub width: u32,
     pub height: u32,
 }
@@ -52,17 +109,38 @@ struct Wgc {
 impl ScreenSource {
     pub fn start(device: &ID3D11Device, handle: SourceHandle) -> Result<Self, CapabilityError> {
         crate::com::initialise()?;
-        if let SourceHandle::Synthetic(width, height) = handle {
+        let hdr = RefCell::new(Hdr {
+            pass: None,
+            on: false,
+            broken: false,
+            checked: None,
+        });
+        if let SourceHandle::Synthetic(width, height) | SourceHandle::SyntheticHdr(width, height) =
+            handle
+        {
+            let hdr_source = matches!(handle, SourceHandle::SyntheticHdr(..));
+            let mut canvas = None;
+            if hdr_source {
+                let mut pass = ToneMap::new(device)?;
+                pass.set_white(200.0);
+                hdr.borrow_mut().pass = Some(pass);
+                canvas = Some(hdr_texture(device, width, height)?);
+            }
             return Ok(Self {
                 wgc: None,
                 window: None,
                 generated: Cell::new((0, None)),
                 resized: Cell::new(None),
                 current: Cell::new((width, height)),
+                handle,
+                device: device.clone(),
+                hdr,
+                canvas,
                 width,
                 height,
             });
         }
+        let d3d = device;
         if !GraphicsCaptureSession::IsSupported()? {
             return Err(CapabilityError(
                 "Windows Graphics Capture is not supported on this system".into(),
@@ -89,16 +167,20 @@ impl ScreenSource {
                     window = Some(target);
                     interop.CreateForWindow(target)?
                 }
-                SourceHandle::Synthetic(..) => unreachable!("handled above"),
+                SourceHandle::Synthetic(..) | SourceHandle::SyntheticHdr(..) => {
+                    unreachable!("handled above")
+                }
             }
         };
         let size = item.Size()?;
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
-            &device,
-            DirectXPixelFormat::B8G8R8A8UIntNormalized,
-            2,
-            size,
-        )?;
+        let mut state = Hdr {
+            pass: None,
+            on: false,
+            broken: false,
+            checked: Some(Instant::now()),
+        };
+        let format = state.settle(d3d, handle);
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, format, 2, size)?;
         let session = pool.CreateCaptureSession(&item)?;
         // Hides the yellow outline; older Windows lacks the setting.
         let _ = session.SetIsBorderRequired(false);
@@ -113,6 +195,10 @@ impl ScreenSource {
             generated: Cell::new((0, None)),
             resized: Cell::new(None),
             current: Cell::new((size.Width.unsigned_abs(), size.Height.unsigned_abs())),
+            handle,
+            device: d3d.clone(),
+            hdr: RefCell::new(state),
+            canvas: None,
             width: size.Width.unsigned_abs(),
             height: size.Height.unsigned_abs(),
         })
@@ -140,6 +226,7 @@ impl ScreenSource {
         let Some(wgc) = &self.wgc else {
             return self.generate(context, target);
         };
+        self.watch(wgc);
         let mut newest = None;
         while let Ok(frame) = wgc.pool.TryGetNextFrame() {
             newest = Some(frame);
@@ -151,12 +238,16 @@ impl ScreenSource {
         let size = (content.Width.unsigned_abs(), content.Height.unsigned_abs());
         if size != self.current.get() && size.0 > 1 && size.1 > 1 {
             // This frame is still the old size; the next ones will fit the new one.
-            wgc.pool.Recreate(
-                &wgc.device,
-                DirectXPixelFormat::B8G8R8A8UIntNormalized,
-                2,
-                content,
-            )?;
+            let hdr = self.hdr.borrow_mut();
+            let format = if hdr.on {
+                DirectXPixelFormat::R16G16B16A16Float
+            } else {
+                DirectXPixelFormat::B8G8R8A8UIntNormalized
+            };
+            wgc.pool.Recreate(&wgc.device, format, 2, content)?;
+            // A new size often means another monitor: ask again at once.
+            drop(hdr);
+            self.hdr.borrow_mut().checked = None;
             self.current.set(size);
             self.resized.set(Some(size));
             return Ok(false);
@@ -178,7 +269,20 @@ impl ScreenSource {
                 bottom: from.Height.min(to.Height),
                 back: 1,
             };
-            context.CopySubresourceRegion(target, 0, 0, 0, 0, &source, 0, Some(&region));
+            if from.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+                // Tone mapped into `target`. A frame in this format cannot arrive without a pass.
+                let mut hdr = self.hdr.borrow_mut();
+                let drawn = hdr.pass.as_mut().map(|pass| pass.draw(&source, target));
+                if !matches!(drawn, Some(Ok(()))) {
+                    // Back to plain capture at the next frame rather than ending the recording.
+                    hdr.broken = true;
+                    hdr.checked = None;
+                    let _ = frame.Close();
+                    return Ok(false);
+                }
+            } else {
+                context.CopySubresourceRegion(target, 0, 0, 0, 0, &source, 0, Some(&region));
+            }
         }
         let _ = frame.Close();
         Ok(true)
@@ -186,6 +290,28 @@ impl ScreenSource {
 }
 
 impl ScreenSource {
+    /// About once a second, asks whether the monitor's HDR has been switched, and if so gives the
+    /// frame pool the other format. A failed switch is tried again a second later.
+    fn watch(&self, wgc: &Wgc) {
+        let mut hdr = self.hdr.borrow_mut();
+        if hdr.checked.is_some_and(|at| at.elapsed() < HDR_CHECK) {
+            return;
+        }
+        hdr.checked = Some(Instant::now());
+        let was = hdr.on;
+        let format = hdr.settle(&self.device, self.handle);
+        if hdr.on != was {
+            let (width, height) = self.current.get();
+            let size = windows::Graphics::SizeInt32 {
+                Width: width as i32,
+                Height: height as i32,
+            };
+            if wgc.pool.Recreate(&wgc.device, format, 2, size).is_err() {
+                hdr.on = was;
+            }
+        }
+    }
+
     /// Paints moving coloured bands, at most every 8 ms, with ClearView: cheap on the GPU, so
     /// bench numbers show the pipeline and not the source.
     fn generate(
@@ -200,12 +326,18 @@ impl ScreenSource {
         let count = count.wrapping_add(1);
         self.generated.set((count, Some(Instant::now())));
         let context: ID3D11DeviceContext1 = context.cast()?;
-        // SAFETY: the target is a render-target texture on the context's device; the rectangles
+        // A generated HDR picture is drawn on the half-float canvas, four times as bright as the
+        // SDR one, and tone mapped into the target.
+        let (canvas, gain) = match &self.canvas {
+            Some(canvas) => (canvas, 4.0),
+            None => (target, 1.0),
+        };
+        // SAFETY: the canvas is a render-target texture on the context's device; the rectangles
         // lie inside it.
         unsafe {
-            let device = target.GetDevice()?;
+            let device = canvas.GetDevice()?;
             let mut view = None;
-            device.CreateRenderTargetView(target, None, Some(&mut view))?;
+            device.CreateRenderTargetView(canvas, None, Some(&mut view))?;
             let view = view.ok_or_else(|| CapabilityError("no render target".into()))?;
             let (width, height) = (self.width as i32, self.height as i32);
             let bands = 4;
@@ -213,9 +345,9 @@ impl ScreenSource {
             for index in 0..bands {
                 let phase = (count as f32 * 0.05) + index as f32 * 1.5;
                 let colour = [
-                    0.5 + 0.5 * phase.sin(),
-                    0.5 + 0.5 * (phase * 1.3).sin(),
-                    0.5 + 0.5 * (phase * 1.7).cos(),
+                    gain * (0.5 + 0.5 * phase.sin()),
+                    gain * (0.5 + 0.5 * (phase * 1.3).sin()),
+                    gain * (0.5 + 0.5 * (phase * 1.7).cos()),
                     1.0,
                 ];
                 // The band edges move, so the encoder always has motion to code.
@@ -229,6 +361,12 @@ impl ScreenSource {
                     bottom,
                 };
                 context.ClearView(&view, &colour, Some(&[rect]));
+            }
+        }
+        if self.canvas.is_some() {
+            let mut hdr = self.hdr.borrow_mut();
+            if let Some(pass) = hdr.pass.as_mut() {
+                pass.draw(canvas, target)?;
             }
         }
         Ok(true)

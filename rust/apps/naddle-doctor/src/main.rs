@@ -14,7 +14,7 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
-       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--hevc] [--cpu | --amd | --nvidia]
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--hevc] [--hdr] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -181,13 +181,14 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bad = |text: &str| CapabilityError(text.into());
     let (mut seconds, mut size, mut fps, mut height) = (None, (1920, 1080), 60, None);
     let (mut cpu, mut vendor, mut audio) = (false, None, true);
-    let mut hevc = false;
+    let (mut hevc, mut hdr) = (false, false);
     let mut rest = arguments.iter();
     while let Some(&argument) = rest.next() {
         match argument {
             "--cpu" => cpu = true,
             "--no-audio" => audio = false,
             "--hevc" => hevc = true,
+            "--hdr" => hdr = true,
             "--amd" => vendor = Some(0x1002),
             "--nvidia" => vendor = Some(0x10de),
             "--fps" => {
@@ -218,7 +219,11 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let before = process_usage();
     let started = std::time::Instant::now();
     let recorder = Recorder::start(RecorderOptions {
-        source: SourceHandle::Synthetic(size.0, size.1),
+        source: if hdr {
+            SourceHandle::SyntheticHdr(size.0, size.1)
+        } else {
+            SourceHandle::Synthetic(size.0, size.1)
+        },
         frames_per_second: fps,
         bits_per_second: 20_000_000,
         codec: if hevc {
@@ -249,6 +254,9 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let _ = std::fs::remove_file(&path);
     saved?;
     println!("encoder: {} ({:?})", info.encoder, info.codec);
+    if hdr {
+        println!("source: synthetic HDR, tone mapped");
+    }
     println!("adapter: {}", info.adapter);
     println!(
         "size: {}x{} at {} fps for {seconds} s",
