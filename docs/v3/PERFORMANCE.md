@@ -47,3 +47,48 @@ none (a plain virtual machine) the scalar BGRA path scales by point sampling whi
 is covered by a unit test, not by a run on a machine without a GPU.
 Audio-to-video offset of a saved clip: 0.0 ms measured with a generated click (`mp4.rs` test), decoded
 both by the Media Foundation source reader and by ffmpeg. Not measured: real devices.
+
+## A5 to A7: disk buffer, HEVC, HDR, session recording (2026-12-03)
+
+Release build, 60 fps, two synthetic audio routes, one run each. "Frames" is encoded / skipped. Peak MB is
+private bytes divided by 1,000,000.
+
+| RTX 3090 | Frames | CPU s | Peak MB |
+|---|---|---|---|
+| 1080p60, 60 s, memory buffer (two runs) | none skipped | 1.80, 2.06 | 204, 202 |
+| 1080p60, 60 s, `--disk` (two runs) | none skipped | 3.05, 2.02 | 213 |
+| 1080p60, 20 s | 1170 / 0 | 0.94 | 173 |
+| 1080p60, 20 s, `--session` | 1166 / 0 | 1.36 | 177 |
+| 2160p60, 12 s: H.264, HEVC, HDR, HDR and HEVC | none skipped | 0.78, 0.78, 0.92, 1.08 | H.264 294, HDR 368 |
+
+| AMD integrated graphics, 10 s | Frames | Peak MB |
+|---|---|---|
+| 1080p60 H.264 | 586 / 0 | 131 |
+| 1080p60 HEVC | 588 / 0 | 133 |
+| 1080p60 H.264 from HDR | 588 / 0 | 155 |
+| 2160p60 H.264 | 540 / 47 | 248 |
+| 2160p60 HEVC | 492 / 95 | 247 |
+| 2160p60 HDR scaled to 1080p | 588 / 0 | 225 |
+
+| Quadro P400 (entry card, 2 GB, Xeon W-2265), 10 s | Frames | CPU s | Peak MB |
+|---|---|---|---|
+| 1080p60 H.264 | 571 / 0 | 0.97 | 170 |
+| 1080p60 H.264, `--session` | 583 / 0 | 1.45 | 169 |
+| 1080p60 H.264, `--disk`, 30 s | 1783 / 0 | 2.89 | 197 |
+| 2160p60 H.264 | 583 / 0 | 1.42 | 286 |
+| 2160p60 HEVC | 535 / 44 | 1.31 | 283 |
+| 2160p60 HEVC from HDR | 440 / 141 | 1.17 | 349 |
+| 2160p60 HDR scaled to 1080p H.264 | 583 / 0 | 1.39 | 256 |
+| processor encoder, 1080p30 (its cap) | 294 / 0 | 8.17 | 288 |
+
+| No GPU (VM 159), 720p30 (its cap), 15 s | Frames | CPU s |
+|---|---|---|
+| with audio | 383 / 21 | 28 |
+| without audio | 442 / 0 | 24.7 |
+
+Read them with care:
+- The generated picture compresses so well that the disk runs hardly left memory. **The memory the disk
+  buffer saves on a long replay of a real game is not measured.**
+- Weak graphics hold 1080p60 in every format, HDR included. Native 2160p60 HEVC is too much for the P400 and
+  the AMD integrated graphics; H.264 at 2160p60 is fine on the P400 and not on the AMD.
+- Not measured: the frame rate a real game loses, and GPU load.

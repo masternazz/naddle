@@ -39,3 +39,7 @@ opened. A listed encoder has not been test-encoded.
 
 `record --capture-screen-and-audio <seconds>` records the primary display, system sound and the
 microphone, then deletes the file. `--keep <new file.mp4>` keeps it.
+
+`bench <seconds>` runs the real pipeline on a generated picture and tone. It captures nothing, plays nothing and
+needs no display, so it works over SSH. Options: `--size WxH`, `--fps N`, `--height N`, `--no-audio`, `--disk`,
+`--hevc`, `--hdr`, `--session`, and `--cpu`, `--amd` or `--nvidia`. Results: `PERFORMANCE.md`.

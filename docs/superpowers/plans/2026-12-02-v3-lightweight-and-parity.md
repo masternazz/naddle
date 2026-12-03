@@ -1,6 +1,6 @@
 # V3: lightweight engine and feature parity
 
-Approved by the owner on 2026-12-02. Background and reasons: `docs/v3/RESEARCH-FEATURES.md` (risk
+**Done 2026-12-03** except testing with the owner (`docs/v3/VALIDATION.md`). Approved by the owner on 2026-12-02. Background and reasons: `docs/v3/RESEARCH-FEATURES.md` (risk
 numbers below refer to its "Code risks" list). An agent reads only its own task, the rules, and the
 files the task names.
 
