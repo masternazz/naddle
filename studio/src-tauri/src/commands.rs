@@ -1,8 +1,8 @@
 //! Everything the page can ask for. It has no other access to the computer.
 
 use naddle_core::{
-    ClipFile, ClipInfo, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside, clip_key,
-    import_v2, marker_path, markers_after_trim, read_info, recommend, restore, scan,
+    ClipFile, ClipInfo, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside,
+    clip_key, import_v2, marker_path, markers_after_trim, read_info, recommend, restore, scan,
     thumbnail_is_current, thumbnail_path, trash, unused_path, write_info,
 };
 use naddle_ipc::{

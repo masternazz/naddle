@@ -209,7 +209,7 @@ pub(crate) fn run(
                         &key,
                         format!("{name}: could not record that program's sound ({error})."),
                     ),
-                    None => notices.clear(name),
+                    None => notices.clear(&key),
                 }
             }
         }
