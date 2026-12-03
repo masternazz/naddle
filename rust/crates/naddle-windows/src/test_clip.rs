@@ -25,6 +25,7 @@ pub(crate) fn write_synthetic_clip(path: &std::path::Path) -> bool {
         height: SIZE.1,
         frames_per_second: 30,
         bits_per_second: 4_000_000,
+        codec: naddle_core::VideoCodec::H264,
         sequence_header: Vec::new(),
     };
     let Ok(mut encoder) = SoftwareEncoder::new(&device, &context, SIZE, format) else {

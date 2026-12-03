@@ -1,11 +1,12 @@
-//! Media Foundation start-up and the H.264 encoders Windows reports.
+//! Media Foundation start-up and the video encoders Windows reports.
 
 use crate::CapabilityError;
+use naddle_core::VideoCodec;
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, MF_VERSION, MFMediaType_Video, MFSTARTUP_LITE, MFShutdown, MFStartup,
     MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG, MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE,
     MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_FRIENDLY_NAME_Attribute,
-    MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264,
+    MFT_REGISTER_TYPE_INFO, MFTEnumEx,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::core::PWSTR;
@@ -47,7 +48,7 @@ pub fn h264_encoders() -> Result<Vec<Encoder>, CapabilityError> {
         (MFT_ENUM_FLAG_HARDWARE, true),
         (MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT, false),
     ] {
-        for activate in enumerate(flags)? {
+        for activate in enumerate(flags, VideoCodec::H264)? {
             let name = friendly_name(&activate);
             found.push(Encoder { name, hardware });
         }
@@ -55,12 +56,12 @@ pub fn h264_encoders() -> Result<Vec<Encoder>, CapabilityError> {
     Ok(found)
 }
 
-pub(crate) fn hardware_h264() -> Result<Vec<IMFActivate>, CapabilityError> {
-    enumerate(MFT_ENUM_FLAG_HARDWARE)
+pub(crate) fn hardware_encoders(codec: VideoCodec) -> Result<Vec<IMFActivate>, CapabilityError> {
+    enumerate(MFT_ENUM_FLAG_HARDWARE, codec)
 }
 
 pub(crate) fn software_h264() -> Result<Vec<IMFActivate>, CapabilityError> {
-    enumerate(MFT_ENUM_FLAG_SYNCMFT)
+    enumerate(MFT_ENUM_FLAG_SYNCMFT, VideoCodec::H264)
 }
 
 pub(crate) fn friendly_name(activate: &IMFActivate) -> String {
@@ -80,10 +81,10 @@ pub(crate) fn friendly_name(activate: &IMFActivate) -> String {
     }
 }
 
-fn enumerate(flags: MFT_ENUM_FLAG) -> Result<Vec<IMFActivate>, CapabilityError> {
+fn enumerate(flags: MFT_ENUM_FLAG, codec: VideoCodec) -> Result<Vec<IMFActivate>, CapabilityError> {
     let output = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_H264,
+        guidSubtype: crate::encoder::subtype(codec),
     };
     let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0;

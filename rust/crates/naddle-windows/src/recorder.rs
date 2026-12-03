@@ -3,7 +3,7 @@
 use crate::CapabilityError;
 use crate::aac::AudioPipeline;
 use crate::audio::{AudioChunk, AudioStream, Notices, label};
-use crate::encoder::{EncodedFrame, H264Encoder, VideoFormat};
+use crate::encoder::{EncodedFrame, HardwareEncoder, VideoFormat};
 use crate::foreground::is_foreground;
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::{BLOCK_BYTES, SAMPLE_RATE, write_mp4};
@@ -13,7 +13,7 @@ use crate::video::{Converter, adapter_name, create_device_on, create_texture, gp
 use crate::wait::{Timer, Wake};
 use naddle_core::{
     AudioPlan, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
-    VideoFrame,
+    VideoCodec, VideoFrame,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -33,6 +33,8 @@ pub struct RecorderOptions {
     pub source: SourceHandle,
     pub frames_per_second: u32,
     pub bits_per_second: u32,
+    /// The codec asked for. Where the PC cannot encode it, the clips are H.264 and `Started` says so.
+    pub codec: VideoCodec,
     pub retention: Duration,
     /// Where each track's sound comes from.
     pub audio: AudioPlan,
@@ -58,6 +60,8 @@ pub struct Started {
     /// The rate actually recorded, which the processor encoder may lower.
     pub frames_per_second: u32,
     pub encoder: String,
+    /// The codec in use, which differs from the one asked for when this PC cannot encode that.
+    pub codec: VideoCodec,
     /// The graphics card capture and encoding run on.
     pub adapter: String,
     /// Audio routes that could not be opened, with the reason.
@@ -98,14 +102,14 @@ enum Command {
     Stop,
 }
 
-/// Whichever way pictures are turned into H.264.
+/// Whichever way pictures are turned into H.264 or HEVC (the processor makes only H.264).
 enum Video {
-    Graphics(Box<(Converter, H264Encoder)>),
+    Graphics(Box<(Converter, HardwareEncoder)>),
     Processor(Box<SoftwareEncoder>),
 }
 
 impl Video {
-    /// The graphics encoder, or with `processor` the processor.
+    /// The graphics encoder for `format.codec`, or with `processor` the processor (H.264).
     fn open(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
@@ -124,7 +128,7 @@ impl Video {
             (format.width, format.height),
             format.frames_per_second,
         )?;
-        let encoder = H264Encoder::new(device, format)?;
+        let encoder = HardwareEncoder::new(device, format)?;
         Ok(Self::Graphics(Box::new((converter, encoder))))
     }
 
@@ -215,15 +219,18 @@ struct Pipeline {
     video: Video,
     size: (u32, u32),
     frames_per_second: u32,
+    codec: VideoCodec,
 }
 
 impl Pipeline {
-    /// `processor` encodes on the CPU instead of the card's encoder.
+    /// `codec` is what the card's encoder makes; `None` encodes H.264 on the processor instead.
     fn open(
         adapter: Option<&IDXGIAdapter1>,
         options: &RecorderOptions,
-        processor: bool,
+        codec: Option<VideoCodec>,
     ) -> Result<Self, CapabilityError> {
+        let processor = codec.is_none();
+        let codec = codec.unwrap_or(VideoCodec::H264);
         let (device, context) = create_device_on(adapter)?;
         let screen = ScreenSource::start(&device, options.source)?;
         let size = output_size((screen.width, screen.height), options.output_height);
@@ -255,6 +262,7 @@ impl Pipeline {
                 height: size.1,
                 frames_per_second,
                 bits_per_second: options.bits_per_second,
+                codec,
                 sequence_header: Vec::new(),
             },
             processor,
@@ -267,12 +275,13 @@ impl Pipeline {
             video,
             size,
             frames_per_second,
+            codec,
         })
     }
 }
 
 /// The card that drives the captured display first, then the others: a hardware encoder on any
-/// card beats the processor. A chosen maker narrows the list to its cards.
+/// card beats the processor. With HEVC asked for, HEVC on each card comes before H.264 on any. A chosen maker narrows the list to its cards.
 fn open_pipeline(options: &RecorderOptions) -> Result<Pipeline, CapabilityError> {
     let monitor = match options.source {
         SourceHandle::Monitor(monitor) => Some(HMONITOR(monitor as *mut _)),
@@ -285,17 +294,23 @@ fn open_pipeline(options: &RecorderOptions) -> Result<Pipeline, CapabilityError>
     let cards = gpus(monitor, options.adapter_vendor)?;
     let mut refusals = Vec::new();
     if !options.force_cpu {
-        for card in &cards {
-            match Pipeline::open(Some(card), options, false) {
-                Ok(pipeline) => return Ok(pipeline),
-                Err(error) => refusals.push(error.0),
+        let mut codecs = vec![VideoCodec::H264];
+        if options.codec == VideoCodec::Hevc {
+            codecs.insert(0, VideoCodec::Hevc);
+        }
+        for codec in codecs {
+            for card in &cards {
+                match Pipeline::open(Some(card), options, Some(codec)) {
+                    Ok(pipeline) => return Ok(pipeline),
+                    Err(error) => refusals.push(format!("{codec:?}: {}", error.0)),
+                }
             }
         }
     }
     // Without a graphics driver the only "card" is Windows' basic display adapter, which cannot make
     // a video device, so the last try lets Windows choose and falls back to its software renderer.
     for card in cards.first().map(Some).into_iter().chain([None]) {
-        match Pipeline::open(card, options, true) {
+        match Pipeline::open(card, options, None) {
             Ok(pipeline) => return Ok(pipeline),
             Err(error) => refusals.push(format!("on the processor: {error}")),
         }
@@ -531,6 +546,7 @@ fn run(
         video: mut encoder,
         size,
         frames_per_second,
+        codec,
     } = open_pipeline(&options)?;
     let timer = Timer::new()?;
     let (sink, sound) = mpsc::channel::<AudioChunk>();
@@ -538,6 +554,14 @@ fn run(
     let mut opened = Vec::new();
     let mut missing_audio = Vec::new();
     let notices = counters.notices.clone();
+    if codec != options.codec {
+        let why = if options.force_cpu {
+            "The processor encoder makes only H.264, so clips are H.264."
+        } else {
+            "This PC cannot encode HEVC, so clips are H.264."
+        };
+        notices.set("codec", why.into());
+    }
     if options.audio.process_audio_unsupported {
         notices.set(
             "process",
@@ -608,6 +632,7 @@ fn run(
         height: size.1,
         frames_per_second,
         encoder: encoder.name(),
+        codec,
         adapter: adapter_name(&device),
         missing_audio,
     }));

@@ -1,7 +1,7 @@
 //! Capability checks. They report metadata only and keep no frame or audio, except `record`
 //! when asked to keep its file.
 
-use naddle_core::{AudioPlan, AudioRoute, AudioSource};
+use naddle_core::{AudioPlan, AudioRoute, AudioSource, VideoCodec};
 use naddle_windows::{
     CapabilityError, Recorder, RecorderOptions, SourceHandle, capture, media_foundation,
     process_usage, wasapi,
@@ -14,7 +14,7 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
-       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--cpu | --amd | --nvidia]
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--hevc] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -137,6 +137,7 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
         source: display.source(),
         frames_per_second: 60,
         bits_per_second: 20_000_000,
+        codec: VideoCodec::H264,
         // Longer runs keep the last two minutes, so memory use should level off.
         retention: Duration::from_secs(seconds.min(120)),
         audio: default_plan(true),
@@ -180,11 +181,13 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bad = |text: &str| CapabilityError(text.into());
     let (mut seconds, mut size, mut fps, mut height) = (None, (1920, 1080), 60, None);
     let (mut cpu, mut vendor, mut audio) = (false, None, true);
+    let mut hevc = false;
     let mut rest = arguments.iter();
     while let Some(&argument) = rest.next() {
         match argument {
             "--cpu" => cpu = true,
             "--no-audio" => audio = false,
+            "--hevc" => hevc = true,
             "--amd" => vendor = Some(0x1002),
             "--nvidia" => vendor = Some(0x10de),
             "--fps" => {
@@ -218,6 +221,11 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         source: SourceHandle::Synthetic(size.0, size.1),
         frames_per_second: fps,
         bits_per_second: 20_000_000,
+        codec: if hevc {
+            VideoCodec::Hevc
+        } else {
+            VideoCodec::H264
+        },
         retention: Duration::from_secs(seconds),
         // Generated tones, never played: two routes, so memory includes audio.
         audio: default_plan(audio),
@@ -240,7 +248,7 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let file = std::fs::metadata(&path).map_or(0, |file| file.len());
     let _ = std::fs::remove_file(&path);
     saved?;
-    println!("encoder: {}", info.encoder);
+    println!("encoder: {} ({:?})", info.encoder, info.codec);
     println!("adapter: {}", info.adapter);
     println!(
         "size: {}x{} at {} fps for {seconds} s",

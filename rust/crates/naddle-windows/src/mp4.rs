@@ -2,7 +2,7 @@
 
 use crate::CapabilityError;
 use crate::aac::aac_type;
-use crate::encoder::{VideoFormat, ticks, video_type};
+use crate::encoder::{VideoFormat, subtype, ticks, video_type};
 use crate::media_foundation::MediaFoundation;
 use naddle_core::{AudioRoute, ClipJob, Track};
 use std::path::Path;
@@ -69,7 +69,7 @@ pub fn write_mp4(
         // A file is written as fast as the disk allows; there is no live source to pace.
         attributes.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
         let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attributes)?;
-        let video = video_type(&MFVideoFormat_H264, format)?;
+        let video = video_type(&subtype(format.codec), format)?;
         let video_stream = writer.AddStream(&video)?;
         writer.SetInputMediaType(video_stream, &video, None)?;
         let mut audio_streams = Vec::new();
@@ -142,6 +142,7 @@ mod tests {
             height: 240,
             frames_per_second: 30,
             bits_per_second: 4_000_000,
+            codec: naddle_core::VideoCodec::H264,
             sequence_header: Vec::new(),
         };
         let mut encoder = SoftwareEncoder::new(&device, &context, (320, 240), format).ok()?;

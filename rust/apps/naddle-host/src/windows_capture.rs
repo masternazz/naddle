@@ -85,6 +85,7 @@ impl CapturePort for WindowsCapture {
             focus_privacy: plan.game.is_some().then_some(settings.focus_privacy),
             frames_per_second: settings.frames_per_second,
             bits_per_second: settings.bitrate_bits_per_second,
+            codec: settings.codec,
             retention,
             audio,
             force_cpu: settings.encoder == EncoderChoice::Cpu,
@@ -94,7 +95,10 @@ impl CapturePort for WindowsCapture {
             start_paused: plan.paused,
         })
         .map_err(|error| error.to_string())?;
-        println!("encoding with {}", recorder.started.encoder);
+        println!(
+            "encoding {:?} with {}",
+            recorder.started.codec, recorder.started.encoder
+        );
         for missing in &recorder.started.missing_audio {
             eprintln!("audio not captured: {missing}");
         }

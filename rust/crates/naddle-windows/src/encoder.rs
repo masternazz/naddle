@@ -1,6 +1,7 @@
-//! A hardware H.264 encoder driven through its asynchronous Media Foundation interface.
+//! A hardware H.264 or HEVC encoder driven through its asynchronous Media Foundation interface.
 
 use crate::CapabilityError;
+use naddle_core::VideoCodec;
 use std::mem::ManuallyDrop;
 use std::time::Duration;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
@@ -15,7 +16,8 @@ pub struct VideoFormat {
     pub height: u32,
     pub frames_per_second: u32,
     pub bits_per_second: u32,
-    /// SPS and PPS, which the clip file needs up front.
+    pub codec: VideoCodec,
+    /// SPS and PPS (and VPS for HEVC), which the clip file needs up front.
     pub sequence_header: Vec<u8>,
 }
 
@@ -24,6 +26,14 @@ pub struct EncodedFrame {
     pub time: Duration,
     pub keyframe: bool,
     pub data: Vec<u8>,
+}
+
+/// The Media Foundation name of the compressed format.
+pub(crate) fn subtype(codec: VideoCodec) -> GUID {
+    match codec {
+        VideoCodec::H264 => MFVideoFormat_H264,
+        VideoCodec::Hevc => MFVideoFormat_HEVC,
+    }
 }
 
 fn pair(high: u32, low: u32) -> u64 {
@@ -53,9 +63,15 @@ pub(crate) fn video_type(
         kind.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
         kind.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
         kind.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
-        if *subtype == MFVideoFormat_H264 {
+        if *subtype == MFVideoFormat_H264 || *subtype == MFVideoFormat_HEVC {
             kind.SetUINT32(&MF_MT_AVG_BITRATE, format.bits_per_second)?;
-            kind.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            // HEVC is always Main, 8-bit: what every HEVC player and Windows decoder takes.
+            let profile = if *subtype == MFVideoFormat_HEVC {
+                eAVEncH265VProfile_Main_420_8.0
+            } else {
+                eAVEncH264VProfile_High.0
+            };
+            kind.SetUINT32(&MF_MT_MPEG2_PROFILE, profile as u32)?;
             if !format.sequence_header.is_empty() {
                 kind.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &format.sequence_header)?;
             }
@@ -136,7 +152,7 @@ pub(crate) fn tune(transform: &IMFTransform, format: &VideoFormat) {
     }
 }
 
-pub struct H264Encoder {
+pub struct HardwareEncoder {
     transform: IMFTransform,
     events: IMFMediaEventGenerator,
     /// Keeps the device manager alive for as long as the transform uses it.
@@ -147,8 +163,8 @@ pub struct H264Encoder {
     pub name: String,
 }
 
-impl H264Encoder {
-    /// Opens the first hardware encoder that accepts `device`. Media Foundation must be started.
+impl HardwareEncoder {
+    /// Opens the first hardware encoder of `format.codec` that accepts `device`. Media Foundation must be started.
     pub fn new(device: &ID3D11Device, format: VideoFormat) -> Result<Self, CapabilityError> {
         let mut token = 0;
         let mut manager = None;
@@ -160,7 +176,7 @@ impl H264Encoder {
             manager
         };
         let mut refusals = Vec::new();
-        for activate in crate::media_foundation::hardware_h264()? {
+        for activate in crate::media_foundation::hardware_encoders(format.codec)? {
             let name = crate::media_foundation::friendly_name(&activate);
             match Self::open(&activate, &manager, &format) {
                 Ok((transform, events)) => {
@@ -177,7 +193,7 @@ impl H264Encoder {
             }
         }
         Err(CapabilityError(format!(
-            "no hardware H.264 encoder accepted this device ({})",
+            "no hardware encoder accepted this device ({})",
             refusals.join("; ")
         )))
     }
@@ -196,7 +212,7 @@ impl H264Encoder {
                 .SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
             transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
             tune(&transform, format);
-            transform.SetOutputType(0, &video_type(&MFVideoFormat_H264, format)?, 0)?;
+            transform.SetOutputType(0, &video_type(&subtype(format.codec), format)?, 0)?;
             transform.SetInputType(0, &video_type(&MFVideoFormat_NV12, format)?, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
@@ -284,7 +300,7 @@ impl H264Encoder {
     }
 }
 
-impl Drop for H264Encoder {
+impl Drop for HardwareEncoder {
     fn drop(&mut self) {
         // SAFETY: ending the stream and releasing the hardware encoder.
         unsafe {
