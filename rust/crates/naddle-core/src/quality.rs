@@ -61,14 +61,13 @@ pub fn estimated_bytes(settings: &RecorderSettings) -> u64 {
     bits_per_second * u64::from(settings.replay_seconds) / 8
 }
 
-/// Without a hardware encoder a game and the recorder fight for the processor, so Low.
-/// Under 8 GB of RAM or 1 GB of video memory is also Low, so the game keeps its frame rate.
-/// Medium needs a 1080p screen; High needs 1440p and 6 GB of video memory. Never above the screen.
+/// Without a hardware encoder a game and the recorder fight for the processor, so Low. Integrated
+/// graphics (little memory of their own) encode 1080p60 easily, but share the PC's RAM with the
+/// game, so they need more of it. An "8 GB" PC reports a little under 8. Never above the screen.
 pub fn recommend(facts: &PcFacts) -> QualityPreset {
-    if !facts.hardware_encoder
-        || facts.memory_bytes < 8 * GIB
-        || facts.dedicated_video_memory_bytes < GIB
-    {
+    let integrated = facts.dedicated_video_memory_bytes < GIB;
+    let enough = if integrated { 12 * GIB } else { 7 * GIB };
+    if !facts.hardware_encoder || facts.memory_bytes < enough {
         return QualityPreset::Low;
     }
     if facts.display_height >= 1440 && facts.dedicated_video_memory_bytes >= 6 * GIB {
@@ -116,13 +115,19 @@ mod tests {
             memory_bytes: 4 * GIB,
             ..FULL
         };
-        let little_vram = PcFacts {
+        let integrated = PcFacts {
             dedicated_video_memory_bytes: GIB / 2,
+            memory_bytes: 8 * GIB,
             ..FULL
         };
         assert_eq!(recommend(&no_encoder), QualityPreset::Low);
         assert_eq!(recommend(&little_ram), QualityPreset::Low);
-        assert_eq!(recommend(&little_vram), QualityPreset::Low);
+        assert_eq!(recommend(&integrated), QualityPreset::Low);
+        let roomier = PcFacts {
+            memory_bytes: 15 * GIB,
+            ..integrated
+        };
+        assert_eq!(recommend(&roomier), QualityPreset::Medium);
     }
 
     #[test]
