@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/host";
 import { START_LIMIT_GB, changeAutostart, micChoice, overLimit, probablyCleaned } from "../../lib/advanced";
 import type { AudioDevice, Config, Settings, VoiceSettings } from "../../lib/contracts";
@@ -13,6 +13,9 @@ export function AdvancedTab({ draft, setDraft, devices }: {
   const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...settings, ...edit } });
   const setVoice = (edit: Partial<VoiceSettings>) => set({ voice: { ...settings.voice, ...edit } });
   const voice = settings.voice;
+  // The wait for a measurement is long; the result goes into whatever the draft is by then.
+  const latest = useRef(draft);
+  latest.current = draft;
 
   const mic = micChoice(settings);
   const micName = mic.kind === "device" && mic.id !== null ? devices?.find((d) => d.id === mic.id)?.name : undefined;
@@ -25,8 +28,9 @@ export function AdvancedTab({ draft, setDraft, devices }: {
     const tick = setInterval(() => setCount((n) => (n && n > 1 ? n - 1 : n)), 1000);
     try {
       const level = Math.round(await api.measureNoise(mic.id, voice));
-      setVoice({ gate_open_db: level });
-      setMeasured(`Done. The microphone now opens at ${level} dB. Save to keep it.`);
+      const now = latest.current;
+      setDraft({ ...now, defaults: { ...now.defaults, voice: { ...now.defaults.voice, gate: true, gate_open_db: level } } });
+      setMeasured(`Done. The silence-when-quiet switch is now on and opens at ${level} dB. Save to keep it.`);
     } catch (error) {
       setMeasured(`Could not measure: ${String(error)}`);
     } finally {
