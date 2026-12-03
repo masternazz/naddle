@@ -1,7 +1,7 @@
 //! A running Windows Graphics Capture of one display or window.
 
 use crate::CapabilityError;
-use crate::hdr::sdr_white_nits;
+use crate::hdr::HdrWatch;
 use crate::tonemap::{ToneMap, hdr_texture};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -41,6 +41,7 @@ const HDR_CHECK: Duration = Duration::from_secs(1);
 /// The HDR to SDR state of a capture. The pass is built the first time a monitor is in HDR and
 /// kept. If it cannot be built, capture stays on the plain BGRA path.
 struct Hdr {
+    watch: HdrWatch,
     pass: Option<ToneMap>,
     on: bool,
     broken: bool,
@@ -60,7 +61,9 @@ impl Hdr {
             }
             _ => None,
         };
-        let white = monitor.filter(|_| !self.broken).and_then(sdr_white_nits);
+        let white = monitor
+            .filter(|_| !self.broken)
+            .and_then(|monitor| self.watch.sdr_white_nits(monitor));
         self.on = false;
         if let Some(nits) = white {
             if self.pass.is_none() {
@@ -110,6 +113,7 @@ impl ScreenSource {
     pub fn start(device: &ID3D11Device, handle: SourceHandle) -> Result<Self, CapabilityError> {
         crate::com::initialise()?;
         let hdr = RefCell::new(Hdr {
+            watch: HdrWatch::default(),
             pass: None,
             on: false,
             broken: false,
@@ -174,6 +178,7 @@ impl ScreenSource {
         };
         let size = item.Size()?;
         let mut state = Hdr {
+            watch: HdrWatch::default(),
             pass: None,
             on: false,
             broken: false,

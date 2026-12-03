@@ -1,5 +1,6 @@
 //! Whether a monitor is showing HDR right now, and how bright Windows draws SDR white on it.
 
+use std::time::{Duration, Instant};
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
     DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
@@ -14,13 +15,46 @@ use windows::core::Interface;
 /// Windows' own SDR white when the level cannot be read: 80 nits is 1.0 in scRGB.
 const DEFAULT_WHITE: f32 = 80.0;
 
-/// The SDR white level in nits if `monitor` is in HDR now, `None` for an SDR monitor (or one
-/// that cannot be found). A fresh factory each call, since a cached one does not see changes.
-pub(crate) fn sdr_white_nits(monitor: HMONITOR) -> Option<f32> {
-    // SAFETY: a factory and the adapters and outputs under it are only read; enumeration ends
-    // with an error.
+/// How often the SDR brightness slider is read while in HDR; Windows does not announce it.
+const SLIDER_CHECK: Duration = Duration::from_secs(10);
+
+/// Remembers the answer for one monitor, so that asking again is cheap: listing the displays can
+/// disturb a running game, and is only done when something has changed.
+#[derive(Default)]
+pub(crate) struct HdrWatch {
+    /// The factory the answer came from, which Windows marks as outdated when a display changes.
+    factory: Option<IDXGIFactory1>,
+    monitor: isize,
+    white: Option<f32>,
+    read: Option<Instant>,
+}
+
+impl HdrWatch {
+    /// The SDR white level in nits if `monitor` is in HDR now, `None` for an SDR monitor (or one
+    /// that cannot be found).
+    pub fn sdr_white_nits(&mut self, monitor: HMONITOR) -> Option<f32> {
+        // SAFETY: a question to a live factory.
+        let current = self
+            .factory
+            .as_ref()
+            .is_some_and(|factory| unsafe { factory.IsCurrent() }.as_bool());
+        let slider_due =
+            self.white.is_some() && self.read.is_none_or(|read| read.elapsed() >= SLIDER_CHECK);
+        if !current || slider_due || self.monitor != monitor.0 as isize {
+            // SAFETY: plain creation; without a factory the monitor counts as SDR.
+            self.factory = unsafe { CreateDXGIFactory1() }.ok();
+            self.monitor = monitor.0 as isize;
+            self.read = Some(Instant::now());
+            self.white = self.factory.as_ref().and_then(|f| read_white(f, monitor));
+        }
+        self.white
+    }
+}
+
+fn read_white(factory: &IDXGIFactory1, monitor: HMONITOR) -> Option<f32> {
+    // SAFETY: the adapters and outputs under the factory are only read; enumeration ends with an
+    // error.
     unsafe {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
         for adapter in (0..).map_while(|index| factory.EnumAdapters1(index).ok()) {
             for output in (0..).map_while(|index| adapter.EnumOutputs(index).ok()) {
                 let Ok(description) = output.cast::<IDXGIOutput6>().and_then(|o| o.GetDesc1())

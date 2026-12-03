@@ -38,12 +38,12 @@ impl Notices {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).remove(key);
     }
 
-    /// Drops the sound notices; what the picture is encoded as does not change with the sound.
+    /// Drops the sound notices. The codec and the buffer do not change with the sound.
     pub fn clear_all(&self) {
         self.0
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|key, _| *key == "codec");
+            .retain(|key, _| matches!(*key, "codec" | "buffer" | "buffer plan"));
     }
 
     pub fn text(&self) -> Option<String> {
