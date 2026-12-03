@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use naddle_core::{CaptureMode, FocusPrivacy, StoreError, V3Config};
+use naddle_core::{CaptureMode, FocusPrivacy, RecorderSettings, StoreError, V3Config};
 use naddle_host::{
     CapturePort, CaptureStart, ClipWriter, HostLifecycle, RecoveryJournal, SessionWait,
     SettingsSource,
@@ -58,6 +58,15 @@ impl CapturePort for FakeCapture {
     fn set_focus_privacy(&mut self, policy: FocusPrivacy) {
         let call = format!("privacy {policy:?}");
         self.0.lock().unwrap().calls.push(call);
+    }
+
+    fn set_channels(&mut self, settings: &RecorderSettings) {
+        let record: Vec<_> = settings.channels.iter().map(|c| c.record).collect();
+        self.0
+            .lock()
+            .unwrap()
+            .calls
+            .push(format!("channels {record:?}"));
     }
 
     fn is_masked(&self) -> bool {
@@ -125,6 +134,7 @@ impl CapturePort for FakeCapture {
         Some(Box::new(move || naddle_windows::SessionEnd {
             frames: 90,
             markers: vec![std::time::Duration::from_secs(3)],
+            tracks: Vec::new(),
             error,
         }))
     }

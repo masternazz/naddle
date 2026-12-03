@@ -5,7 +5,7 @@ use crate::media_foundation::MediaFoundation;
 use crate::mp4::write_mp4;
 use crate::software::SoftwareEncoder;
 use crate::video::{create_device, create_texture};
-use naddle_core::{AudioRoute, ClipJob, VideoFrame};
+use naddle_core::{ChannelId, ChannelMix, ClipJob, Track, VideoFrame};
 use std::sync::Arc;
 use std::time::Duration;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -61,9 +61,9 @@ pub(crate) fn write_synthetic_clip(path: &std::path::Path) -> bool {
         })
         .collect();
     // Two sources with sound, so the clip has their mix as well: three audio tracks.
-    let routes = [AudioRoute::System, AudioRoute::Microphone];
+    let routes = [ChannelId(0), ChannelId(1)];
     let (mut audio, mut audio_config) = (Vec::new(), Vec::new());
-    if let Ok(mut pipeline) = AudioPipeline::new(&routes) {
+    if let Ok(mut pipeline) = AudioPipeline::new(&[ChannelMix::default(); 2]) {
         audio_config = pipeline.user_data.clone();
         for piece in 0..300u64 {
             let start = Duration::from_millis(piece * 10);
@@ -81,6 +81,16 @@ pub(crate) fn write_synthetic_clip(path: &std::path::Path) -> bool {
         audio,
     };
     let format = encoder.format().unwrap();
-    write_mp4(path, &format, &audio_config, &job, &routes).unwrap();
+    let tracks = [
+        Track::Mix,
+        Track::Channel(routes[0]),
+        Track::Channel(routes[1]),
+    ];
+    let tracks: &[Track] = if audio_config.is_empty() {
+        &[]
+    } else {
+        &tracks
+    };
+    write_mp4(path, &format, &audio_config, &job, tracks).unwrap();
     true
 }

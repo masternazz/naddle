@@ -5,7 +5,7 @@ use crate::CapabilityError;
 use crate::encoder::VideoFormat;
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::{bytes, open_writer, sample};
-use naddle_core::{AudioPacket, AudioRoute, Payload, Track, VideoCodec, VideoFrame};
+use naddle_core::{AudioPacket, ClipTrack, Payload, Track, VideoCodec, VideoFrame};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -28,6 +28,8 @@ pub struct SessionEnd {
     pub frames: u64,
     /// Marker times as offsets from the start of the file.
     pub markers: Vec<Duration>,
+    /// The channels behind the sound tracks after the mix, in file order.
+    pub tracks: Vec<ClipTrack>,
     /// Why the session stopped by itself, with the file finished as far as it got. `None` for a
     /// stop that was asked for.
     pub error: Option<String>,
@@ -100,27 +102,18 @@ pub(crate) struct Session {
     thread: Option<JoinHandle<()>>,
 }
 
-/// The mix first if there is more than one route, then each route: the order of a saved clip.
-fn track_order(routes: &[AudioRoute]) -> Vec<Track> {
-    let mut tracks: Vec<Track> = routes.iter().map(|&r| Track::Route(r)).collect();
-    if tracks.len() > 1 {
-        tracks.insert(0, Track::Mix);
-    }
-    tracks
-}
-
 impl Session {
-    /// `routes` are the routes that have sound; none when there is no audio encoder.
+    /// `tracks` are the sound tracks of the file, in order; none when there is no audio encoder.
     pub fn start(
         path: PathBuf,
         format: VideoFormat,
         audio_config: Vec<u8>,
-        routes: &[AudioRoute],
+        tracks: Vec<Track>,
+        info: Vec<ClipTrack>,
     ) -> Self {
         let (sender, inbox) = channel();
         let queued = Arc::new(AtomicU64::new(0));
         let shared = Arc::new(Shared::default());
-        let tracks = track_order(routes);
         let (waiting, writing, count) = (queued.clone(), shared.clone(), tracks.len());
         let thread = std::thread::spawn(move || {
             let (frames, error) =
@@ -140,6 +133,7 @@ impl Session {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .clone(),
+                tracks: info,
                 error: writing.reason().or(error),
             });
             writing.done.notify_all();
@@ -359,7 +353,7 @@ mod tests {
     use crate::media_foundation::MediaFoundation;
     use crate::recorder::{Recorder, RecorderOptions};
     use crate::screen::SourceHandle;
-    use naddle_core::{AudioPlan, AudioRoute, AudioSource, VideoCodec};
+    use naddle_core::{AudioPlan, AudioSource, VideoCodec};
     use std::path::Path;
     use std::time::Duration;
     use windows::Win32::Media::MediaFoundation::*;
@@ -367,19 +361,23 @@ mod tests {
     use windows::core::HSTRING;
 
     fn start(codec: VideoCodec) -> Option<Recorder> {
+        start_with(
+            codec,
+            AudioPlan::of(&[
+                ("System", AudioSource::Output(None)),
+                ("Microphone", AudioSource::Input(None)),
+            ]),
+        )
+    }
+
+    fn start_with(codec: VideoCodec, audio: AudioPlan) -> Option<Recorder> {
         Recorder::start(RecorderOptions {
             source: SourceHandle::Synthetic(640, 360),
             frames_per_second: 30,
             bits_per_second: 2_000_000,
             codec,
             retention: Duration::from_secs(10),
-            audio: AudioPlan {
-                sources: vec![
-                    (AudioRoute::System, AudioSource::Output(None)),
-                    (AudioRoute::Microphone, AudioSource::Input(None)),
-                ],
-                ..Default::default()
-            },
+            audio,
             synthetic_audio: true,
             adapter_vendor: None,
             force_cpu: true,
@@ -538,5 +536,87 @@ mod tests {
         assert!(end.error.is_some(), "{end:?}");
         // The replay itself carries on.
         assert!(recorder.is_alive());
+    }
+
+    fn eight() -> AudioPlan {
+        let names: Vec<String> = (1..=8).map(|n| format!("Channel {n}")).collect();
+        let sources: Vec<_> = names
+            .iter()
+            .map(|n| (n.as_str(), AudioSource::Output(None)))
+            .collect();
+        AudioPlan::of(&sources)
+    }
+
+    #[test]
+    fn eight_channels_make_nine_sound_tracks_in_a_clip_and_in_a_session() {
+        let _media = MediaFoundation::start().unwrap();
+        let Some(recorder) = start_with(VideoCodec::H264, eight()) else {
+            return;
+        };
+        let session =
+            std::env::temp_dir().join(format!("naddle-eight-s-{}.mp4", std::process::id()));
+        let clip = session.with_extension("clip.mp4");
+        recorder.start_session(&session).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        recorder.save(Duration::from_secs(2), &clip).unwrap();
+        let frozen = recorder.freeze(Duration::from_secs(2)).unwrap();
+        let end = recorder.stop_session().unwrap().wait();
+        drop(recorder);
+        let names: Vec<_> = end.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names.len(), 8);
+        assert_eq!(names[0], "Channel 1");
+        assert_eq!(frozen.tracks().len(), 8);
+        let (clip_streams, ..) = inspect(&clip);
+        let (session_streams, ..) = inspect(&session);
+        let _ = std::fs::remove_file(&clip);
+        let _ = std::fs::remove_file(&session);
+        // The picture, the mix and eight channels.
+        assert_eq!((clip_streams, session_streams), (10, 10));
+    }
+
+    #[test]
+    fn a_channel_turned_on_or_off_while_recording_keeps_its_place_and_its_earlier_sound() {
+        let _media = MediaFoundation::start().unwrap();
+        let mut plan = AudioPlan::of(&[
+            ("A", AudioSource::Output(None)),
+            ("B", AudioSource::Output(None)),
+            ("C", AudioSource::Output(None)),
+        ]);
+        plan.channels[1].record = false;
+        let Some(recorder) = start_with(VideoCodec::H264, plan.clone()) else {
+            return;
+        };
+        let save = |name: &str| {
+            let path =
+                std::env::temp_dir().join(format!("naddle-live-{name}-{}.mp4", std::process::id()));
+            let clip = recorder.freeze(Duration::from_secs(10)).unwrap();
+            let tracks: Vec<_> = clip.tracks().iter().map(|t| t.name.clone()).collect();
+            clip.write(&path).unwrap();
+            let streams = inspect(&path).0;
+            let _ = std::fs::remove_file(&path);
+            (streams, tracks)
+        };
+        std::thread::sleep(Duration::from_secs(3));
+        // Off for the whole clip: no track, and the others keep their order.
+        assert_eq!(save("off"), (4, vec!["A".into(), "C".into()]));
+        assert_eq!(
+            recorder
+                .channels()
+                .iter()
+                .map(|c| c.record)
+                .collect::<Vec<_>>(),
+            [true, false, true]
+        );
+        plan.channels[1].record = true;
+        recorder.set_channels(&plan.channels);
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(save("on").1, ["A", "B", "C"]);
+        // Turned off again: its earlier sound is still in the buffer, so it keeps its track.
+        plan.channels[1].record = false;
+        recorder.set_channels(&plan.channels);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(save("again"), (5, vec!["A".into(), "B".into(), "C".into()]));
+        assert!(recorder.channels()[1].level_percent == 0);
+        assert!(recorder.channels()[0].level_percent > 0);
     }
 }

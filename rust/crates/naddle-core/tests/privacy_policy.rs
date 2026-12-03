@@ -1,14 +1,17 @@
-use naddle_core::{
-    AudioRoute, AudioRouteSet, FocusPrivacy, PrivacyTimeline, ReplayClock, VideoOutput,
-};
+use naddle_core::{ChannelId, ChannelSet, FocusPrivacy, PrivacyTimeline, ReplayClock, VideoOutput};
 use std::time::Duration;
 
-fn routes() -> AudioRouteSet {
-    AudioRouteSet::from([
-        AudioRoute::Game,
-        AudioRoute::Microphone,
-        AudioRoute::VoiceChat,
-    ])
+const GAME: ChannelId = ChannelId(0);
+const MIC: ChannelId = ChannelId(1);
+const CHAT: ChannelId = ChannelId(2);
+
+fn routes() -> ChannelSet {
+    ChannelSet::from([GAME, MIC, CHAT])
+}
+
+/// Only the microphone is marked as voice.
+fn voice() -> ChannelSet {
+    ChannelSet::from([MIC])
 }
 
 const fn ms(value: u64) -> Duration {
@@ -17,37 +20,37 @@ const fn ms(value: u64) -> Duration {
 
 #[test]
 fn privacy_mask_keeps_microphone_and_discards_game_routes() {
-    let output = FocusPrivacy::MaskVideoKeepMic.apply(&routes());
+    let output = FocusPrivacy::MaskVideoKeepMic.apply(&routes(), &voice());
     assert_eq!(output.video, VideoOutput::Black);
-    assert_eq!(output.enabled_routes(), [AudioRoute::Microphone]);
+    assert_eq!(output.enabled_channels(), [MIC]);
 }
 
 #[test]
 fn pause_records_nothing_and_continue_changes_nothing() {
-    let paused = FocusPrivacy::PauseCapture.apply(&routes());
+    let paused = FocusPrivacy::PauseCapture.apply(&routes(), &voice());
     assert_eq!(paused.video, VideoOutput::None);
-    assert!(paused.enabled_routes().is_empty());
+    assert!(paused.enabled_channels().is_empty());
 
-    let live = FocusPrivacy::Continue.apply(&routes());
+    let live = FocusPrivacy::Continue.apply(&routes(), &voice());
     assert_eq!(live.video, VideoOutput::Live);
-    assert_eq!(live.enabled_routes().len(), 3);
+    assert_eq!(live.enabled_channels().len(), 3);
 }
 
 #[test]
 fn a_packet_touching_a_protected_moment_is_dropped() {
-    let mut timeline = PrivacyTimeline::new(routes());
+    let mut timeline = PrivacyTimeline::new(routes(), voice());
     timeline.change(ms(100), Some(FocusPrivacy::MaskVideoKeepMic));
     timeline.change(ms(200), None);
 
     let allows = |route, start, end| timeline.allows(route, ms(start), ms(end));
-    assert!(allows(AudioRoute::Game, 0, 90));
-    assert!(!allows(AudioRoute::Game, 95, 105), "straddles the start");
-    assert!(!allows(AudioRoute::Game, 120, 130), "inside the mask");
-    assert!(!allows(AudioRoute::Game, 195, 205), "straddles the end");
-    assert!(allows(AudioRoute::Game, 210, 220));
-    assert!(allows(AudioRoute::Microphone, 120, 130));
+    assert!(allows(GAME, 0, 90));
+    assert!(!allows(GAME, 95, 105), "straddles the start");
+    assert!(!allows(GAME, 120, 130), "inside the mask");
+    assert!(!allows(GAME, 195, 205), "straddles the end");
+    assert!(allows(GAME, 210, 220));
+    assert!(allows(MIC, 120, 130));
     assert!(
-        !allows(AudioRoute::Microphone, 95, 105),
+        !allows(MIC, 95, 105),
         "a mixed-policy packet is dropped even for a route allowed on both sides"
     );
 }
@@ -76,11 +79,11 @@ fn a_clock_paused_from_the_start_begins_at_zero_when_resumed() {
 
 #[test]
 fn a_long_session_does_not_grow_the_privacy_history() {
-    let mut timeline = PrivacyTimeline::new(routes());
+    let mut timeline = PrivacyTimeline::new(routes(), voice());
     for change in 0..100_000 {
         let masked = (change % 2 == 0).then_some(FocusPrivacy::MaskVideoKeepMic);
         timeline.change(ms(change * 10), masked);
     }
     assert!(timeline.remembered() <= 64);
-    assert!(timeline.allows(AudioRoute::Game, ms(999_995), ms(999_999)));
+    assert!(timeline.allows(GAME, ms(999_995), ms(999_999)));
 }

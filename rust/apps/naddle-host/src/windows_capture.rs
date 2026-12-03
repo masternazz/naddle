@@ -2,8 +2,8 @@
 
 use crate::{CapturePort, CaptureStart, ClipWriter, SessionWait};
 use naddle_core::{
-    AudioRoute, BufferKind, BufferStorage, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow,
-    estimated_bytes, parse_window_value, plan_audio, plan_buffer,
+    BufferKind, BufferStorage, CaptureMode, ChannelStatus, ClipInfo, EncoderChoice, FocusPrivacy,
+    GameWindow, RecorderSettings, estimated_bytes, parse_window_value, plan_audio, plan_buffer,
 };
 use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture, free_bytes, system_facts};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,8 @@ pub struct WindowsCapture {
     recorder: Option<Recorder>,
     /// The length asked for at start, which bounds what a save can return.
     retention: Duration,
+    /// The program being recorded, which decides the sources of a live channel change.
+    game_process: Option<u32>,
 }
 
 impl WindowsCapture {
@@ -129,6 +131,7 @@ impl CapturePort for WindowsCapture {
         }
         self.recorder = Some(recorder);
         self.retention = retention;
+        self.game_process = game_process;
         Ok(())
     }
 
@@ -164,8 +167,19 @@ impl CapturePort for WindowsCapture {
         self.recorder.as_ref().and_then(Recorder::failure)
     }
 
-    fn audio_routes(&self) -> Option<Vec<AudioRoute>> {
-        self.recorder.as_ref().map(|r| r.routes().to_vec())
+    fn channels(&self) -> Option<Vec<ChannelStatus>> {
+        self.recorder.as_ref().map(Recorder::channels)
+    }
+
+    fn set_channels(&mut self, settings: &RecorderSettings) {
+        if let Some(recorder) = &self.recorder {
+            let plan = plan_audio(
+                settings,
+                self.game_process,
+                naddle_windows::process_audio_supported(),
+            );
+            recorder.set_channels(&plan.channels);
+        }
     }
 
     fn audio_notice(&self) -> Option<String> {
@@ -184,15 +198,16 @@ impl CapturePort for WindowsCapture {
         }
         let window = Duration::from_secs(seconds.into()).min(self.retention);
         let clip = recorder.freeze(window).map_err(|error| error.to_string())?;
-        let markers = clip.markers().to_vec();
+        let info = ClipInfo {
+            markers: clip.markers().to_vec(),
+            tracks: clip.tracks().to_vec(),
+        };
         let (partial, finished) = (partial.to_path_buf(), finished.to_path_buf());
         Ok(Box::new(move || {
             clip.write(&partial).map_err(|error| error.to_string())?;
             std::fs::rename(&partial, &finished).map_err(|error| error.to_string())?;
-            // The markers file is a convenience: a failure never fails the saved clip.
-            if !markers.is_empty() {
-                let _ = naddle_core::write_markers(&finished, &markers);
-            }
+            // The info file is a convenience: a failure never fails the saved clip.
+            let _ = naddle_core::write_info(&finished, &info);
             Ok(())
         }))
     }

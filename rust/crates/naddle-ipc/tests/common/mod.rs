@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use naddle_core::{AudioRoute, CaptureKind, HostStatus, RecorderPhase, StorageHealth};
+use naddle_core::{CaptureKind, ChannelStatus, HostStatus, RecorderPhase, StorageHealth};
 use naddle_ipc::{AuthenticatedPipeServer, HostCommand, HostHandler, PipeClient, Reply, ReplyCode};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -34,7 +34,11 @@ impl HostHandler for Fake {
                 free_bytes: None,
                 reserve_bytes: 0,
             },
-            audio_routes: vec![AudioRoute::Microphone],
+            channels: vec![ChannelStatus {
+                name: "Microphone".into(),
+                record: true,
+                level_percent: 0,
+            }],
             revision: 7,
             detail: None,
             unavailable_hotkeys: Vec::new(),

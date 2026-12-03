@@ -2,9 +2,10 @@
 
 use crate::{RecoveryJournal, SettingsSource};
 use naddle_core::{
-    AudioRoute, CaptureKind, CaptureMode, Document, ExecutableIdentity, FocusPrivacy, GameWindow,
-    HostStatus, HotkeyBinding, RecorderPhase, RecorderSettings, StorageDecision, StorageHealth,
-    StoreError, V3Config, decide_storage, has_profile, is_game, resolve_profile,
+    AudioChannel, CaptureKind, CaptureMode, ChannelStatus, ClipInfo, Document, ExecutableIdentity,
+    FocusPrivacy, GameWindow, HostStatus, HotkeyBinding, RecorderPhase, RecorderSettings,
+    StorageDecision, StorageHealth, StoreError, V3Config, decide_storage, has_profile, is_game,
+    plan_audio, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
 use naddle_windows::SessionEnd;
@@ -58,10 +59,12 @@ pub trait CapturePort: Send {
     fn is_alive(&self) -> bool;
     /// Why capture failed. `None` while it runs, or when its window simply closed.
     fn failure(&self) -> Option<String>;
-    /// The sound tracks being recorded, while capture runs.
-    fn audio_routes(&self) -> Option<Vec<AudioRoute>> {
+    /// The sound channels, while capture runs.
+    fn channels(&self) -> Option<Vec<ChannelStatus>> {
         None
     }
+    /// Applies the channels' record, in mix, volume and delay to the running capture.
+    fn set_channels(&mut self, _settings: &RecorderSettings) {}
     /// Missing or replaced sound, while capture runs. Less important than any other message.
     fn audio_notice(&self) -> Option<String> {
         None
@@ -156,13 +159,25 @@ fn clip_group(mode: &CaptureMode, game: Option<&GameWindow>) -> String {
     }
 }
 
-/// Settings the running pipeline can pick up without losing its buffer are blanked out.
+/// Settings the running pipeline can pick up without losing its buffer are blanked out. Of the
+/// channels only the live parts are: recording, in mix, volume and delay.
 fn pipeline_settings(settings: &RecorderSettings) -> RecorderSettings {
     let defaults = RecorderSettings::default();
     RecorderSettings {
         focus_privacy: defaults.focus_privacy,
         reserve_bytes: defaults.reserve_bytes,
         excluded_executables: defaults.excluded_executables,
+        channels: settings
+            .channels
+            .iter()
+            .map(|channel| AudioChannel {
+                record: true,
+                in_mix: true,
+                volume_percent: 100,
+                delay_ms: 0,
+                ..channel.clone()
+            })
+            .collect(),
         ..settings.clone()
     }
 }
@@ -385,8 +400,13 @@ impl HostLifecycle {
                 self.stop();
                 self.start();
             }
-            State::Running if before.focus_privacy != after.focus_privacy => {
-                self.capture.set_focus_privacy(after.focus_privacy);
+            State::Running => {
+                if before.focus_privacy != after.focus_privacy {
+                    self.capture.set_focus_privacy(after.focus_privacy);
+                }
+                if before.channels != after.channels {
+                    self.capture.set_channels(&after);
+                }
             }
             State::Waiting | State::Faulted(_) => self.start(),
             _ => {}
@@ -516,6 +536,7 @@ impl HostLifecycle {
         let SessionEnd {
             frames,
             markers,
+            tracks,
             error,
         } = self
             .capture
@@ -537,9 +558,7 @@ impl HostLifecycle {
         }
         // Conveniences: a failure never fails the recording.
         let _ = naddle_windows::write_thumbnail(&finished);
-        if !markers.is_empty() {
-            let _ = naddle_core::write_markers(&finished, &markers);
-        }
+        let _ = naddle_core::write_info(&finished, &ClipInfo { markers, tracks });
         self.finished_sessions += 1;
         self.notice = self
             .journal
@@ -551,15 +570,16 @@ impl HostLifecycle {
 
     pub fn status(&self) -> HostStatus {
         let (settings, active_profile) = effective(&self.config, self.game.as_ref());
-        let audio_routes = self.capture.audio_routes().unwrap_or_else(|| {
+        let channels = self.capture.channels().unwrap_or_else(|| {
             // What settings ask for, until a capture knows more.
-            let wanted = [
-                (settings.system_audio, AudioRoute::System),
-                (settings.microphone, AudioRoute::Microphone),
-            ];
-            wanted
+            plan_audio(&settings, None, true)
+                .channels
                 .into_iter()
-                .filter_map(|(on, route)| on.then_some(route))
+                .map(|c| ChannelStatus {
+                    name: c.name,
+                    record: c.record,
+                    level_percent: 0,
+                })
                 .collect()
         });
         // Shown only where nothing more important is.
@@ -602,7 +622,7 @@ impl HostLifecycle {
                 free_bytes: self.free_bytes,
                 reserve_bytes: settings.reserve_bytes,
             },
-            audio_routes,
+            channels,
             revision: self.revision,
             detail,
             unavailable_hotkeys: self.unavailable_hotkeys.clone(),

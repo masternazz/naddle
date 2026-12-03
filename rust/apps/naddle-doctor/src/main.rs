@@ -1,9 +1,7 @@
 //! Capability checks. They report metadata only and keep no frame or audio, except `record`
 //! when asked to keep its file.
 
-use naddle_core::{
-    AudioPlan, AudioRoute, AudioSource, BufferKind, BufferStorage, VideoCodec, plan_buffer,
-};
+use naddle_core::{AudioPlan, AudioSource, BufferKind, BufferStorage, VideoCodec, plan_buffer};
 use naddle_windows::{
     CapabilityError, Recorder, RecorderOptions, SourceHandle, capture, free_bytes,
     media_foundation, process_usage, system_facts, wasapi,
@@ -16,7 +14,7 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
-       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--disk] [--hevc] [--hdr] [--session] [--cpu | --amd | --nvidia]
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--channels N] [--disk] [--hevc] [--hdr] [--session] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -58,19 +56,21 @@ fn audio_report() -> Result<(), CapabilityError> {
     Ok(())
 }
 
-/// The default output and microphone, or nothing.
-fn default_plan(on: bool) -> AudioPlan {
-    AudioPlan {
-        sources: if on {
-            vec![
-                (AudioRoute::System, AudioSource::Output(None)),
-                (AudioRoute::Microphone, AudioSource::Input(None)),
-            ]
-        } else {
-            Vec::new()
-        },
-        ..Default::default()
+/// Two channels (the default output and microphone) as usual; other counts are generated
+/// outputs, up to the limit, for measuring many channels.
+fn default_plan(channels: usize) -> AudioPlan {
+    if channels == 2 {
+        return AudioPlan::of(&[
+            ("System", AudioSource::Output(None)),
+            ("Microphone", AudioSource::Input(None)),
+        ]);
     }
+    let names: Vec<String> = (1..=channels).map(|n| format!("Channel {n}")).collect();
+    let sources: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), AudioSource::Output(None)))
+        .collect();
+    AudioPlan::of(&sources)
 }
 
 /// Opens one running program's sound for two seconds and reports counts only; samples are
@@ -142,7 +142,7 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
         codec: VideoCodec::H264,
         // Longer runs keep the last two minutes, so memory use should level off.
         retention: Duration::from_secs(seconds.min(120)),
-        audio: default_plan(true),
+        audio: default_plan(2),
         start_paused: false,
         force_cpu: on == "--cpu",
         output_height: None,
@@ -185,13 +185,20 @@ fn record_report(seconds: &str, keep: Option<&str>, on: &str) -> Result<(), Capa
 fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bad = |text: &str| CapabilityError(text.into());
     let (mut seconds, mut size, mut fps, mut height) = (None, (1920, 1080), 60, None);
-    let (mut cpu, mut vendor, mut audio) = (false, None, true);
+    let (mut cpu, mut vendor, mut channels) = (false, None, 2usize);
     let (mut disk, mut hevc, mut hdr, mut session) = (false, false, false, false);
     let mut rest = arguments.iter();
     while let Some(&argument) = rest.next() {
         match argument {
             "--cpu" => cpu = true,
-            "--no-audio" => audio = false,
+            "--no-audio" => channels = 0,
+            "--channels" => {
+                channels = rest
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|n| *n <= naddle_core::MAX_CHANNELS)
+                    .ok_or_else(|| bad("--channels needs a number up to 8"))?;
+            }
             "--disk" => disk = true,
             "--hevc" => hevc = true,
             "--hdr" => hdr = true,
@@ -225,8 +232,8 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bits_per_second = 20_000_000u32;
     let path = std::env::temp_dir().join(format!("naddle-bench-{}.mp4", std::process::id()));
     // The same choice the Host makes, with the setting forced.
-    let estimate =
-        u64::from(bits_per_second) * seconds / 8 + (u64::from(audio) * 2 * 192_000 * seconds / 8);
+    let estimate = u64::from(bits_per_second) * seconds / 8
+        + ((channels + usize::from(channels > 1)) as u64 * 192_000 * seconds / 8);
     let memory = system_facts::installed_memory().unwrap_or(8 << 30);
     let buffer = plan_buffer(
         if disk {
@@ -255,8 +262,8 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
             VideoCodec::H264
         },
         retention: Duration::from_secs(seconds),
-        // Generated tones, never played: two routes, so memory includes audio.
-        audio: default_plan(audio),
+        // Generated tones, never played, so memory includes audio.
+        audio: default_plan(channels),
         synthetic_audio: true,
         start_paused: false,
         force_cpu: cpu,

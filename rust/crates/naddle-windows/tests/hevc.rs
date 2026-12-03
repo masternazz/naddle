@@ -1,6 +1,6 @@
 //! A synthetic HEVC recording saves a real HEVC clip. Skipped where no HEVC encoder exists.
 
-use naddle_core::{AudioPlan, AudioRoute, AudioSource, VideoCodec};
+use naddle_core::{AudioPlan, AudioSource, VideoCodec};
 use naddle_windows::media_foundation::MediaFoundation;
 use naddle_windows::{Recorder, RecorderOptions, SourceHandle, trim_clip, write_thumbnail};
 use std::time::Duration;
@@ -57,10 +57,7 @@ fn a_recording_made_with_hevc_is_an_hevc_clip_with_the_right_frames() {
         bits_per_second: 4_000_000,
         codec: VideoCodec::Hevc,
         retention: Duration::from_secs(10),
-        audio: AudioPlan {
-            sources: vec![(AudioRoute::System, AudioSource::Output(None))],
-            ..Default::default()
-        },
+        audio: AudioPlan::of(&[("System", AudioSource::Output(None))]),
         synthetic_audio: true,
         adapter_vendor: None,
         force_cpu: false,

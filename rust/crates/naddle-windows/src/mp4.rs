@@ -4,7 +4,7 @@ use crate::CapabilityError;
 use crate::aac::aac_type;
 use crate::encoder::{VideoFormat, subtype, ticks, video_type};
 use crate::media_foundation::MediaFoundation;
-use naddle_core::{AudioRoute, ClipJob, Payload, Track};
+use naddle_core::{ClipJob, Payload, Track};
 use std::path::Path;
 use std::time::Duration;
 use windows::Win32::Media::MediaFoundation::*;
@@ -85,29 +85,20 @@ pub(crate) unsafe fn open_writer(
     }
 }
 
-/// Writes `job` to `path`, whatever its extension. With several audio routes the first track is
-/// their mix, which is the one ordinary players use; each route follows on its own track. A route
-/// that delivered no sound in the clip has no track. `audio_config` is the AAC encoder's
-/// description of its packets.
+/// Writes `job` to `path`, whatever its extension. `tracks` are the sound tracks in file order,
+/// the mix first (the one ordinary players use), then channels; the caller decides which exist.
+/// `audio_config` is the AAC encoder's description of its packets.
 pub fn write_mp4(
     path: &Path,
     format: &VideoFormat,
     audio_config: &[u8],
     job: &ClipJob,
-    routes: &[AudioRoute],
+    tracks: &[Track],
 ) -> Result<(), CapabilityError> {
     let _started = MediaFoundation::start()?;
     let end = job.video.last().map_or(Duration::ZERO, |f| {
         (f.start + f.duration).saturating_sub(job.zero)
     });
-    let mut tracks: Vec<Track> = routes
-        .iter()
-        .map(|&route| Track::Route(route))
-        .filter(|&track| job.audio.iter().any(|p| p.track == track && p.live))
-        .collect();
-    if tracks.len() > 1 {
-        tracks.insert(0, Track::Mix);
-    }
     let packets: Vec<Vec<_>> = tracks
         .iter()
         .map(|&track| job.audio.iter().filter(|p| p.track == track).collect())
@@ -164,7 +155,7 @@ mod tests {
     use crate::media_foundation::MediaFoundation;
     use crate::software::SoftwareEncoder;
     use crate::video::{create_device, create_texture};
-    use naddle_core::{AudioPacket, AudioRoute, ClipJob, DiskStore, VideoFrame};
+    use naddle_core::{AudioPacket, ChannelId, ChannelMix, ClipJob, DiskStore, Track, VideoFrame};
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -210,9 +201,8 @@ mod tests {
 
     /// Feeds each route's samples through the real audio pipeline in 10 ms pieces, as a device
     /// would deliver them, and returns the compressed packets and the stream description.
-    fn compress(routes: &[(AudioRoute, Vec<i16>)]) -> Option<(Vec<Arc<AudioPacket>>, Vec<u8>)> {
-        let mut pipeline =
-            AudioPipeline::new(&routes.iter().map(|(r, _)| *r).collect::<Vec<_>>()).ok()?;
+    fn compress(routes: &[(ChannelId, Vec<i16>)]) -> Option<(Vec<Arc<AudioPacket>>, Vec<u8>)> {
+        let mut pipeline = AudioPipeline::new(&vec![ChannelMix::default(); routes.len()]).ok()?;
         let seconds = routes
             .iter()
             .map(|(_, pcm)| pcm.len() / 96_000)
@@ -249,10 +239,7 @@ mod tests {
             };
             // The computer was silent after the first second; the microphone was not.
             let tone = |seconds: usize| vec![3_000i16; seconds * 96_000];
-            let routes = [
-                (AudioRoute::System, tone(1)),
-                (AudioRoute::Microphone, tone(19)),
-            ];
+            let routes = [(ChannelId(0), tone(1)), (ChannelId(1), tone(19))];
             let Some((audio, config)) = compress(&routes) else {
                 let _ = done.send(Ok(()));
                 return;
@@ -266,7 +253,17 @@ mod tests {
             let path =
                 std::env::temp_dir().join(format!("naddle-v3-stall-{}.mp4", std::process::id()));
             let _ = std::fs::remove_file(&path);
-            let result = write_mp4(&path, &format, &config, &job, &[routes[0].0, routes[1].0]);
+            let result = write_mp4(
+                &path,
+                &format,
+                &config,
+                &job,
+                &[
+                    Track::Mix,
+                    Track::Channel(ChannelId(0)),
+                    Track::Channel(ChannelId(1)),
+                ],
+            );
             // SAFETY: a reader on this thread; the type outputs are valid locals.
             let streams = unsafe {
                 let reader =
@@ -418,7 +415,7 @@ mod tests {
                 pcm[at] = (wave * 20_000.0) as i16;
                 pcm[at + 1] = pcm[at];
             }
-            let Some((audio, config)) = compress(&[(AudioRoute::Microphone, pcm)]) else {
+            let Some((audio, config)) = compress(&[(ChannelId(0), pcm)]) else {
                 let _ = done.send(None);
                 return;
             };
@@ -444,7 +441,14 @@ mod tests {
             let path =
                 std::env::temp_dir().join(format!("naddle-v3-click-{}.mp4", std::process::id()));
             let _ = std::fs::remove_file(&path);
-            write_mp4(&path, &format, &config, &job, &[AudioRoute::Microphone]).unwrap();
+            write_mp4(
+                &path,
+                &format,
+                &config,
+                &job,
+                &[Track::Channel(ChannelId(0))],
+            )
+            .unwrap();
             let centre = energy_centre(&path);
             let _ = std::fs::remove_file(&path);
             // The burst is centred 5 ms after its start.

@@ -1,6 +1,6 @@
 mod common;
 use common::Rig;
-use naddle_core::{FocusPrivacy, RecorderPhase};
+use naddle_core::{AudioChannel, ChannelSource, FocusPrivacy, RecorderPhase};
 use naddle_host::HostService;
 use naddle_ipc::{AuthenticatedPipeServer, HostCommand, PipeClient, ReplyCode};
 use std::sync::Arc;
@@ -58,6 +58,59 @@ fn reload_restarts_only_when_capture_settings_change() {
     rig.settings.0.lock().unwrap().defaults.replay_seconds = 90;
     assert_eq!(host.reload(2), ReplyCode::Ok);
     assert_eq!(rig.calls(), ["stop", "start paused=false"]);
+}
+
+fn channel(name: &str) -> AudioChannel {
+    AudioChannel {
+        name: name.into(),
+        source: ChannelSource::Output(None),
+        record: true,
+        in_mix: true,
+        volume_percent: 100,
+        delay_ms: 0,
+        voice: false,
+    }
+}
+
+#[test]
+fn channel_record_mix_volume_and_delay_change_without_a_restart() {
+    let rig = Rig::new("channels");
+    rig.settings.0.lock().unwrap().defaults.channels = vec![channel("Game"), channel("Chat")];
+    let mut host = rig.lifecycle();
+    host.start();
+    rig.calls();
+
+    {
+        let mut config = rig.settings.0.lock().unwrap();
+        let chat = &mut config.defaults.channels[1];
+        chat.record = false;
+        chat.in_mix = false;
+        chat.volume_percent = 40;
+        chat.delay_ms = -120;
+    }
+    assert_eq!(host.reload(1), ReplyCode::Ok);
+    assert_eq!(rig.calls(), ["channels [true, false]"]);
+    let status = host.status();
+    assert_eq!(status.channels.len(), 2);
+
+    // Adding, renaming or re-sourcing a channel does restart.
+    rig.settings.0.lock().unwrap().defaults.channels[0].name = "Main".into();
+    assert_eq!(host.reload(2), ReplyCode::Ok);
+    assert_eq!(rig.calls(), ["stop", "start paused=false"]);
+    rig.settings.0.lock().unwrap().defaults.channels[0].source = ChannelSource::Input(None);
+    assert_eq!(host.reload(3), ReplyCode::Ok);
+    assert_eq!(rig.calls(), ["stop", "start paused=false"]);
+}
+
+#[test]
+fn too_many_or_repeated_channels_are_refused() {
+    let rig = Rig::new("badchannels");
+    let mut host = rig.lifecycle();
+    host.start();
+    rig.calls();
+    rig.settings.0.lock().unwrap().defaults.channels = vec![channel("A"), channel("A")];
+    assert_eq!(host.reload(1), ReplyCode::Rejected);
+    assert!(rig.calls().is_empty());
 }
 
 #[test]

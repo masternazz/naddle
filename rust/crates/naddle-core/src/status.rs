@@ -23,13 +23,13 @@ pub enum CaptureKind {
     Display,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum AudioRoute {
-    Game,
-    Microphone,
-    VoiceChat,
-    Music,
-    System,
+/// One sound channel as the app shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelStatus {
+    pub name: String,
+    pub record: bool,
+    /// 0 is -60 dBFS or quieter, 100 is full scale.
+    pub level_percent: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +50,7 @@ pub struct HostStatus {
     pub capture_mode: CaptureKind,
     pub active_profile: Option<String>,
     pub storage: StorageHealth,
-    pub audio_routes: Vec<AudioRoute>,
+    pub channels: Vec<ChannelStatus>,
     /// Configuration revision; it only increases.
     pub revision: u64,
     pub detail: Option<String>,

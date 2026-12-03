@@ -3,7 +3,7 @@
 
 use crate::CapabilityError;
 use crate::mp4::{BLOCK_BYTES, CHANNELS, SAMPLE_RATE};
-use naddle_core::{Assembler, AudioPacket, AudioRoute, FRAME_SAMPLES, Track};
+use naddle_core::{Assembler, AudioPacket, ChannelId, ChannelMix, FRAME_SAMPLES, Track};
 use std::mem::ManuallyDrop;
 use std::time::Duration;
 use windows::Win32::Media::MediaFoundation::*;
@@ -160,7 +160,7 @@ impl AacEncoder {
     }
 }
 
-/// Assembles each route's sound on the common grid and compresses every track, the mix included.
+/// Assembles each channel's sound on the common grid and compresses every track, the mix included.
 pub(crate) struct AudioPipeline {
     assembler: Assembler,
     encoders: Vec<(Track, AacEncoder)>,
@@ -170,9 +170,11 @@ pub(crate) struct AudioPipeline {
 
 impl AudioPipeline {
     /// Media Foundation must be started. Fails if Windows has no AAC encoder.
-    pub fn new(routes: &[AudioRoute]) -> Result<Self, CapabilityError> {
-        let mut tracks: Vec<Track> = routes.iter().map(|&r| Track::Route(r)).collect();
-        if routes.len() > 1 {
+    pub fn new(channels: &[ChannelMix]) -> Result<Self, CapabilityError> {
+        let mut tracks: Vec<Track> = (0..channels.len())
+            .map(|n| Track::Channel(ChannelId(n as u8)))
+            .collect();
+        if channels.len() > 1 {
             tracks.insert(0, Track::Mix);
         }
         let encoders = tracks
@@ -185,15 +187,20 @@ impl AudioPipeline {
             .transpose()?
             .unwrap_or_default();
         Ok(Self {
-            assembler: Assembler::new(routes),
+            assembler: Assembler::new(channels),
             encoders,
             user_data,
         })
     }
 
     /// `start` is on the replay clock.
-    pub fn push(&mut self, route: AudioRoute, start: Duration, pcm: &[i16]) {
-        self.assembler.push(route, start, pcm);
+    pub fn push(&mut self, channel: ChannelId, start: Duration, pcm: &[i16]) {
+        self.assembler.push(channel, start, pcm);
+    }
+
+    /// Applies new settings to the same channels, without a restart.
+    pub fn set_channels(&mut self, channels: &[ChannelMix]) {
+        self.assembler.set_channels(channels);
     }
 
     /// Compresses everything complete as of `now` (replay clock) into packets for the buffer.

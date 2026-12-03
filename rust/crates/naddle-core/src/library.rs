@@ -92,21 +92,53 @@ fn companion_paths(clip: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-#[derive(Serialize, Deserialize)]
-struct MarkerFile {
-    version: u64,
-    /// Seconds from the start of the clip.
-    markers: Vec<f64>,
+/// One sound channel of a clip, in file order after the mix. The MP4 has no track names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipTrack {
+    pub name: String,
+    #[serde(default = "yes")]
+    pub in_mix: bool,
+    #[serde(default = "hundred")]
+    pub volume_percent: u16,
 }
 
-/// Writes the marker file for a clip. Callers skip this when there are no markers.
-pub fn write_markers(clip: &Path, markers: &[Duration]) -> io::Result<()> {
+fn yes() -> bool {
+    true
+}
+
+fn hundred() -> u16 {
+    100
+}
+
+/// What is kept beside a clip: its markers and the channels that made its tracks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClipInfo {
+    pub markers: Vec<Duration>,
+    pub tracks: Vec<ClipTrack>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct InfoFile {
+    version: u64,
+    /// Seconds from the start of the clip.
+    #[serde(default)]
+    markers: Vec<f64>,
+    #[serde(default)]
+    tracks: Vec<ClipTrack>,
+}
+
+/// Writes the info file for a clip. A clip with neither markers nor tracks gets none.
+pub fn write_info(clip: &Path, info: &ClipInfo) -> io::Result<()> {
     let Some(path) = marker_path(clip) else {
         return Ok(());
     };
-    let file = MarkerFile {
+    if info.markers.is_empty() && info.tracks.is_empty() {
+        return Ok(());
+    }
+    let file = InfoFile {
         version: MARKER_FILE_VERSION,
-        markers: markers.iter().map(Duration::as_secs_f64).collect(),
+        markers: info.markers.iter().map(Duration::as_secs_f64).collect(),
+        tracks: info.tracks.clone(),
     };
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
@@ -115,22 +147,26 @@ pub fn write_markers(clip: &Path, markers: &[Duration]) -> io::Result<()> {
     fs::write(path, text)
 }
 
-/// The markers of a clip, as offsets from its start. Missing or unreadable files give none, and
-/// so do files written by a version this build does not know.
-pub fn read_markers(clip: &Path) -> Vec<Duration> {
+/// The info of a clip. Missing or unreadable files give nothing, and so do files written by a
+/// version this build does not know. Files from before tracks were kept have only markers.
+pub fn read_info(clip: &Path) -> ClipInfo {
     let Some(text) = marker_path(clip).and_then(|path| fs::read_to_string(path).ok()) else {
-        return Vec::new();
+        return ClipInfo::default();
     };
-    let Ok(file) = serde_json::from_str::<MarkerFile>(&text) else {
-        return Vec::new();
+    let Ok(file) = serde_json::from_str::<InfoFile>(&text) else {
+        return ClipInfo::default();
     };
     if file.version != MARKER_FILE_VERSION {
-        return Vec::new();
+        return ClipInfo::default();
     }
-    file.markers
-        .into_iter()
-        .filter_map(|seconds| Duration::try_from_secs_f64(seconds).ok())
-        .collect()
+    ClipInfo {
+        markers: file
+            .markers
+            .into_iter()
+            .filter_map(|seconds| Duration::try_from_secs_f64(seconds).ok())
+            .collect(),
+        tracks: file.tracks,
+    }
 }
 
 /// The markers that fall in a trimmed copy, which starts at `cut` in the original. A marker

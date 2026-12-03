@@ -1,4 +1,6 @@
-use crate::{Document, GameProfile, HotkeyBinding, default_hotkeys};
+use crate::{
+    AudioChannel, Document, GameProfile, HotkeyBinding, default_hotkeys, validate_channels,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
@@ -90,6 +92,9 @@ pub struct RecorderSettings {
     pub voice_programs: Vec<String>,
     #[serde(default)]
     pub buffer: BufferStorage,
+    /// Empty is Automatic: the game, voice chat and the microphone.
+    #[serde(default)]
+    pub channels: Vec<AudioChannel>,
 }
 
 impl Default for RecorderSettings {
@@ -113,6 +118,7 @@ impl Default for RecorderSettings {
             separate_audio: true,
             voice_programs: default_voice_programs(),
             buffer: BufferStorage::default(),
+            channels: Vec::new(),
         }
     }
 }
@@ -141,6 +147,7 @@ impl RecorderSettings {
                 return Err("a device name cannot be empty".into());
             }
         }
+        validate_channels(&self.channels)?;
         match &self.capture {
             CaptureMode::Window(id) | CaptureMode::Display(id) if id.is_empty() => {
                 Err("choose a window or display to capture".into())
@@ -244,5 +251,24 @@ mod tests {
             serde_json::from_str::<RecorderSettings>(&text).unwrap(),
             loaded
         );
+    }
+
+    #[test]
+    fn channels_round_trip_and_bad_ones_are_refused() {
+        let mut config = V3Config::new(std::env::temp_dir());
+        config.defaults.channels = vec![AudioChannel {
+            name: "Music".into(),
+            source: crate::ChannelSource::Output(Some("Sonar Media".into())),
+            record: true,
+            in_mix: false,
+            volume_percent: 80,
+            delay_ms: 20,
+            voice: false,
+        }];
+        assert!(config.validate().is_ok());
+        let text = serde_json::to_string(&config).unwrap();
+        assert_eq!(serde_json::from_str::<V3Config>(&text).unwrap(), config);
+        config.defaults.channels[0].name = String::new();
+        assert!(config.validate().is_err());
     }
 }

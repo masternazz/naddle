@@ -1,9 +1,9 @@
 //! Everything the page can ask for. It has no other access to the computer.
 
 use naddle_core::{
-    ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside, clip_key,
-    import_v2, marker_path, markers_after_trim, read_markers, recommend, restore, scan,
-    thumbnail_is_current, thumbnail_path, trash, unused_path, write_markers,
+    ClipFile, ClipInfo, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside, clip_key,
+    import_v2, marker_path, markers_after_trim, read_info, recommend, restore, scan,
+    thumbnail_is_current, thumbnail_path, trash, unused_path, write_info,
 };
 use naddle_ipc::{
     ClientError, HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token,
@@ -375,7 +375,8 @@ pub async fn thumbnail(path: PathBuf) -> Outcome<PathBuf> {
 #[tauri::command]
 pub fn clip_markers(path: PathBuf) -> Outcome<Vec<f64>> {
     let (_, clip) = checked(&path)?;
-    Ok(read_markers(&clip)
+    Ok(read_info(&clip)
+        .markers
         .iter()
         .map(Duration::as_secs_f64)
         .collect())
@@ -409,7 +410,7 @@ pub async fn trim_clip(path: PathBuf, start: f64, end: f64) -> Outcome<PathBuf> 
     let name = format!("{} trimmed", stem.unwrap_or_default());
     let target = unused_path(&folder, &name, "mp4");
     let written = target.clone();
-    let markers = read_markers(&clip);
+    let info = read_info(&clip);
     let (from, to) = (Duration::from_secs_f64(start), Duration::from_secs_f64(end));
     let cut = tauri::async_runtime::spawn_blocking(move || {
         naddle_windows::trim_clip(&clip, &written, from, to).map_err(|error| {
@@ -428,10 +429,11 @@ pub async fn trim_clip(path: PathBuf, start: f64, end: f64) -> Outcome<PathBuf> 
         let _ = std::fs::remove_file(stale);
     }
     // The copy starts at the keyframe `cut`, so markers shift back by that much.
-    let kept = markers_after_trim(&markers, cut, to);
-    if !kept.is_empty() {
-        // Like a save, a failure to write the markers does not fail the trim.
-        let _ = write_markers(&target, &kept);
-    }
+    let kept = ClipInfo {
+        markers: markers_after_trim(&info.markers, cut, to),
+        tracks: info.tracks,
+    };
+    // Like a save, a failure to write the info does not fail the trim.
+    let _ = write_info(&target, &kept);
     Ok(target)
 }

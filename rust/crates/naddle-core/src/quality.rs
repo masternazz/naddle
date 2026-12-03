@@ -52,9 +52,19 @@ pub struct PcFacts {
 pub fn estimated_bytes(settings: &RecorderSettings) -> u64 {
     // Separate audio splits what the PC plays into game and voice chat. Two or more sources also
     // get a mixed track.
-    let played = u64::from(settings.system_audio) * (1 + u64::from(settings.separate_audio));
-    let sources = played + u64::from(settings.microphone);
-    let tracks = sources + u64::from(sources > 1);
+    let (sources, planned) = if settings.channels.is_empty() {
+        let played = u64::from(settings.system_audio) * (1 + u64::from(settings.separate_audio));
+        let sources = played + u64::from(settings.microphone);
+        (sources, sources)
+    } else {
+        // A channel that is off has no track in most clips; the mix exists from two channels.
+        let plan = crate::plan_audio(settings, None, true).channels;
+        (
+            plan.iter().filter(|c| c.record).count() as u64,
+            plan.len() as u64,
+        )
+    };
+    let tracks = sources + u64::from(planned > 1);
     let bits_per_second =
         u64::from(settings.bitrate_bits_per_second) + tracks * AUDIO_BITS_PER_TRACK;
     bits_per_second * u64::from(settings.replay_seconds) / 8

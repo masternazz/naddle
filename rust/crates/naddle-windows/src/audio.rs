@@ -4,7 +4,7 @@ use crate::CapabilityError;
 use crate::mp4::{BLOCK_BYTES, CHANNELS, SAMPLE_RATE};
 use crate::process_audio::Target;
 use crate::wait::Wake;
-use naddle_core::{AudioRoute, AudioSource, stamp_is_sane};
+use naddle_core::{AudioSource, ChannelId, stamp_is_sane};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -17,24 +17,24 @@ use windows::core::HSTRING;
 
 /// One captured buffer, stamped with the performance-counter time of its first sample.
 pub struct AudioChunk {
-    pub route: AudioRoute,
+    pub channel: ChannelId,
     pub captured_at: Duration,
     pub data: Vec<u8>,
 }
 
 /// Audio problems the user should hear about, keyed so each clears when its cause goes.
 #[derive(Default)]
-pub struct Notices(Mutex<BTreeMap<&'static str, String>>);
+pub struct Notices(Mutex<BTreeMap<String, String>>);
 
 impl Notices {
-    pub fn set(&self, key: &'static str, text: String) {
+    pub fn set(&self, key: &str, text: String) {
         self.0
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(key, text);
+            .insert(key.into(), text);
     }
 
-    pub fn clear(&self, key: &'static str) {
+    pub fn clear(&self, key: &str) {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).remove(key);
     }
 
@@ -43,7 +43,9 @@ impl Notices {
         self.0
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|key, _| matches!(*key, "codec" | "buffer" | "buffer plan" | "session"));
+            .retain(|key, _| {
+                matches!(key.as_str(), "codec" | "buffer" | "buffer plan" | "session")
+            });
     }
 
     pub fn text(&self) -> Option<String> {
@@ -52,15 +54,10 @@ impl Notices {
     }
 }
 
-/// What a route is called in messages; also its key in [`Notices`].
-pub fn label(route: AudioRoute) -> &'static str {
-    match route {
-        AudioRoute::Game => "Game",
-        AudioRoute::Microphone => "Microphone",
-        AudioRoute::VoiceChat => "Voice chat",
-        AudioRoute::Music => "Music",
-        AudioRoute::System => "System",
-    }
+/// A channel's key in [`Notices`]. The prefix keeps a channel named "codec" from clearing the
+/// codec notice.
+pub fn notice_key(name: &str) -> String {
+    format!("audio: {name}")
 }
 
 /// One captured buffer as the device reports it.
@@ -111,26 +108,42 @@ impl AudioStream {
     /// Output and input sources fail here if no device can be opened. Process sources always
     /// start: the program may not be running yet, and they retry about every two seconds.
     pub fn start(
-        route: AudioRoute,
+        channel: ChannelId,
+        name: String,
         source: AudioSource,
         sink: Sender<AudioChunk>,
         notices: Arc<Notices>,
     ) -> Result<Self, CapabilityError> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
+        let microphone = matches!(source, AudioSource::Input(_));
         let thread = match source {
-            AudioSource::Process(pid) => std::thread::spawn(move || {
-                crate::process_audio::run(route, Target::Fixed(pid), &sink, &notices, &stopping);
-            }),
-            AudioSource::Program(list) => std::thread::spawn(move || {
-                crate::process_audio::run(route, Target::Program(list), &sink, &notices, &stopping);
-            }),
+            AudioSource::Process(_) | AudioSource::Program(_) => {
+                if !crate::process_audio::supported() {
+                    return Err(CapabilityError(
+                        "this Windows cannot record one program's sound".into(),
+                    ));
+                }
+                let target = match source {
+                    AudioSource::Process(pid) => Target::Fixed(pid),
+                    AudioSource::Program(list) => Target::Program(list),
+                    _ => unreachable!("checked above"),
+                };
+                std::thread::spawn(move || {
+                    crate::process_audio::run(channel, &name, target, &sink, &notices, &stopping);
+                })
+            }
             AudioSource::Output(device) | AudioSource::Input(device) => {
-                let microphone = route == AudioRoute::Microphone;
                 let (ready, started) = mpsc::channel();
                 let thread = std::thread::spawn(move || {
                     endpoint(
-                        route, microphone, device, &sink, &notices, &stopping, &ready,
+                        (channel, &name),
+                        microphone,
+                        device,
+                        &sink,
+                        &notices,
+                        &stopping,
+                        &ready,
                     );
                 });
                 started.recv().map_err(|_| {
@@ -147,7 +160,7 @@ impl AudioStream {
 }
 
 fn endpoint(
-    route: AudioRoute,
+    (channel, name): (ChannelId, &str),
     microphone: bool,
     chosen: Option<String>,
     sink: &Sender<AudioChunk>,
@@ -155,15 +168,15 @@ fn endpoint(
     stopping: &AtomicBool,
     ready: &Sender<Result<(), CapabilityError>>,
 ) {
-    let name = label(route);
+    let key = notice_key(name);
     let report = |replaced: bool| {
         if replaced {
             notices.set(
-                name,
+                &key,
                 format!("{name}: the chosen device is not available, using the default."),
             );
         } else {
-            notices.clear(name);
+            notices.clear(&key);
         }
     };
     let mut capture = match open(microphone, chosen.as_deref()) {
@@ -188,7 +201,7 @@ fn endpoint(
             .event
             .wait(Duration::from_millis(if capture.events { 30 } else { 10 }));
         if !lost {
-            lost = drain(&capture.capture, route, sink, &mut stamper).is_err();
+            lost = drain(&capture.capture, channel, sink, &mut stamper).is_err();
         }
         // A device that was unplugged, a new default, or the chosen device coming back is
         // picked up within seconds.
@@ -208,7 +221,7 @@ fn endpoint(
                         report(replaced);
                     }
                     Err(_) if lost => {
-                        notices.set(name, format!("{name}: the device was lost, trying again."));
+                        notices.set(&key, format!("{name}: the device was lost, trying again."));
                     }
                     Err(_) => {}
                 }
@@ -221,16 +234,13 @@ fn endpoint(
 impl AudioStream {
     /// A generated tone in place of a device, for `naddle-doctor bench`. It delivers in real time
     /// like a device does, and never plays.
-    pub fn synthetic(route: AudioRoute, sink: Sender<AudioChunk>) -> Self {
+    pub fn synthetic(channel: ChannelId, sink: Sender<AudioChunk>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = std::thread::spawn(move || {
             let begin = crate::recorder::now();
-            let hertz = if route == AudioRoute::Microphone {
-                660.0
-            } else {
-                440.0
-            };
+            // Each channel its own pitch.
+            let hertz = 440.0 + 110.0 * f32::from(channel.0);
             let mut done = 0u64;
             while !stopping.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(10));
@@ -249,7 +259,7 @@ impl AudioStream {
                     begin + Duration::from_nanos(done * 1_000_000_000 / u64::from(SAMPLE_RATE));
                 done = due;
                 let _ = sink.send(AudioChunk {
-                    route,
+                    channel,
                     captured_at,
                     data,
                 });
@@ -428,7 +438,7 @@ pub(crate) fn drain_with(
 /// Sends what the device captured to the recorder.
 pub(crate) fn drain(
     capture: &IAudioCaptureClient,
-    route: AudioRoute,
+    channel: ChannelId,
     sink: &Sender<AudioChunk>,
     stamper: &mut Stamper,
 ) -> windows::core::Result<()> {
@@ -440,7 +450,7 @@ pub(crate) fn drain(
             packet.data.to_vec()
         };
         let _ = sink.send(AudioChunk {
-            route,
+            channel,
             captured_at: stamper.stamp(&packet, arrival),
             data,
         });

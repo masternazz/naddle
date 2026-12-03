@@ -1,8 +1,8 @@
 mod common;
 use common::scratch;
 use naddle_core::{
-    Favorites, clip_inside, clip_key, markers_after_trim, read_markers, restore, scan, trash,
-    unused_path, write_markers,
+    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, markers_after_trim, read_info, restore,
+    scan, trash, unused_path, write_info,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -84,16 +84,34 @@ fn names_are_numbered_instead_of_overwritten() {
 }
 
 #[test]
-fn markers_follow_their_clip_through_trash_and_restore() {
+fn markers_and_tracks_follow_their_clip_through_trash_and_restore() {
     let (root, clip) = library("markers");
-    let markers = [Duration::from_millis(12_500), Duration::from_secs(47)];
-    write_markers(&clip, &markers).unwrap();
-    assert_eq!(read_markers(&clip), markers);
+    let info = ClipInfo {
+        markers: vec![Duration::from_millis(12_500), Duration::from_secs(47)],
+        tracks: vec![ClipTrack {
+            name: "Music".into(),
+            in_mix: false,
+            volume_percent: 80,
+        }],
+    };
+    write_info(&clip, &info).unwrap();
+    assert_eq!(read_info(&clip), info);
     let trashed = trash(&root, &clip).unwrap();
-    assert_eq!(read_markers(&trashed), markers);
-    assert!(read_markers(&clip).is_empty());
+    assert_eq!(read_info(&trashed), info);
+    assert_eq!(read_info(&clip), ClipInfo::default());
     let restored = restore(&root, &trashed).unwrap();
-    assert_eq!(read_markers(&restored), markers);
+    assert_eq!(read_info(&restored), info);
+}
+
+#[test]
+fn an_old_marker_file_with_only_markers_still_loads() {
+    let (_, clip) = library("oldmarkers");
+    let path = naddle_core::marker_path(&clip).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, r#"{"version":1,"markers":[1.5]}"#).unwrap();
+    let info = read_info(&clip);
+    assert_eq!(info.markers, [Duration::from_millis(1_500)]);
+    assert!(info.tracks.is_empty());
 }
 
 #[test]

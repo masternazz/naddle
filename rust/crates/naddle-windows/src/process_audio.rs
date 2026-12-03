@@ -2,9 +2,9 @@
 //! else the PC plays is included.
 
 use crate::CapabilityError;
-use crate::audio::{AudioChunk, Open, Packet, Stamper, drain, drain_with, format, label};
+use crate::audio::{AudioChunk, Open, Packet, Stamper, drain, drain_with, format, notice_key};
 use crate::wait::Wake;
-use naddle_core::{AudioRoute, ProcessEntry, stamp_is_sane, voice_root};
+use naddle_core::{ChannelId, ProcessEntry, stamp_is_sane, voice_root};
 use std::mem::ManuallyDrop;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -173,16 +173,17 @@ pub(crate) fn open_process(pid: u32) -> Result<Open, CapabilityError> {
     }
 }
 
-/// Records the target until `stopping`. A program that is not running leaves the route silent;
+/// Records the target until `stopping`. A program that is not running leaves the channel silent;
 /// one that starts, ends or restarts is attached again within a couple of seconds.
 pub(crate) fn run(
-    route: AudioRoute,
+    channel: ChannelId,
+    name: &str,
     target: Target,
     sink: &Sender<AudioChunk>,
     notices: &crate::audio::Notices,
     stopping: &AtomicBool,
 ) {
-    let name = label(route);
+    let key = notice_key(name);
     let mut attached: Option<(u32, Open)> = None;
     let mut stamper = Stamper::default();
     let mut lost = false;
@@ -202,10 +203,10 @@ pub(crate) fn run(
                 match wanted.map(open_process) {
                     Some(Ok(open)) => {
                         attached = wanted.map(|pid| (pid, open));
-                        notices.clear(name);
+                        notices.clear(&key);
                     }
                     Some(Err(error)) => notices.set(
-                        name,
+                        &key,
                         format!("{name}: could not record that program's sound ({error})."),
                     ),
                     None => notices.clear(name),
@@ -215,7 +216,7 @@ pub(crate) fn run(
         match &attached {
             Some((_, open)) => {
                 open.event.wait(Duration::from_millis(30));
-                lost = drain(&open.capture, route, sink, &mut stamper).is_err();
+                lost = drain(&open.capture, channel, sink, &mut stamper).is_err();
             }
             None => std::thread::sleep(Duration::from_millis(50)),
         }

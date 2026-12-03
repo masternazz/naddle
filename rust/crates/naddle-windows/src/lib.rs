@@ -2,6 +2,7 @@
 
 mod aac;
 pub mod audio;
+mod audio_streams;
 mod capability;
 pub mod capture;
 mod clipboard;

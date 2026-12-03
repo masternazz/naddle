@@ -74,7 +74,7 @@ fn a_profiled_game_takes_over_and_applies_its_settings() {
     assert_eq!(rig.calls(), ["stop", "start paused=false window=2 fps=30"]);
     let status = host.status();
     assert_eq!(status.active_profile.as_deref(), Some("Special"));
-    assert_eq!(status.audio_routes.len(), 1);
+    assert_eq!(status.channels.len(), 1);
 
     host.observe_foreground(Some(&window(2, "special.exe")));
     host.observe_foreground(Some(&window(1, "game.exe")));

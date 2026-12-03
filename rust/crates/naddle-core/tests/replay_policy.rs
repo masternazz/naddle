@@ -1,4 +1,4 @@
-use naddle_core::{AudioPacket, AudioRoute, ReplayBuffer, ReplayError, Track, VideoFrame};
+use naddle_core::{AudioPacket, ChannelId, ReplayBuffer, ReplayError, Track, VideoFrame};
 use std::time::Duration;
 
 const fn ms(value: u64) -> Duration {
@@ -17,7 +17,7 @@ fn frame(start: u64) -> VideoFrame {
 
 fn audio(start: u64) -> AudioPacket {
     AudioPacket {
-        track: Track::Route(AudioRoute::Microphone),
+        track: Track::Channel(ChannelId(1)),
         live: true,
         start: ms(start),
         duration: ms(10),

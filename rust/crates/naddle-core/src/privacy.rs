@@ -1,10 +1,10 @@
 //! What may be recorded at each moment, and how capture time maps onto clip time.
 
-use crate::{AudioRoute, FocusPrivacy};
+use crate::{ChannelId, FocusPrivacy};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-pub type AudioRouteSet = BTreeSet<AudioRoute>;
+pub type ChannelSet = BTreeSet<ChannelId>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoOutput {
@@ -16,31 +16,28 @@ pub enum VideoOutput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrivacyOutput {
     pub video: VideoOutput,
-    routes: AudioRouteSet,
+    channels: ChannelSet,
 }
 
 impl PrivacyOutput {
-    pub fn enabled_routes(&self) -> Vec<AudioRoute> {
-        self.routes.iter().copied().collect()
+    pub fn enabled_channels(&self) -> Vec<ChannelId> {
+        self.channels.iter().copied().collect()
     }
 }
 
 impl FocusPrivacy {
-    /// The output while the recorded game is not in front.
-    pub fn apply(self, routes: &AudioRouteSet) -> PrivacyOutput {
-        let (video, routes) = match self {
+    /// The output while the recorded game is not in front. Only the `voice` channels (the
+    /// microphone) stay when the picture is hidden.
+    pub fn apply(self, channels: &ChannelSet, voice: &ChannelSet) -> PrivacyOutput {
+        let (video, channels) = match self {
             Self::MaskVideoKeepMic => (
                 VideoOutput::Black,
-                routes
-                    .iter()
-                    .copied()
-                    .filter(|route| *route == AudioRoute::Microphone)
-                    .collect(),
+                channels.intersection(voice).copied().collect(),
             ),
-            Self::PauseCapture => (VideoOutput::None, AudioRouteSet::new()),
-            Self::Continue => (VideoOutput::Live, routes.clone()),
+            Self::PauseCapture => (VideoOutput::None, ChannelSet::new()),
+            Self::Continue => (VideoOutput::Live, channels.clone()),
         };
-        PrivacyOutput { video, routes }
+        PrivacyOutput { video, channels }
     }
 }
 
@@ -49,14 +46,16 @@ const REMEMBERED_CHANGES: usize = 64;
 
 /// The history of privacy changes, so late-arriving audio is judged by when it was captured.
 pub struct PrivacyTimeline {
-    routes: AudioRouteSet,
+    channels: ChannelSet,
+    voice: ChannelSet,
     changes: Vec<(Duration, Option<FocusPrivacy>)>,
 }
 
 impl PrivacyTimeline {
-    pub fn new(routes: AudioRouteSet) -> Self {
+    pub fn new(channels: ChannelSet, voice: ChannelSet) -> Self {
         Self {
-            routes,
+            channels,
+            voice,
             changes: Vec::new(),
         }
     }
@@ -73,9 +72,9 @@ impl PrivacyTimeline {
         self.changes.len()
     }
 
-    /// A packet is kept only if no change falls inside it and its moment allows the route.
+    /// A packet is kept only if no change falls inside it and its moment allows the channel.
     /// Losing one packet is preferable to leaking part of a protected interval.
-    pub fn allows(&self, route: AudioRoute, start: Duration, end: Duration) -> bool {
+    pub fn allows(&self, channel: ChannelId, start: Duration, end: Duration) -> bool {
         if self.changes.iter().any(|&(at, _)| at > start && at < end) {
             return false;
         }
@@ -86,8 +85,11 @@ impl PrivacyTimeline {
             .find(|&&(at, _)| at <= start)
             .and_then(|&(_, policy)| policy);
         match policy {
-            None => self.routes.contains(&route),
-            Some(policy) => policy.apply(&self.routes).routes.contains(&route),
+            None => self.channels.contains(&channel),
+            Some(policy) => policy
+                .apply(&self.channels, &self.voice)
+                .channels
+                .contains(&channel),
         }
     }
 }

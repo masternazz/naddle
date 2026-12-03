@@ -2,7 +2,8 @@
 
 use crate::CapabilityError;
 use crate::aac::AudioPipeline;
-use crate::audio::{AudioChunk, AudioStream, Notices, label};
+use crate::audio::{AudioChunk, Notices};
+use crate::audio_streams::Streams;
 use crate::encoder::{EncodedFrame, HardwareEncoder, VideoFormat};
 use crate::foreground::is_foreground;
 use crate::media_foundation::MediaFoundation;
@@ -14,8 +15,9 @@ use crate::video::{Converter, adapter_name, create_device_on, create_texture, gp
 use crate::wait::{Timer, Wake};
 use naddle_core::{AudioPacket, DiskStore, Payload};
 use naddle_core::{
-    AudioPlan, AudioRoute, ClipJob, FocusPrivacy, PrivacyTimeline, ReplayBuffer, ReplayClock,
-    VideoCodec, VideoFrame,
+    AudioPlan, ChannelId, ChannelMix, ChannelSet, ChannelStatus, ClipJob, ClipTrack, FocusPrivacy,
+    PlannedChannel, PrivacyTimeline, ReplayBuffer, ReplayClock, Track, VideoCodec, VideoFrame,
+    faded_level, level_of_peak,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -40,7 +42,7 @@ pub struct RecorderOptions {
     pub retention: Duration,
     /// Where each track's sound comes from.
     pub audio: AudioPlan,
-    /// Generate a tone for each route instead of opening a device. For `naddle-doctor bench`.
+    /// Generate a tone for each channel instead of opening a device. For `naddle-doctor bench`.
     pub synthetic_audio: bool,
     /// Record on this maker's graphics card (a PCI vendor number) instead of the default one.
     pub adapter_vendor: Option<u32>,
@@ -72,7 +74,7 @@ pub struct Started {
     pub codec: VideoCodec,
     /// The graphics card capture and encoding run on.
     pub adapter: String,
-    /// Audio routes that could not be opened, with the reason.
+    /// Sound channels that could not be opened, with the reason.
     pub missing_audio: Vec<String>,
 }
 
@@ -94,8 +96,38 @@ struct Counters {
     session: Mutex<Option<Arc<Shared>>>,
 }
 
+/// What one channel shows the app, shared with the capture thread.
+struct ChannelLive {
+    name: String,
+    record: AtomicBool,
+    /// The newest peak: its level in the low 8 bits, the microseconds it was heard at above.
+    peak: AtomicU64,
+}
+
+impl ChannelLive {
+    fn raise(&self, level: u8, at: Duration) {
+        if level > self.level(at) {
+            self.peak.store(
+                (at.as_micros() as u64) << 8 | u64::from(level),
+                Ordering::Relaxed,
+            );
+        }
+    }
+
+    /// The peak, after falling by itself since it was heard.
+    fn level(&self, at: Duration) -> u8 {
+        let stored = self.peak.load(Ordering::Relaxed);
+        let heard = Duration::from_micros(stored >> 8);
+        faded_level(stored as u8, at.saturating_sub(heard))
+    }
+}
+
 struct Frozen {
     format: VideoFormat,
+    /// The sound tracks of the file, in order.
+    tracks: Vec<Track>,
+    /// The channels behind the tracks after the mix, for the info kept beside the clip.
+    info: Vec<ClipTrack>,
     /// How the audio packets are described to the file.
     audio_config: Vec<u8>,
     job: ClipJob,
@@ -105,6 +137,7 @@ struct Frozen {
 
 enum Command {
     Pause(bool),
+    Channels(Vec<ChannelMix>),
     Marker,
     Privacy(FocusPrivacy),
     Save(Duration, Sender<Result<Frozen, String>>),
@@ -353,7 +386,7 @@ pub struct Recorder {
     buffered: Arc<AtomicU32>,
     counters: Arc<Counters>,
     failure: Arc<Mutex<Option<String>>>,
-    routes: Vec<AudioRoute>,
+    channels: Arc<Vec<ChannelLive>>,
     pub started: Started,
 }
 
@@ -381,7 +414,19 @@ impl Recorder {
         let (ready, started) = mpsc::channel();
         let alive = Arc::new(AtomicBool::new(true));
         let failure = Arc::new(Mutex::new(None));
-        let routes = options.audio.routes();
+        let channels = Arc::new(
+            options
+                .audio
+                .channels
+                .iter()
+                .map(|c| ChannelLive {
+                    name: c.name.clone(),
+                    record: AtomicBool::new(c.record),
+                    peak: AtomicU64::new(0),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let shown = channels.clone();
         let masked = Arc::new(AtomicBool::new(false));
         let masking = masked.clone();
         let buffered = Arc::new(AtomicU32::new(0));
@@ -397,7 +442,7 @@ impl Recorder {
                 &running,
                 &masking,
                 &filling,
-                &counting,
+                (&counting, &shown),
             ) {
                 // Before readiness this answers `start`; afterwards nobody is listening.
                 let _ = ready.send(Err(CapabilityError(error.0.clone())));
@@ -416,7 +461,7 @@ impl Recorder {
             buffered,
             counters,
             failure,
-            routes,
+            channels,
             started,
         })
     }
@@ -426,9 +471,35 @@ impl Recorder {
         self.alive.load(Ordering::SeqCst)
     }
 
-    /// The sound tracks being recorded.
-    pub fn routes(&self) -> &[AudioRoute] {
-        &self.routes
+    /// Every sound channel, with whether it records and how loud it is now.
+    pub fn channels(&self) -> Vec<ChannelStatus> {
+        let at = now();
+        self.channels
+            .iter()
+            .map(|c| {
+                let record = c.record.load(Ordering::Relaxed);
+                ChannelStatus {
+                    name: c.name.clone(),
+                    record,
+                    level_percent: if record { c.level(at) } else { 0 },
+                }
+            })
+            .collect()
+    }
+
+    /// Applies record, in mix, volume and delay to the running channels, which must be the ones
+    /// the recorder started with. Never waits: a stream that has to open does so on its own
+    /// thread, and the picture is not held up.
+    pub fn set_channels(&self, channels: &[PlannedChannel]) {
+        if channels.len() != self.channels.len() {
+            return;
+        }
+        for (live, channel) in self.channels.iter().zip(channels) {
+            live.record.store(channel.record, Ordering::Relaxed);
+        }
+        let _ = self.commands.send(Command::Channels(
+            channels.iter().map(PlannedChannel::mix).collect(),
+        ));
     }
 
     /// Sound that is missing or from another device than chosen, in words; `None` when all is
@@ -534,7 +605,6 @@ impl Recorder {
             .map_err(CapabilityError)?;
         Ok(Clip {
             frozen,
-            routes: self.routes.clone(),
             commands: self.commands.clone(),
         })
     }
@@ -543,11 +613,15 @@ impl Recorder {
 /// A frozen stretch of replay.
 pub struct Clip {
     frozen: Frozen,
-    routes: Vec<AudioRoute>,
     commands: Commands,
 }
 
 impl Clip {
+    /// The channels behind the tracks after the mix, in file order.
+    pub fn tracks(&self) -> &[ClipTrack] {
+        &self.frozen.info
+    }
+
     /// Marker times as offsets from the start of the clip.
     pub fn markers(&self) -> &[Duration] {
         &self.frozen.markers
@@ -559,7 +633,7 @@ impl Clip {
             &self.frozen.format,
             &self.frozen.audio_config,
             &self.frozen.job,
-            &self.routes,
+            &self.frozen.tracks,
         )
     }
 }
@@ -593,7 +667,7 @@ fn run(
     alive: &AtomicBool,
     masked: &AtomicBool,
     buffered: &AtomicU32,
-    counters: &Counters,
+    (counters, shown): (&Counters, &Arc<Vec<ChannelLive>>),
 ) -> Result<(), CapabilityError> {
     let _media = MediaFoundation::start()?;
     let Pipeline {
@@ -608,9 +682,6 @@ fn run(
     } = open_pipeline(&options)?;
     let timer = Timer::new()?;
     let (sink, sound) = mpsc::channel::<AudioChunk>();
-    let mut streams = Vec::new();
-    let mut opened = Vec::new();
-    let mut missing_audio = Vec::new();
     let notices = counters.notices.clone();
     if codec != options.codec {
         let why = if options.force_cpu {
@@ -627,32 +698,31 @@ fn run(
                 .into(),
         );
     }
-    for (route, source) in &options.audio.sources {
-        let route = *route;
-        if options.synthetic_audio {
-            streams.push(AudioStream::synthetic(route, sink.clone()));
-            opened.push(route);
-            continue;
-        }
-        match AudioStream::start(route, source.clone(), sink.clone(), notices.clone()) {
-            Ok(stream) => {
-                streams.push(stream);
-                opened.push(route);
-            }
-            Err(error) => {
-                notices.set(
-                    label(route),
-                    format!("{}: no sound ({error}).", label(route)),
-                );
-                missing_audio.push(format!("{route:?}: {error}"));
-            }
-        }
+    // Only channels that record open a device. All of them open together.
+    let mut streams = Streams::new(
+        &options.audio.channels,
+        sink,
+        notices.clone(),
+        options.synthetic_audio,
+    );
+    for channel in options.audio.channels.iter().filter(|c| c.record) {
+        streams.want(usize::from(channel.id.0), true);
     }
-    // Only the routes that opened are compressed. Without an AAC encoder there is no audio.
-    let mut audio = if streams.is_empty() {
+    let mut missing_audio = streams.settle();
+    // What each channel does now; the assembler holds its own copy.
+    let mut mixes = options.audio.mixes();
+    let names: Vec<String> = options
+        .audio
+        .channels
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    // Every channel has its own sound track, silent while it is off. Without an AAC encoder
+    // there is no audio.
+    let mut audio = if mixes.is_empty() {
         None
     } else {
-        match AudioPipeline::new(&opened) {
+        match AudioPipeline::new(&mixes) {
             Ok(pipeline) => Some(pipeline),
             Err(error) => {
                 missing_audio.push(format!("AAC encoder: {error}"));
@@ -687,7 +757,16 @@ fn run(
     if paused {
         clock.pause(epoch);
     }
-    let mut privacy = PrivacyTimeline::new(options.audio.routes().into_iter().collect());
+    let channel_set = |keep: fn(&PlannedChannel) -> bool| -> ChannelSet {
+        options
+            .audio
+            .channels
+            .iter()
+            .filter(|c| keep(c))
+            .map(|c| c.id)
+            .collect()
+    };
+    let mut privacy = PrivacyTimeline::new(channel_set(|_| true), channel_set(|c| c.voice));
     let mut focus_privacy = options.focus_privacy;
     // What is in force now because the window is not in front.
     let mut policy = None;
@@ -721,10 +800,18 @@ fn run(
                     } else {
                         encoder.format().map_err(|e| e.0).map(|format| {
                             notices.clear("session");
-                            // Without the audio encoder the file has only the picture.
-                            let routes: &[AudioRoute] = if audio.is_some() { &opened } else { &[] };
+                            // Every channel gets a track, so one that is off now can be turned
+                            // on during the session. Without the audio encoder: only the picture.
+                            let (tracks, info) = if audio.is_some() {
+                                (
+                                    file_tracks(mixes.len(), |_| true),
+                                    clip_tracks(&names, &mixes, |_| true),
+                                )
+                            } else {
+                                (Vec::new(), Vec::new())
+                            };
                             let mut started =
-                                Session::start(path, format, audio_config.clone(), routes);
+                                Session::start(path, format, audio_config.clone(), tracks, info);
                             // Begins with the newest keyframe the replay holds, so that nothing
                             // after the key press is missed.
                             if let Ok((job, markers)) = replay.save_last(Duration::ZERO) {
@@ -748,6 +835,17 @@ fn run(
                     }
                 }
                 Ok(Command::Pause(pause)) => paused = pause,
+                Ok(Command::Channels(new)) => {
+                    for (index, (old, new)) in mixes.iter().zip(&new).enumerate() {
+                        if old.on != new.on {
+                            streams.want(index, new.on);
+                        }
+                    }
+                    if let Some(audio) = audio.as_mut() {
+                        audio.set_channels(&new);
+                    }
+                    mixes = new;
+                }
                 Ok(Command::Marker) => {
                     if !paused
                         && !ended
@@ -768,8 +866,26 @@ fn run(
                         let (job, markers) = replay
                             .save_last(window)
                             .map_err(|error| format!("nothing to save: {error:?}"))?;
+                        // A channel is left out only if it is off now and the clip holds none of
+                        // its sound.
+                        let kept = |index: usize| {
+                            mixes[index].on
+                                || job.audio.iter().any(|p| {
+                                    p.live && p.track == Track::Channel(ChannelId(index as u8))
+                                })
+                        };
+                        let (tracks, info) = if audio.is_some() {
+                            (
+                                file_tracks(mixes.len(), kept),
+                                clip_tracks(&names, &mixes, kept),
+                            )
+                        } else {
+                            (Vec::new(), Vec::new())
+                        };
                         Ok(Frozen {
                             format,
+                            tracks,
+                            info,
                             audio_config: audio_config.clone(),
                             job,
                             markers,
@@ -891,12 +1007,20 @@ fn run(
                 next = present;
             }
         }
+        // Failures say why through their own notice.
+        streams.poll();
         for chunk in sound.try_iter() {
+            let index = usize::from(chunk.channel.0);
+            // A channel that was just turned off is silent at once, sound already on its way
+            // included.
+            if !mixes.get(index).is_some_and(|mix| mix.on) {
+                continue;
+            }
             let blocks = chunk.data.len() as u64 / u64::from(BLOCK_BYTES);
             let duration = Duration::from_nanos(blocks * 1_000_000_000 / u64::from(SAMPLE_RATE));
             // Judged by when it was captured, not by when it arrived here.
             let until = chunk.captured_at + duration;
-            if !privacy.allows(chunk.route, chunk.captured_at, until) {
+            if !privacy.allows(chunk.channel, chunk.captured_at, until) {
                 continue;
             }
             // A buffer that touches a pause is dropped whole.
@@ -914,7 +1038,9 @@ fn run(
                     .chunks_exact(2)
                     .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
                     .collect();
-                audio.push(chunk.route, start, &pcm);
+                let peak = pcm.iter().fold(0, |top, s| top.max(s.unsigned_abs()));
+                shown[index].raise(level_of_peak(peak), present);
+                audio.push(chunk.channel, start, &pcm);
             }
         }
         // A silent device sends nothing, so time itself completes the frames.
@@ -954,4 +1080,29 @@ fn run(
         }
         timer.sleep(wake, delay);
     }
+}
+
+/// The sound tracks of a file: the mix when there are two channels or more, then each kept channel.
+fn file_tracks(channels: usize, keep: impl Fn(usize) -> bool) -> Vec<Track> {
+    let kept = (0..channels)
+        .filter(|&n| keep(n))
+        .map(|n| Track::Channel(ChannelId(n as u8)));
+    let mix = (channels > 1).then_some(Track::Mix);
+    mix.into_iter().chain(kept).collect()
+}
+
+/// What is kept beside a clip about its channels, in file order.
+fn clip_tracks(
+    names: &[String],
+    mixes: &[ChannelMix],
+    keep: impl Fn(usize) -> bool,
+) -> Vec<ClipTrack> {
+    (0..mixes.len())
+        .filter(|&n| keep(n))
+        .map(|n| ClipTrack {
+            name: names[n].clone(),
+            in_mix: mixes[n].in_mix,
+            volume_percent: mixes[n].volume_percent,
+        })
+        .collect()
 }
