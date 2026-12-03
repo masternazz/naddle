@@ -4,6 +4,7 @@ import type { Api } from "./host";
 
 export function demoApi(): Api {
   let phase: Phase = "Buffering";
+  let recordingSince: number | null = null;
   let config: Config = {
     schema_version: 1,
     clip_root: "C:\\Users\\you\\Videos\\Naddle\\clips",
@@ -63,12 +64,19 @@ export function demoApi(): Api {
         revision: 0,
         detail: null,
         unavailable_hotkeys: [],
+        recording_seconds: recordingSince === null ? null : Math.floor((Date.now() - recordingSince) / 1000),
       },
     }),
     startRecorder: async () => {},
     saveReplay: async () => {},
     setPaused: async (paused) => {
       phase = paused ? "Paused" : "Buffering";
+    },
+    startRecording: async () => {
+      recordingSince = Date.now();
+    },
+    stopRecording: async () => {
+      recordingSince = null;
     },
     settings: async () => structuredClone(config),
     saveSettings: async (next) => {

@@ -57,4 +57,7 @@ pub struct HostStatus {
     /// Chords another program already holds, as their text.
     #[serde(default)]
     pub unavailable_hotkeys: Vec<String>,
+    /// How long the session recording has run; `None` when none is running.
+    #[serde(default)]
+    pub recording_seconds: Option<u32>,
 }

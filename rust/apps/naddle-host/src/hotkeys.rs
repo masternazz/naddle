@@ -9,5 +9,9 @@ pub(crate) fn command(action: &HotkeyAction, status: &HostStatus) -> HostCommand
             paused: !status.paused,
         },
         HotkeyAction::Marker => HostCommand::AddMarker,
+        HotkeyAction::ToggleRecording if status.recording_seconds.is_some() => {
+            HostCommand::StopRecording
+        }
+        HotkeyAction::ToggleRecording => HostCommand::StartRecording,
     }
 }

@@ -94,7 +94,11 @@ impl ReplayBuffer {
     }
 
     /// The buffer always begins on a keyframe; frames before the first one are ignored.
-    pub fn push_video(&mut self, frame: VideoFrame) -> Result<(), ReplayError> {
+    /// Returns the stored frame, or `None` for a frame ignored before the first keyframe.
+    pub fn push_video(
+        &mut self,
+        frame: VideoFrame,
+    ) -> Result<Option<Arc<VideoFrame>>, ReplayError> {
         if self
             .video
             .back()
@@ -103,7 +107,7 @@ impl ReplayBuffer {
             return Err(ReplayError::OutOfOrder);
         }
         if self.video.is_empty() && !frame.keyframe {
-            return Ok(());
+            return Ok(None);
         }
         let keyframe = frame.keyframe;
         let horizon = (frame.start + frame.duration).saturating_sub(self.retention);
@@ -111,11 +115,12 @@ impl ReplayBuffer {
             // Before the new group starts, so the last complete group is the one kept.
             self.evict_over_limit();
         }
-        self.video.push_back(Arc::new(frame));
+        let frame = Arc::new(frame);
+        self.video.push_back(frame.clone());
         if keyframe {
             self.evict(horizon);
         }
-        Ok(())
+        Ok(Some(frame))
     }
 
     /// Drops the oldest groups of pictures until the memory limit holds, keeping the newest.
@@ -169,8 +174,10 @@ impl ReplayBuffer {
     }
 
     /// Packets arrive in time order per track, already contiguous (see `Assembler`).
-    pub fn push_audio(&mut self, packet: AudioPacket) {
-        self.audio.push_back(Arc::new(packet));
+    pub fn push_audio(&mut self, packet: AudioPacket) -> Arc<AudioPacket> {
+        let packet = Arc::new(packet);
+        self.audio.push_back(packet.clone());
+        packet
     }
 
     /// Freezes at least the last `window`, from the keyframe that covers its start. The markers

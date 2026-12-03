@@ -404,6 +404,8 @@ mod tests {
         let first = job.video.len();
         // Later capture pushes the saved pictures out of the buffer, and out of memory.
         for n in 6..60 {
+            // Chunks this small would fill the queue at once, which counts as a slow disk.
+            until(|| store.waiting.load(Ordering::SeqCst) == 0);
             replay.push_video(make(&mut store, n)).unwrap();
         }
         until(|| job.video.iter().all(|f| f.data.resident() == 0));

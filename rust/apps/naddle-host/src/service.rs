@@ -56,6 +56,8 @@ impl HostHandler for HostService {
             HostCommand::SaveReplay { .. } => unreachable!("handled above"),
             HostCommand::SetPaused { paused } => host.set_paused(paused),
             HostCommand::AddMarker => host.add_marker(),
+            HostCommand::StartRecording => host.start_recording(),
+            HostCommand::StopRecording => host.stop_recording(),
             HostCommand::ReloadConfiguration { revision } => host.reload(revision),
         }
     }

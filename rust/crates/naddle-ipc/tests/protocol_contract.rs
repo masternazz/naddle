@@ -13,13 +13,15 @@ async fn every_command_reaches_the_host_and_returns_status() {
         HostCommand::SaveReplay { seconds: 30 },
         HostCommand::SetPaused { paused: true },
         HostCommand::AddMarker,
+        HostCommand::StartRecording,
+        HostCommand::StopRecording,
         HostCommand::ReloadConfiguration { revision: 8 },
     ] {
         let reply = host.client().request(command).await.unwrap();
         assert_eq!(reply.code, ReplyCode::Ok);
         assert_eq!(reply.status.unwrap().revision, 7);
     }
-    assert_eq!(host.executed().len(), 4, "GetStatus executes nothing");
+    assert_eq!(host.executed().len(), 6, "GetStatus executes nothing");
 }
 
 #[tokio::test(flavor = "multi_thread")]

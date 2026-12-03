@@ -7,6 +7,7 @@ import { ago, canSave, clock, PHASES, size } from "../lib/format";
 const describe = (action: HotkeyAction) =>
   action === "PauseResume" ? "pauses or resumes"
     : action === "Marker" ? "adds a marker"
+      : action === "ToggleRecording" ? "starts or stops recording"
       : `saves ${clock(action.SaveReplay.seconds)}`;
 
 const LENGTHS = [15, 30, 60, 120, 300];
@@ -27,6 +28,7 @@ export function Replay({ snapshot, clips, run, open }: Props) {
   const recent = clips.filter((clip) => !clip.trashed).slice(0, 4);
   const paused = status?.paused ?? false;
   const held = status?.buffered_seconds ?? 0;
+  const recording = status?.recording_seconds ?? null;
   const share = (seconds: number) => `${(100 * Math.min(seconds, replaySeconds)) / replaySeconds}%`;
 
   return (
@@ -67,6 +69,13 @@ export function Replay({ snapshot, clips, run, open }: Props) {
                 onClick={() => run(() => api.saveReplay(length), `Saved the last ${clock(length)}.`)}
               >
                 Save replay
+              </button>
+              <button
+                disabled={recording === null && !["Buffering", "PrivacyMasking"].includes(status.phase)}
+                onClick={() => run(() => (recording === null ? api.startRecording() : api.stopRecording()),
+                  recording === null ? "Recording started." : "Recording saved.")}
+              >
+                {recording === null ? "Start recording" : `Stop recording (${clock(recording)})`}
               </button>
               <button onClick={() => run(() => api.setPaused(!paused && status.phase !== "Faulted"))}>
                 {paused ? "Resume capture" : status.phase === "Faulted" ? "Try again" : "Pause capture"}

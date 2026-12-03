@@ -38,6 +38,7 @@ impl HostHandler for Fake {
             revision: 7,
             detail: None,
             unavailable_hotkeys: Vec::new(),
+            recording_seconds: None,
         }
     }
 

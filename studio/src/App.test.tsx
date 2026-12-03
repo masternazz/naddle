@@ -44,6 +44,32 @@ describe("replay screen", () => {
   });
 });
 
+describe("session recording", () => {
+  it("starts and stops a recording and shows how long it has run", async () => {
+    const start = vi.spyOn(api, "startRecording");
+    const stop = vi.spyOn(api, "stopRecording");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start recording" }));
+    await screen.findByText("Recording started.");
+    expect(start).toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: /^Stop recording \(0:0\d\)$/ }, { timeout: 4000 }));
+    await screen.findByText("Recording saved.");
+    expect(stop).toHaveBeenCalled();
+  });
+
+  it("cannot start while the recorder is not capturing", async () => {
+    const { status } = await api.status();
+    const snapshot = (phase: "Paused" | "WaitingForGame") => ({ status: { ...status!, phase }, replaySeconds: 60, hotkeys: [] });
+    render(<Replay snapshot={snapshot("WaitingForGame")} clips={[]} run={run} open={() => {}} />);
+    expect(screen.getByRole("button", { name: "Start recording" })).toHaveProperty("disabled", true);
+    cleanup();
+    // A recording that is running can always be stopped.
+    render(<Replay snapshot={{ status: { ...status!, phase: "Paused", recording_seconds: 75 }, replaySeconds: 60, hotkeys: [] }}
+      clips={[]} run={run} open={() => {}} />);
+    expect(screen.getByRole("button", { name: "Stop recording (1:15)" })).toHaveProperty("disabled", false);
+  });
+});
+
 describe("V2 import", () => {
   it("cannot import until the summary has been confirmed, and can be undone", async () => {
     render(<App />);

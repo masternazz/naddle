@@ -6,10 +6,19 @@ pub const PROTOCOL_VERSION: u32 = 1;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostCommand {
     GetStatus,
-    SaveReplay { seconds: u32 },
-    SetPaused { paused: bool },
+    SaveReplay {
+        seconds: u32,
+    },
+    SetPaused {
+        paused: bool,
+    },
     AddMarker,
-    ReloadConfiguration { revision: u64 },
+    /// Records the whole session to one file, beside the replay.
+    StartRecording,
+    StopRecording,
+    ReloadConfiguration {
+        revision: u64,
+    },
 }
 
 #[derive(Serialize, Deserialize)]

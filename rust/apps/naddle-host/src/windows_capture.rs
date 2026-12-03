@@ -1,6 +1,6 @@
 //! The Host's capture port, backed by the Windows recorder.
 
-use crate::{CapturePort, CaptureStart, ClipWriter};
+use crate::{CapturePort, CaptureStart, ClipWriter, SessionWait};
 use naddle_core::{
     AudioRoute, BufferKind, BufferStorage, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow,
     estimated_bytes, parse_window_value, plan_audio, plan_buffer,
@@ -194,6 +194,25 @@ impl CapturePort for WindowsCapture {
                 let _ = naddle_core::write_markers(&finished, &markers);
             }
             Ok(())
+        }))
+    }
+
+    fn start_session(&mut self, partial: &Path) -> Result<(), String> {
+        let recorder = self.recorder.as_ref().ok_or("nothing is being captured")?;
+        recorder
+            .start_session(partial)
+            .map_err(|error| error.to_string())
+    }
+
+    fn session_seconds(&self) -> Option<u32> {
+        self.recorder.as_ref().and_then(Recorder::session_seconds)
+    }
+
+    fn stop_session(&mut self) -> Option<SessionWait> {
+        let ending = self.recorder.as_ref()?.stop_session()?;
+        Some(Box::new(move || {
+            let end = ending.wait();
+            (end.frames, end.error)
         }))
     }
 

@@ -24,6 +24,8 @@ export interface HostStatus {
   detail: string | null;
   /** Chords another program already holds, as text such as `Ctrl+Shift+F8`. */
   unavailable_hotkeys: string[];
+  /** Seconds a session recording has run; null when none is running. */
+  recording_seconds: number | null;
 }
 
 /** `status` is null while the recorder is not running. */
@@ -36,7 +38,7 @@ export interface Snapshot {
 export type CaptureMode = "AutoGame" | { Display: string } | { Window: string };
 export type FocusPrivacy = "MaskVideoKeepMic" | "PauseCapture" | "Continue";
 
-export type HotkeyAction = { SaveReplay: { seconds: number } } | "PauseResume" | "Marker";
+export type HotkeyAction = { SaveReplay: { seconds: number } } | "PauseResume" | "Marker" | "ToggleRecording";
 
 export interface HotkeyBinding {
   keys: string;

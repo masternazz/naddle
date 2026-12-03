@@ -1,0 +1,503 @@
+//! Session recording: the replay's own encoded packets, also written to one fragmented MP4 as
+//! they arrive. The recorder thread only hands packets over; a second thread owns the file.
+
+use crate::CapabilityError;
+use crate::encoder::VideoFormat;
+use crate::media_foundation::MediaFoundation;
+use crate::mp4::{bytes, open_writer, sample};
+use naddle_core::{AudioPacket, AudioRoute, Payload, Track, VideoFrame};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use windows::Win32::Media::MediaFoundation::*;
+
+/// Encoded bytes waiting for the disk. Past this the session is finished rather than the
+/// recorder made to wait.
+const QUEUE_LIMIT_BYTES: u64 = 64 << 20;
+/// How long the writer waits for a stream that has nothing, before writing the others anyway.
+const HOLD: Duration = Duration::from_secs(1);
+
+/// How a session ended.
+#[derive(Clone, Debug)]
+pub struct SessionEnd {
+    /// Pictures in the file.
+    pub frames: u64,
+    /// Why the session stopped by itself, with the file finished as far as it got. `None` for a
+    /// stop that was asked for.
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Shared {
+    /// Length of the picture written so far, in whole seconds.
+    seconds: AtomicU32,
+    reason: Mutex<Option<String>>,
+    end: Mutex<Option<SessionEnd>>,
+    done: Condvar,
+}
+
+impl Shared {
+    /// The first reason wins.
+    fn fail(&self, reason: String) {
+        self.reason
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert(reason);
+    }
+
+    pub fn reason(&self) -> Option<String> {
+        self.reason
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    pub fn seconds(&self) -> u32 {
+        self.seconds.load(Ordering::Relaxed)
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.end.lock().unwrap_or_else(|p| p.into_inner()).is_some()
+    }
+}
+
+/// A session that has been told to stop. `wait` returns once its file is finished.
+pub struct SessionEnding(pub(crate) Arc<Shared>);
+
+impl SessionEnding {
+    pub fn wait(self) -> SessionEnd {
+        let mut end = self.0.end.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if let Some(end) = end.as_ref() {
+                return end.clone();
+            }
+            end = self.0.done.wait(end).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+}
+
+enum Item {
+    Video(Arc<VideoFrame>),
+    /// The stream number among the audio tracks, and the packet.
+    Audio(usize, Arc<AudioPacket>),
+}
+
+/// The recorder thread's end of a session.
+pub(crate) struct Session {
+    sender: Option<Sender<Item>>,
+    queued: Arc<AtomicU64>,
+    shared: Arc<Shared>,
+    tracks: Vec<Track>,
+    /// The replay time of the first keyframe, which is time zero in the file.
+    zero: Option<Duration>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// The mix first if there is more than one route, then each route: the order of a saved clip.
+fn track_order(routes: &[AudioRoute]) -> Vec<Track> {
+    let mut tracks: Vec<Track> = routes.iter().map(|&r| Track::Route(r)).collect();
+    if tracks.len() > 1 {
+        tracks.insert(0, Track::Mix);
+    }
+    tracks
+}
+
+impl Session {
+    /// `routes` are the routes that have sound; none when there is no audio encoder.
+    pub fn start(
+        path: PathBuf,
+        format: VideoFormat,
+        audio_config: Vec<u8>,
+        routes: &[AudioRoute],
+    ) -> Self {
+        let (sender, inbox) = channel();
+        let queued = Arc::new(AtomicU64::new(0));
+        let shared = Arc::new(Shared::default());
+        let tracks = track_order(routes);
+        let (waiting, writing, count) = (queued.clone(), shared.clone(), tracks.len());
+        let thread = std::thread::spawn(move || {
+            let (frames, error) =
+                match write(&path, &format, &audio_config, count, &inbox, &waiting) {
+                    Ok(frames) => (frames, None),
+                    Err((frames, error)) => (frames, Some(error.0)),
+                };
+            if let Some(error) = &error {
+                writing.fail(error.clone());
+            }
+            // Dropped before the end is announced, so a sender sees the disconnect first.
+            drop(inbox);
+            *writing.end.lock().unwrap_or_else(|p| p.into_inner()) = Some(SessionEnd {
+                frames,
+                error: writing.reason().or(error),
+            });
+            writing.done.notify_all();
+        });
+        Self {
+            sender: Some(sender),
+            queued,
+            shared,
+            tracks,
+            zero: None,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
+    }
+
+    /// From the next keyframe on; before that nothing is kept.
+    pub fn push_video(&mut self, frame: &Arc<VideoFrame>) {
+        if self.zero.is_none() {
+            if !frame.keyframe {
+                return;
+            }
+            self.zero = Some(frame.start);
+        }
+        let zero = self.zero.unwrap_or_default();
+        self.shared.seconds.store(
+            (frame.start + frame.duration)
+                .saturating_sub(zero)
+                .as_secs() as u32,
+            Ordering::Relaxed,
+        );
+        self.send(Item::Video(frame.clone()), frame.data.len());
+    }
+
+    pub fn push_audio(&mut self, packet: &Arc<AudioPacket>) {
+        if self.zero.is_none_or(|zero| packet.start < zero) {
+            return;
+        }
+        if let Some(stream) = self.tracks.iter().position(|&t| t == packet.track) {
+            self.send(Item::Audio(stream, packet.clone()), packet.data.len());
+        }
+    }
+
+    fn send(&mut self, item: Item, length: usize) {
+        let Some(sender) = &self.sender else { return };
+        if self.queued.fetch_add(length as u64, Ordering::Relaxed) + length as u64
+            > QUEUE_LIMIT_BYTES
+        {
+            self.shared
+                .fail("the disk could not keep up, so the recording was finished early".into());
+            self.sender = None;
+        } else if sender.send(item).is_err() {
+            // The writer has stopped; it has said why.
+            self.sender = None;
+        }
+    }
+
+    /// Asks the writer to finish and lets it do so on its own, without waiting for it.
+    pub fn close(mut self) {
+        self.sender = None;
+        self.thread = None;
+    }
+}
+
+impl Drop for Session {
+    /// Finishes the file before returning.
+    fn drop(&mut self) {
+        self.sender = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A packet waiting to be written in time order.
+struct Waiting {
+    time: Duration,
+    duration: Duration,
+    keyframe: bool,
+    data: Payload,
+}
+
+/// Writes packets to `path` until the sender goes away, then finishes the file. On failure the
+/// file is still finished as far as it got. Returns the pictures written.
+fn write(
+    path: &std::path::Path,
+    format: &VideoFormat,
+    audio_config: &[u8],
+    audio_tracks: usize,
+    inbox: &Receiver<Item>,
+    queued: &AtomicU64,
+) -> Result<u64, (u64, CapabilityError)> {
+    let _started = MediaFoundation::start().map_err(|e| (0, e))?;
+    // SAFETY: the writer is used only on this thread, and finalised before it is dropped.
+    unsafe {
+        let (writer, video_stream, audio_streams) = open_writer(
+            path,
+            &MFTranscodeContainerType_FMPEG4,
+            format,
+            audio_config,
+            audio_tracks,
+        )
+        .map_err(|e| (0, e))?;
+        // Stream 0 is the picture, then the audio tracks.
+        let streams: Vec<u32> = std::iter::once(video_stream).chain(audio_streams).collect();
+        let mut pending: Vec<VecDeque<Waiting>> = streams.iter().map(|_| VecDeque::new()).collect();
+        let (mut zero, mut newest, mut frames) = (None::<Duration>, Duration::ZERO, 0u64);
+        let mut outcome = Ok(());
+        let write_ready = |pending: &mut Vec<VecDeque<Waiting>>,
+                           newest: Duration,
+                           flush: bool|
+         -> Result<u64, CapabilityError> {
+            let mut pictures = 0;
+            loop {
+                let Some((index, time)) = pending
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, q)| Some((i, q.front()?.time)))
+                    .min_by_key(|&(_, time)| time)
+                else {
+                    return Ok(pictures);
+                };
+                // A stream with nothing to say must not hold the others back for long.
+                let ready = flush
+                    || pending.iter().all(|q| !q.is_empty())
+                    || newest.saturating_sub(time) >= HOLD;
+                if !ready {
+                    return Ok(pictures);
+                }
+                let Some(packet) = pending[index].pop_front() else {
+                    return Ok(pictures);
+                };
+                let length = packet.data.len() as u64;
+                let result = bytes(&packet.data).and_then(|data| {
+                    let sample = sample(&data, packet.time, packet.duration)?;
+                    sample.SetUINT32(&MFSampleExtension_CleanPoint, u32::from(packet.keyframe))?;
+                    writer.WriteSample(streams[index], &sample)?;
+                    Ok(())
+                });
+                queued.fetch_sub(length, Ordering::Relaxed);
+                result?;
+                pictures += u64::from(index == 0);
+            }
+        };
+        'receiving: loop {
+            let item = match inbox.recv() {
+                Ok(item) => item,
+                Err(_) => break,
+            };
+            let (index, start, duration, keyframe, data) = match item {
+                Item::Video(frame) => (
+                    0,
+                    frame.start,
+                    frame.duration,
+                    frame.keyframe,
+                    frame.data.clone(),
+                ),
+                Item::Audio(stream, packet) => (
+                    stream + 1,
+                    packet.start,
+                    packet.duration,
+                    true,
+                    packet.data.clone(),
+                ),
+            };
+            let zero = *zero.get_or_insert(start);
+            let Some(time) = start.checked_sub(zero) else {
+                queued.fetch_sub(data.len() as u64, Ordering::Relaxed);
+                continue;
+            };
+            newest = newest.max(time);
+            pending[index].push_back(Waiting {
+                time,
+                duration,
+                keyframe,
+                data,
+            });
+            match write_ready(&mut pending, newest, false) {
+                Ok(pictures) => frames += pictures,
+                Err(error) => {
+                    outcome = Err(error);
+                    break 'receiving;
+                }
+            }
+        }
+        if outcome.is_ok() {
+            match write_ready(&mut pending, newest, true) {
+                Ok(pictures) => frames += pictures,
+                Err(error) => outcome = Err(error),
+            }
+        }
+        // Finishing writes the last fragment, even after a failure part way.
+        let finished = writer.Finalize().map_err(CapabilityError::from);
+        match outcome.and(finished) {
+            Ok(()) => Ok(frames),
+            Err(error) => Err((frames, error)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::media_foundation::MediaFoundation;
+    use crate::recorder::{Recorder, RecorderOptions};
+    use crate::screen::SourceHandle;
+    use naddle_core::{AudioPlan, AudioRoute, AudioSource, VideoCodec};
+    use std::path::Path;
+    use std::time::Duration;
+    use windows::Win32::Media::MediaFoundation::*;
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::core::HSTRING;
+
+    fn start() -> Option<Recorder> {
+        Recorder::start(RecorderOptions {
+            source: SourceHandle::Synthetic(640, 360),
+            frames_per_second: 30,
+            bits_per_second: 2_000_000,
+            codec: VideoCodec::H264,
+            retention: Duration::from_secs(10),
+            audio: AudioPlan {
+                sources: vec![
+                    (AudioRoute::System, AudioSource::Output(None)),
+                    (AudioRoute::Microphone, AudioSource::Input(None)),
+                ],
+                ..Default::default()
+            },
+            synthetic_audio: true,
+            adapter_vendor: None,
+            force_cpu: true,
+            output_height: None,
+            start_paused: false,
+            focus_privacy: None,
+            replay_folder: None,
+            memory_limit_bytes: u64::MAX,
+            buffer_notice: None,
+        })
+        .ok()
+    }
+
+    /// Streams, pictures read, and duration in seconds, read the way Studio's tools read a clip.
+    fn inspect(path: &Path) -> (usize, usize, f64) {
+        // SAFETY: a reader on this thread; every output pointer is a valid local.
+        unsafe {
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).unwrap();
+            let streams = (0..)
+                .take_while(|&i| reader.GetNativeMediaType(i, 0).is_ok())
+                .count();
+            let duration = reader
+                .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
+                .ok()
+                .and_then(|v| u64::try_from(&v).ok())
+                .map_or(0.0, |ticks| ticks as f64 / 1e7);
+            let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+            reader
+                .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)
+                .unwrap();
+            reader.SetStreamSelection(video, true).unwrap();
+            // Seekable: jump to 2 s and the next picture is near it.
+            let two_seconds = PROPVARIANT::from(20_000_000i64);
+            reader
+                .SetCurrentPosition(&windows::core::GUID::zeroed(), &two_seconds)
+                .unwrap();
+            let (mut flags, mut time) = (0, 0i64);
+            let mut sample = None;
+            reader
+                .ReadSample(
+                    video,
+                    0,
+                    None,
+                    Some(&mut flags),
+                    Some(&mut time),
+                    Some(&mut sample),
+                )
+                .unwrap();
+            assert!(
+                sample.is_some() && (time - 20_000_000).abs() < 25_000_000,
+                "seek landed at {time}"
+            );
+            reader
+                .SetCurrentPosition(&windows::core::GUID::zeroed(), &PROPVARIANT::from(0i64))
+                .unwrap();
+            let mut pictures = 0;
+            loop {
+                let mut flags = 0;
+                let mut sample = None;
+                reader
+                    .ReadSample(video, 0, None, Some(&mut flags), None, Some(&mut sample))
+                    .unwrap();
+                pictures += usize::from(sample.is_some());
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    break;
+                }
+            }
+            (streams, pictures, duration)
+        }
+    }
+
+    #[test]
+    fn a_four_second_session_is_a_seekable_file_with_every_track() {
+        let _media = MediaFoundation::start().unwrap();
+        let Some(recorder) = start() else { return };
+        let path = std::env::temp_dir().join(format!("naddle-session-{}.mp4", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        recorder.start_session(&path).unwrap();
+        assert!(recorder.start_session(&path).is_err(), "a second session");
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(recorder.session_seconds().is_some());
+        let end = recorder.stop_session().unwrap().wait();
+        assert_eq!(end.error, None);
+        assert!(recorder.session_seconds().is_none());
+        drop(recorder);
+        let (streams, pictures, duration) = inspect(&path);
+        let thumbnail = crate::thumbnail::write_thumbnail(&path);
+        if let Ok(image) = &thumbnail {
+            let _ = std::fs::remove_file(image);
+        }
+        let trimmed = path.with_extension("trim.mp4");
+        let cut = crate::trim::trim_clip(
+            &path,
+            &trimmed,
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&trimmed);
+        assert!(cut.unwrap() <= Duration::from_secs(1));
+        // The picture, the mix, and the two routes.
+        assert!(thumbnail.is_ok(), "thumbnail: {thumbnail:?}");
+        assert_eq!(streams, 4);
+        assert_eq!(pictures as u64, end.frames);
+        assert!((60..=130).contains(&pictures), "{pictures} pictures");
+        assert!((2.0..=4.5).contains(&duration), "{duration} s");
+    }
+
+    #[test]
+    fn a_file_whose_writer_was_killed_still_plays_up_to_its_last_fragment() {
+        let _media = MediaFoundation::start().unwrap();
+        let Some(recorder) = start() else { return };
+        let path = std::env::temp_dir().join(format!("naddle-killed-{}.mp4", std::process::id()));
+        let copy = path.with_extension("copy.mp4");
+        let _ = std::fs::remove_file(&path);
+        recorder.start_session(&path).unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+        // What a power cut would leave: the file as it is while the writer runs.
+        std::fs::copy(&path, &copy).unwrap();
+        let _ = recorder.stop_session().map(|e| e.wait());
+        drop(recorder);
+        let _ = std::fs::remove_file(&path);
+        let (_, pictures, _) = inspect(&copy);
+        let _ = std::fs::remove_file(&copy);
+        assert!(pictures > 30, "only {pictures} pictures survived");
+    }
+
+    #[test]
+    fn a_writer_that_cannot_open_its_file_ends_the_session_with_a_reason() {
+        let _media = MediaFoundation::start().unwrap();
+        let Some(recorder) = start() else { return };
+        let path = std::env::temp_dir()
+            .join(format!("naddle-no-folder-{}", std::process::id()))
+            .join("session.mp4");
+        recorder.start_session(&path).unwrap();
+        let end = recorder.stop_session().unwrap().wait();
+        assert!(end.error.is_some(), "{end:?}");
+        // The replay itself carries on.
+        assert!(recorder.is_alive());
+    }
+}
