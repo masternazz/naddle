@@ -63,7 +63,7 @@ describe("editor", () => {
   it("sends a sharing export with a size, shape and height, and shows the crop", async () => {
     const send = vi.spyOn(api, "exportEdit").mockResolvedValue("x.mp4");
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Fit a size" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Smaller file for sharing" }));
     expect(screen.getByText(/Discord's free limit/)).toBeTruthy();
     expect(screen.getByLabelText("Biggest file (MB)")).toHaveProperty("value", "20");
     fireEvent.click(screen.getByRole("button", { name: "Vertical 9:16" }));
@@ -78,9 +78,47 @@ describe("editor", () => {
 
   it("will not save a sharing export without a valid size", async () => {
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Fit a size" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Smaller file for sharing" }));
     fireEvent.change(screen.getByLabelText("Biggest file (MB)"), { target: { value: "lots" } });
     expect(screen.getByRole("button", { name: "Save as a new clip" })).toHaveProperty("disabled", true);
+  });
+
+  it("treats an empty size as no limit and blocks only invalid text", async () => {
+    const send = vi.spyOn(api, "exportEdit").mockResolvedValue("x.mp4");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Smaller file for sharing" }));
+    fireEvent.change(screen.getByLabelText("Biggest file (MB)"), { target: { value: "" } });
+    expect(screen.getByText(/Leave empty for no limit/)).toBeTruthy();
+    save();
+    await screen.findByRole("button", { name: "Show clip" });
+    expect(send.mock.calls[0][1].output).toEqual({ Share: { height: 1080, shape: "Original", max_megabytes: null } });
+  });
+
+  it("keeps the editor keys working while a button has focus", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Marker at 0:12" }));
+    const split = screen.getByRole("button", { name: "Split" });
+    fireEvent.click(split);
+    split.focus();
+    expect(screen.getAllByRole("slider", { name: /of part/ })).toHaveLength(4);
+    fireEvent.keyDown(split, { key: "Delete" }); // removes the part under the playhead
+    expect(screen.getAllByRole("slider", { name: /of part/ })).toHaveLength(2);
+  });
+
+  it("undoes channel changes too, and a slider drag is one step", async () => {
+    await open();
+    const volume = row("Game").getByRole("slider", { name: /Volume/ });
+    fireEvent.change(volume, { target: { value: "120" } });
+    fireEvent.change(volume, { target: { value: "140" } });
+    fireEvent.pointerUp(volume);
+    fireEvent.click(row("Game").getByRole("button", { name: "Mute" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(row("Game").getByRole("button", { name: "Mute" }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(row("Game").getByRole("slider", { name: /Volume/ })).toHaveProperty("value", "100");
+    expect(screen.getByRole("button", { name: "Undo" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+    expect(row("Game").getByRole("slider", { name: /Volume/ })).toHaveProperty("value", "140");
   });
 
   it("cuts: split at a marker, remove the part under the playhead, undo; ends move with the keyboard", async () => {
@@ -112,7 +150,7 @@ describe("editor", () => {
     click("Marker at 0:12");
     click("Remove part"); // 0:12 to 0:47 goes; the part after it starts at 47, between the keyframes at 46 and 48
     expect(container.querySelectorAll(".early")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("radio", { name: "Fit a size" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Smaller file for sharing" }));
     expect(container.querySelectorAll(".early")).toHaveLength(0);
   });
 

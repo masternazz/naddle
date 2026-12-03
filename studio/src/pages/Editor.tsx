@@ -11,6 +11,7 @@ import {
 import { Timeline, type Row } from "./editor/Timeline";
 
 type Made = { url: string; peaks: Uint8Array } | "failed";
+type Doc = { parts: Part[]; tracks: TrackEdit[] };
 type Kind = "Original" | "Vertical" | "Square";
 
 const asset = (path: string) => api.mediaUrl(path);
@@ -25,8 +26,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
   const [details, setDetails] = useState<ClipDetails | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [markers, setMarkers] = useState<number[]>([]);
-  const [history, setHistory] = useState<History<Part[]>>(() => startHistory([]));
-  const [tracks, setTracks] = useState<TrackEdit[]>([]);
+  const [history, setHistory] = useState<History<Doc>>(() => startHistory({ parts: [], tracks: [] }));
   const [baseline, setBaseline] = useState("");
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -45,10 +45,11 @@ export function Editor({ clip, run, onBack, onDirty }: {
 
   const video = useRef<HTMLVideoElement>(null);
   const preview = useRef<Preview | null>(null);
-  const parts = history.present;
-  const partsRef = useRef(parts);
-  partsRef.current = parts;
-  const dragBase = useRef<Part[] | null>(null);
+  const { parts, tracks } = history.present;
+  const docRef = useRef(history.present);
+  docRef.current = history.present;
+  const dragBase = useRef<Doc | null>(null);
+  const sliderBase = useRef<Doc | null>(null);
   const cancelled = useRef(false);
   const busy = useRef(false);
   const asked = useRef(new Set<string>());
@@ -64,8 +65,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
         const initial = d.tracks.map((x) => ({ volume_percent: x.volume_percent, in_mix: x.in_mix, muted: false, clean_voice: false }));
         const whole = [{ start: 0, end: d.seconds }];
         setDetails(d);
-        setHistory(startHistory(whole));
-        setTracks(initial);
+        setHistory(startHistory({ parts: whole, tracks: initial }));
         setBaseline(JSON.stringify({ parts: whole, tracks: initial }));
       },
       (error) => !gone.current && setProblem(`This clip cannot be opened for editing: ${String(error)}`),
@@ -166,23 +166,23 @@ export function Editor({ clip, run, onBack, onDirty }: {
 
   // --- Cutting ---
   const duration = details?.seconds ?? 0;
-  const edit = (next: Part[]) => setHistory((h) => commit(h, next));
+  const edit = (next: Part[]) => setHistory((h) => commit(h, { ...h.present, parts: next }));
   const here = partIndexAt(parts, t);
   const canSplit = split(parts, t) !== parts;
   const canRemove = parts.length > 1 && here >= 0;
-  const doSplit = () => edit(split(partsRef.current, t));
-  const doRemove = () => canRemove && edit(removePart(partsRef.current, here));
+  const doSplit = () => edit(split(docRef.current.parts, t));
+  const doRemove = () => canRemove && edit(removePart(docRef.current.parts, here));
   const doUndo = () => setHistory(undo);
   const doRedo = () => setHistory(redo);
   const onEdgeKey = (i: number, edge: "start" | "end", to: number) => {
-    const next = setEdge(partsRef.current, i, edge, to, duration);
+    const next = setEdge(docRef.current.parts, i, edge, to, duration);
     edit(next);
     seek(next[i][edge]);
   };
   const onDrag = (i: number, edge: "start" | "end", to: number) => {
-    const next = setEdge(partsRef.current, i, edge, to, duration);
-    partsRef.current = next;
-    setHistory((h) => replace(h, next));
+    const next = setEdge(docRef.current.parts, i, edge, to, duration);
+    docRef.current = { ...docRef.current, parts: next };
+    setHistory((h) => replace(h, { ...h.present, parts: next }));
     seek(next[i][edge]);
   };
 
@@ -196,7 +196,9 @@ export function Editor({ clip, run, onBack, onDirty }: {
       else if (k === "y") (e.preventDefault(), doRedo());
       return;
     }
-    if (/INPUT|SELECT|TEXTAREA|BUTTON/.test(target.tagName) || target.getAttribute("role") === "slider") return;
+    if (/INPUT|SELECT|TEXTAREA/.test(target.tagName) || target.getAttribute("role") === "slider") return;
+    // A focused button keeps Space and Enter for itself; the other keys still reach the editor.
+    if (target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
     if (e.key === " ") (e.preventDefault(), toggle());
     else if (e.key === "s" || e.key === "S") doSplit();
     else if (e.key === "Delete") doRemove();
@@ -212,11 +214,23 @@ export function Editor({ clip, run, onBack, onDirty }: {
   }, []);
 
   // --- Channels ---
-  const setTrack = (i: number, patch: Partial<TrackEdit>) => setTracks((all) => all.map((x, at) => (at === i ? { ...x, ...patch } : x)));
+  const withTrack = (d: Doc, i: number, patch: Partial<TrackEdit>): Doc => ({ ...d, tracks: d.tracks.map((x, at) => (at === i ? { ...x, ...patch } : x)) });
+  const setTrack = (i: number, patch: Partial<TrackEdit>) => setHistory((h) => commit(h, withTrack(h.present, i, patch)));
+  // A slider drag is one undo step, like a handle drag.
+  const slide = (i: number, patch: Partial<TrackEdit>) => {
+    sliderBase.current ??= docRef.current;
+    setHistory((h) => replace(h, withTrack(h.present, i, patch)));
+  };
+  const endSlide = () => {
+    const base = sliderBase.current;
+    sliderBase.current = null;
+    if (base) setHistory((h) => settle(h, base));
+  };
 
   // --- Saving ---
   const shape: Shape = shapeKind === "Original" ? "Original" : shapeKind === "Vertical" ? { Vertical: { center_percent: center } } : { Square: { center_percent: center } };
   const limit = parseMegabytes(megabytes);
+  const limitBad = megabytes.trim() !== "" && limit === null; // empty means no limit
   const output: EditOutput = kind === "copy" ? "Copy" : { Share: { height, shape, max_megabytes: limit } };
   const current = JSON.stringify({ parts, tracks });
   const dirty = details !== null && current !== baseline;
@@ -275,7 +289,8 @@ export function Editor({ clip, run, onBack, onDirty }: {
                   <label className="rvol">
                     Volume
                     <input type="range" min={0} max={200} step={5} value={edit.volume_percent}
-                      onChange={(e) => setTrack(i, { volume_percent: Number(e.target.value) })} />
+                      onChange={(e) => slide(i, { volume_percent: Number(e.target.value) })}
+                      onPointerUp={endSlide} onKeyUp={endSlide} onBlur={endSlide} />
                     <span>{edit.volume_percent}%</span>
                   </label>
                   {details.has_mix && (
@@ -317,6 +332,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
       </header>
 
       <div className="ed-top">
+        <div className="ed-left">
         <div className="stage">
           <div className="frame">
             <video ref={video} src={asset(clip.path) || undefined} muted playsInline onClick={toggle}
@@ -337,6 +353,19 @@ export function Editor({ clip, run, onBack, onDirty }: {
             <span className="clock">{preciseClock(t)} / {preciseClock(duration)}</span>
           </div>
         </div>
+        <div className="toolbar" role="toolbar" aria-label="Cutting">
+          <button onClick={doSplit} disabled={!canSplit}>Split</button>
+          <button onClick={doRemove} disabled={!canRemove}>Remove part</button>
+          <button onClick={doUndo} disabled={history.past.length === 0}>Undo</button>
+          <button onClick={doRedo} disabled={history.future.length === 0}>Redo</button>
+          <span className="spacer" />
+          <button onClick={() => setZoom((z) => Math.max(0, z - 1))} disabled={zoom === 0}>Zoom out</button>
+          <button onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))} disabled={zoom === ZOOMS.length - 1}>Zoom in</button>
+          <button onClick={() => setZoom(0)} disabled={zoom === 0}>Fit</button>
+        </div>
+        <p className="note ed-hint">Space plays, S splits, Delete removes the part under the playhead, Ctrl+Z undoes. Drag the ends of a part, or focus one and use the arrow keys (Shift for 1 s). A part is at least {MIN_PART} s.</p>
+  
+        </div>
 
         <fieldset className="saveas">
           <legend>Save as</legend>
@@ -350,19 +379,28 @@ export function Editor({ clip, run, onBack, onDirty }: {
           </p>
           <label className="check">
             <input type="radio" name="kind" checked={kind === "share"} onChange={() => setKind("share")} />
-            Fit a size
+            Smaller file for sharing
           </label>
           {kind === "share" && (
             <div className="share">
-              <label>
-                Biggest file (MB)
-                <input inputMode="numeric" value={megabytes} onChange={(e) => setMegabytes(e.target.value)} aria-invalid={limit === null} />
-              </label>
-              <p className="note">20 MB is Discord's free limit. The picture is cut exactly where you chose.</p>
+              <div className="pair">
+                <label>
+                  Biggest file (MB)
+                  <input inputMode="numeric" value={megabytes} onChange={(e) => setMegabytes(e.target.value)} aria-invalid={limitBad} />
+                </label>
+                <label>
+                  Height
+                  <select value={height} onChange={(e) => setHeight(Number(e.target.value))}>
+                    {[1080, 720, 480].map((h) => <option key={h} value={h}>{h}p</option>)}
+                  </select>
+                </label>
+              </div>
+              <p className="note">20 MB is Discord's free limit. Leave empty for no limit. The picture is cut exactly where you chose.</p>
               <div role="group" aria-label="Shape" className="shapes">
                 {(["Original", "Vertical", "Square"] as const).map((name) => (
-                  <button key={name} aria-pressed={shapeKind === name} onClick={() => setShapeKind(name)}>
-                    {name === "Original" ? "Original" : name === "Vertical" ? "Vertical 9:16" : "Square"}
+                  <button key={name} aria-pressed={shapeKind === name} aria-label={name === "Vertical" ? "Vertical 9:16" : name}
+                    onClick={() => setShapeKind(name)}>
+                    {name === "Vertical" ? "9:16" : name}
                   </button>
                 ))}
               </div>
@@ -372,15 +410,9 @@ export function Editor({ clip, run, onBack, onDirty }: {
                   <input type="range" min={0} max={100} value={center} onChange={(e) => setCenter(Number(e.target.value))} />
                 </label>
               )}
-              <label>
-                Height
-                <select value={height} onChange={(e) => setHeight(Number(e.target.value))}>
-                  {[1080, 720, 480].map((h) => <option key={h} value={h}>{h}p</option>)}
-                </select>
-              </label>
             </div>
           )}
-          {kind === "share" && limit === null && <p className="taken" role="alert">Type a whole number of MB, 1 or more.</p>}
+          {kind === "share" && limitBad && <p className="taken" role="alert">Type a whole number of MB, 1 or more, or leave it empty.</p>}
           {saving ? (
             <div className="saving">
               <progress max={1} value={progress ?? 0} aria-label="Saving" />
@@ -388,7 +420,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
               <button onClick={cancel}>Cancel</button>
             </div>
           ) : (
-            <button className="primary" disabled={kind === "share" && limit === null} onClick={save}>Save as a new clip</button>
+            <button className="primary" disabled={kind === "share" && limitBad} onClick={save}>Save as a new clip</button>
           )}
           <p className="note">The original is never changed.</p>
           {saveError && <p className="taken" role="alert">{saveError}</p>}
@@ -405,21 +437,9 @@ export function Editor({ clip, run, onBack, onDirty }: {
         </fieldset>
       </div>
 
-      <div className="toolbar" role="toolbar" aria-label="Cutting">
-        <button onClick={doSplit} disabled={!canSplit}>Split</button>
-        <button onClick={doRemove} disabled={!canRemove}>Remove part</button>
-        <button onClick={doUndo} disabled={history.past.length === 0}>Undo</button>
-        <button onClick={doRedo} disabled={history.future.length === 0}>Redo</button>
-        <span className="spacer" />
-        <button onClick={() => setZoom((z) => Math.max(0, z - 1))} disabled={zoom === 0}>Zoom out</button>
-        <button onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))} disabled={zoom === ZOOMS.length - 1}>Zoom in</button>
-        <button onClick={() => setZoom(0)} disabled={zoom === 0}>Fit</button>
-      </div>
-      <p className="note">Space plays, S splits, Delete removes the part under the playhead, Ctrl+Z undoes. Drag the ends of a part, or focus one and use the arrow keys (Shift for 1 s). A part is at least {MIN_PART} s.</p>
-
       <Timeline duration={duration} parts={parts} markers={markers} copyLines={lines} playhead={t} following={playing} zoom={ZOOMS[zoom]}
         rows={rows} onSeek={seek} onEdgeKey={onEdgeKey}
-        onDragStart={() => (dragBase.current = partsRef.current)}
+        onDragStart={() => (dragBase.current = docRef.current)}
         onDrag={onDrag}
         onDragEnd={() => {
           const base = dragBase.current;

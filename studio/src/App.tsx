@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./lib/host";
 import type { Clip, Snapshot } from "./lib/contracts";
 import { PHASES } from "./lib/format";
@@ -20,7 +20,8 @@ export function App() {
   const [clips, setClips] = useState<Clip[]>([]);
   // The clip being edited takes over the main area. `ask` holds where the user wanted to go while edits are unsaved.
   const [editing, setEditing] = useState<Clip | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const dirty = useRef(false); // a ref: the click handler must see the value the editor reported a moment ago
+  const setDirty = useCallback((d: boolean) => void (dirty.current = d), []);
   const [ask, setAsk] = useState<(() => void) | null>(null);
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
 
@@ -76,7 +77,7 @@ export function App() {
 
   /** Leaving the editor with unsaved edits asks first. */
   const leave = (go: () => void) => {
-    if (editing && dirty) setAsk(() => go);
+    if (editing && dirty.current) setAsk(() => go);
     else go();
   };
   const closeEditor = () => {
