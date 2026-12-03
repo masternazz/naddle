@@ -677,13 +677,13 @@ impl HostLifecycle {
         let notice = || {
             self.notice
                 .clone()
+                .or_else(|| self.capture.audio_notice())
                 .or_else(|| {
                     self.storage_note
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .clone()
                 })
-                .or_else(|| self.capture.audio_notice())
         };
         let (phase, detail) = match &self.state {
             State::Stopped => (RecorderPhase::Idle, self.notice.clone()),
