@@ -78,7 +78,7 @@ export function Timeline({ duration, parts, markers, copyLines, playhead, follow
   const current = partIndexAt(parts, playhead);
 
   return (
-    <div className="tl" ref={scroller} onScroll={(e) => setLeft(e.currentTarget.scrollLeft)}>
+    <div className="tl" ref={scroller} style={{ overflowX: zoom === 1 ? "hidden" : "auto" }} onScroll={(e) => setLeft(e.currentTarget.scrollLeft)}>
       <div className="tl-in" ref={inner} style={{ width: content }}>
         <div className="ruler" onPointerDown={seekFrom}>
           {ticks.map((t) => (

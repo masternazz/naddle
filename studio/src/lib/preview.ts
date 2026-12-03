@@ -1,6 +1,7 @@
 // Live preview of an edit: the video is muted and every sound track plays from its own audio element
-// through a Web Audio gain. The video is the clock; a track further than DRIFT from it is pulled back,
-// and removed parts are skipped on every animation frame while playing.
+// through a Web Audio gain. The video is the clock. A track that is a little off plays slightly faster or
+// slower until it fits: a jump would be heard, and on a slow PC each jump costs the time it wins, so jumping
+// alone never catches up. Removed parts are skipped on every animation frame while playing.
 import { nextKept, type Part } from "./timeline";
 
 export interface PreviewTrack {
@@ -14,9 +15,26 @@ export interface PreviewTrack {
 }
 
 const DRIFT = 0.04;
+/** Further off than this only a jump helps, at most one a second. */
+const JUMP = 0.4;
+
+/**
+ * What to do with a track that is `behind` seconds behind the video and plays at `rate`: jump, or the rate to
+ * play at. `fresh` is right after Play or a cut, when tracks start at slightly different moments: one jump there
+ * is not noticed.
+ */
+export function follow(behind: number, rate: number, fresh = false): "jump" | number {
+  const off = Math.abs(behind);
+  if (off > (fresh ? DRIFT : JUMP)) return "jump";
+  // Once it is being corrected it goes on until it really fits, so the rate does not flicker.
+  if (off < 0.01 || (rate === 1 && off <= DRIFT)) return 1;
+  return 1 + Math.max(-0.05, Math.min(0.05, behind / 2));
+}
 
 interface Voice {
   el: HTMLAudioElement;
+  /** When it last jumped, so a slow PC is not asked to jump again before it could. 0: not since Play or a cut. */
+  jumped: number;
   url: string;
   gain: GainNode | null;
 }
@@ -57,7 +75,8 @@ export class Preview {
         const el = new Audio();
         el.crossOrigin = "anonymous"; // before src, or Web Audio would play silence
         el.preload = "auto";
-        voice = { el, url: "", gain: null };
+        el.preservesPitch = false; // a few percent for a moment is not heard; time stretching is
+        voice = { el, jumped: 0, url: "", gain: null };
         this.voices.set(t.id, voice);
       }
       if (voice.url !== t.url) {
@@ -89,7 +108,9 @@ export class Preview {
     this.video.currentTime = start;
     this.playing = true;
     this.video.play()?.catch(() => this.stop());
-    for (const { el } of this.voices.values()) {
+    for (const voice of this.voices.values()) {
+      const { el } = voice;
+      voice.jumped = 0;
       this.align(el);
       el.play()?.catch(() => undefined);
     }
@@ -130,9 +151,23 @@ export class Preview {
       this.onEnd();
       return;
     }
-    if (keep !== now) this.video.currentTime = keep;
-    for (const { el } of this.voices.values()) {
-      if (Math.abs(el.currentTime - this.video.currentTime) > DRIFT) this.align(el);
+    if (keep !== now) {
+      this.video.currentTime = keep;
+      for (const voice of this.voices.values()) {
+        this.align(voice.el);
+        voice.jumped = 0;
+      }
+    }
+    const clock = performance.now();
+    for (const voice of this.voices.values()) {
+      const { el } = voice;
+      if (el.seeking || this.video.seeking || el.readyState < 3) continue;
+      const next = follow(this.video.currentTime - el.currentTime, el.playbackRate, voice.jumped === 0);
+      if (next !== "jump") el.playbackRate = next;
+      else if (clock - voice.jumped > 1000) {
+        voice.jumped = clock;
+        this.align(el);
+      }
     }
     this.onTime(this.video.currentTime);
     this.frame = requestAnimationFrame(this.tick);

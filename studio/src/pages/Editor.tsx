@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip, ClipDetails, EditOutput, Shape, TrackEdit } from "../lib/contracts";
@@ -334,7 +334,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
       <div className="ed-top">
         <div className="ed-left">
         <div className="stage">
-          <div className="frame">
+          <div className="frame" style={{ "--aspect": aspect } as CSSProperties}>
             <video ref={video} src={asset(clip.path) || undefined} muted playsInline onClick={toggle}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
