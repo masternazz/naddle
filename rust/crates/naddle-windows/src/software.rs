@@ -240,6 +240,17 @@ impl SoftwareEncoder {
         output.append(&mut self.output);
     }
 
+    /// Takes the frames the encoder still holds. It takes no more pictures afterwards.
+    pub fn finish(&mut self) -> Result<(), CapabilityError> {
+        // SAFETY: a plain message to the transform that owns this state.
+        unsafe {
+            self.transform
+                .ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)?
+        };
+        while self.collect()? {}
+        Ok(())
+    }
+
     pub fn format(&self) -> Result<VideoFormat, CapabilityError> {
         sequence_header(&self.transform, &self.format)
     }

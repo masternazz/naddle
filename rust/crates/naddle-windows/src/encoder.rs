@@ -288,6 +288,41 @@ impl HardwareEncoder {
         }
     }
 
+    /// Asks the encoder for the frames it still holds and waits for them (a few seconds at
+    /// most). The encoder takes no more pictures afterwards.
+    pub fn finish(&mut self, output: &mut Vec<EncodedFrame>) -> Result<(), CapabilityError> {
+        // SAFETY: a plain message to the transform that owns this state.
+        unsafe {
+            self.transform
+                .ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)?
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            // SAFETY: reading the transform's own event queue.
+            let event = match unsafe { self.events.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
+                Ok(event) => event,
+                Err(error) if error.code() == MF_E_NO_EVENTS_AVAILABLE => {
+                    if std::time::Instant::now() > until {
+                        return Err(CapabilityError("the encoder did not finish".into()));
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            // SAFETY: a live event.
+            let kind = unsafe {
+                event.GetStatus()?.ok()?;
+                event.GetType()?
+            };
+            if kind == METransformHaveOutput.0 as u32 {
+                self.collect(output)?;
+            } else if kind == METransformDrainComplete.0 as u32 {
+                return Ok(());
+            }
+        }
+    }
+
     fn collect(&mut self, output: &mut Vec<EncodedFrame>) -> Result<(), CapabilityError> {
         let mut buffers = [MFT_OUTPUT_DATA_BUFFER::default()];
         let mut status = 0;

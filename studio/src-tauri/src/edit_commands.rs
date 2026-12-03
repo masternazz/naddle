@@ -3,7 +3,7 @@
 
 use crate::commands::{Outcome, checked, text};
 use naddle_core::{
-    ClipInfo, ClipTrack, EditRequest, edited_tracks, marker_path, move_markers, read_info,
+    ClipInfo, ClipTrack, EditOutput, EditRequest, edited_tracks, marker_path, move_markers, read_info,
     thumbnail_path, unused_path, write_info,
 };
 use naddle_ipc::data_dir;
@@ -119,7 +119,7 @@ impl Drop for Exporting {
     }
 }
 
-/// Makes `<name> edited.mp4` beside the clip and gives its path. The original is not touched.
+/// Makes `<name> edited.mp4` (or `<name> shared.mp4`) beside the clip and gives its path. The original is not touched.
 #[tauri::command]
 pub async fn export_edit(
     path: PathBuf,
@@ -134,12 +134,17 @@ pub async fn export_edit(
     tauri::async_runtime::spawn_blocking(move || {
         let job = Job::start();
         let info = read_info(&clip);
-        let (_, tracks) = naddle_windows::sound_layout(&clip).map_err(text)?;
+        let (has_mix, tracks) = naddle_windows::sound_layout(&clip).map_err(text)?;
         let folder = clip.parent().ok_or("the clip has no folder")?;
         let stem = clip.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let shared = matches!(request.output, EditOutput::Share { .. });
         let target = unused_path(
             folder,
-            &format!("{} edited", stem.unwrap_or_default()),
+            &format!(
+                "{} {}",
+                stem.unwrap_or_default(),
+                if shared { "shared" } else { "edited" }
+            ),
             "mp4",
         );
         let last = Cell::new(None::<Instant>);
@@ -160,7 +165,12 @@ pub async fn export_edit(
         }
         let new = ClipInfo {
             markers: move_markers(&info.markers, &kept),
-            tracks: edited_tracks(&request, &tracks),
+            // A shared clip has one mixed track that is not a channel, so it lists none.
+            tracks: if shared {
+                Vec::new()
+            } else {
+                edited_tracks(&request, &tracks, has_mix)
+            },
         };
         // Like a save, a failure to write the info does not fail the export.
         let _ = write_info(&target, &new);

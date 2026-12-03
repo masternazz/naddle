@@ -147,19 +147,25 @@ pub fn track_layout(sound_tracks: usize, names: &[ClipTrack]) -> (bool, Vec<Clip
     (has_mix, tracks)
 }
 
-/// True when the request leaves every channel's sound as it is in the file.
-pub fn keeps_sound(request: &EditRequest, tracks: &[ClipTrack]) -> bool {
+/// True when the request leaves every channel's sound as it is in the file. Without a mix
+/// (one channel) the volume applies to the track itself, which is stored at 100, and `in_mix`
+/// means nothing.
+pub fn keeps_sound(request: &EditRequest, tracks: &[ClipTrack], has_mix: bool) -> bool {
     request.tracks.len() == tracks.len()
         && request.tracks.iter().zip(tracks).all(|(edit, track)| {
             !edit.muted
                 && !edit.clean_voice
-                && edit.in_mix == track.in_mix
-                && edit.volume_percent == track.volume_percent
+                && if has_mix {
+                    edit.in_mix == track.in_mix && edit.volume_percent == track.volume_percent
+                } else {
+                    edit.volume_percent == 100
+                }
         })
 }
 
-/// The channels of the new clip: the ones not muted, with the volume and in-mix they were mixed at.
-pub fn edited_tracks(request: &EditRequest, tracks: &[ClipTrack]) -> Vec<ClipTrack> {
+/// The channels of the new clip: the ones not muted, with the volume and in-mix they were mixed
+/// at. Without a mix the volume is already in the track, so it is written as 100.
+pub fn edited_tracks(request: &EditRequest, tracks: &[ClipTrack], has_mix: bool) -> Vec<ClipTrack> {
     request
         .tracks
         .iter()
@@ -168,7 +174,7 @@ pub fn edited_tracks(request: &EditRequest, tracks: &[ClipTrack]) -> Vec<ClipTra
         .map(|(edit, track)| ClipTrack {
             name: track.name.clone(),
             in_mix: edit.in_mix,
-            volume_percent: edit.volume_percent,
+            volume_percent: if has_mix { edit.volume_percent } else { 100 },
         })
         .collect()
 }
@@ -320,12 +326,12 @@ mod tests {
                 .collect(),
             output: EditOutput::Copy,
         };
-        assert!(keeps_sound(&asked, &old));
+        assert!(keeps_sound(&asked, &old, true));
         asked.tracks[1].muted = true;
         asked.tracks[2].volume_percent = 80;
         asked.tracks[2].in_mix = true;
-        assert!(!keeps_sound(&asked, &old));
-        let new = edited_tracks(&asked, &old);
+        assert!(!keeps_sound(&asked, &old, true));
+        let new = edited_tracks(&asked, &old, true);
         assert_eq!(
             new.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
             ["Game", "Mic"]
@@ -336,7 +342,28 @@ mod tests {
         asked.tracks[2].in_mix = false;
         asked.tracks[1].muted = false;
         asked.tracks[0].clean_voice = true;
-        assert!(!keeps_sound(&asked, &old));
+        assert!(!keeps_sound(&asked, &old, true));
+    }
+
+    #[test]
+    fn without_a_mix_the_volume_is_in_the_track_and_written_as_100() {
+        let old = named(&["Game"]);
+        let mut asked = EditRequest {
+            keep: vec![range(0.0, 1.0)],
+            tracks: vec![TrackEdit {
+                volume_percent: 100,
+                in_mix: false,
+                muted: false,
+                clean_voice: false,
+            }],
+            output: EditOutput::Copy,
+        };
+        // in_mix means nothing; the stored 150 is not a change to the track.
+        assert!(keeps_sound(&asked, &old, false));
+        asked.tracks[0].volume_percent = 150;
+        assert!(!keeps_sound(&asked, &old, false));
+        assert_eq!(edited_tracks(&asked, &old, false)[0].volume_percent, 100);
+        assert_eq!(edited_tracks(&asked, &old, true)[0].volume_percent, 150);
     }
 
     #[test]
