@@ -87,8 +87,24 @@ private bytes divided by 1,000,000.
 | without audio | 442 / 0 | 24.7 |
 
 Read them with care:
-- The generated picture compresses so well that the disk runs hardly left memory. **The memory the disk
-  buffer saves on a long replay of a real game is not measured.**
 - Weak graphics hold 1080p60 in every format, HDR included. Native 2160p60 HEVC is too much for the P400 and
   the AMD integrated graphics; H.264 at 2160p60 is fine on the P400 and not on the AMD.
-- Not measured: the frame rate a real game loses, and GPU load.
+- Generated pictures compress too well to show what the disk buffer saves; the next section does.
+
+## A real game (2026-12-03)
+
+Half-Life 2 at 3840x2160 on the RTX 3090 with Windows HDR on (so the tone mapping runs), recording 4K60 H.264 at
+30 Mbps. The frame rate is the game's own `timedemo` of the same 1903 frames, with and without Naddle in turn.
+
+| Setting | Without Naddle | With Naddle | Cost |
+|---|---|---|---|
+| default quality (8 and 6 runs) | 442.0 fps | 438.3 fps | 0.8% |
+| 8x antialiasing, 16x filtering, GPU at 74-99% (12 and 20 runs) | 422.4 fps | 412.3 fps | 2.4% |
+
+| Replay | Private memory |
+|---|---|
+| 60 s in memory | 323 MB at the start, level at 543 MB once full |
+| 600 s setting, on disk, five minutes | 313 to 322 MB |
+
+Processor: 5 to 8% of one core, and about 10% while also writing a session with HEVC. Saving 191 s (729 MB) from
+disk took 1.6 s and peaked at 345 MB. Not measured: other games, and weak PCs with a game running.

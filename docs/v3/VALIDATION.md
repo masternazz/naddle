@@ -21,6 +21,9 @@ GPU), AI box (Quadro P400; it also has an RTX 5000 and a GTX 970 that were not r
 | Recorder killed while recording: playable file recovered with a thumbnail, no buffer files left | VM |
 | Markers saved beside clips and recordings | VM |
 | Install over a V2 autostart entry, reinstall while running, Studio opens, uninstall | VM |
+| Half-Life 2 at 4K60 on the owner's HDR screen, borderless and exclusive full screen, H.264 and HEVC: every frame present, no gap over 16.7 ms; save, marker and recording by key presses sent by script; saving after three minutes from disk | desktop, played by script |
+| HDR to SDR: a recorded frame against the game's own screenshot is within about 1 level of 255, and 252 becomes 248 at the highlight roll-off | desktop, LG 4K HDR screen |
+| Game sound on its own track | desktop, real devices |
 | Clips, recordings, recovered and trimmed files play and seek with the right length | Chromium |
 
 ## Passed with the engine before it (2026-11-26), not repeated
@@ -30,12 +33,14 @@ recording; V2 settings import and undo. All on the desktop.
 
 ## Not run
 
-- **Any real game with this engine**, and the frame rate a game loses.
-- **Capture of a real HDR screen**, switching HDR while recording, HDR of a single window.
-- Real sound devices, Discord on its own track, a device unplugged while recording.
-- The save sound, and pasting a copied clip into Discord.
+- Switching HDR while recording; a game that itself outputs HDR (Half-Life 2 is SDR on an HDR desktop).
+- Games other than Half-Life 2 with this engine.
+- A voice call on its own track: Discord's sound can be opened, but nobody was talking. The microphone track held
+  only faint noise (peak -56 dB), so a spoken voice is not checked.
+- A device unplugged while recording.
+- The save sound by ear, and pasting a copied clip into Discord.
 - The recommended-settings button judged on real PCs.
-- A long replay on disk, a slow or full disk, low disk space, a long recording, the 2-hour soak.
+- A slow or full disk, low disk space, a long recording, the 2-hour soak.
 - Sleep and resume, a crash during a save, replugging a display, an Explorer restart, exclusive full screen.
 - HEVC on cards other than the RTX 3090, the P400 and the AMD integrated graphics.
 - RTX 5000 and GTX 970: `bench --nvidia` takes the first NVIDIA card, and Smart App Control blocked the
