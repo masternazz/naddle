@@ -2,7 +2,7 @@
 //! else the PC plays is included.
 
 use crate::CapabilityError;
-use crate::audio::{AudioChunk, Open, Packet, Stamper, drain, drain_with, format, notice_key};
+use crate::audio::{Open, Packet, Stamper, drain, drain_with, format, notice_key};
 use crate::wait::Wake;
 use naddle_core::{ChannelId, ProcessEntry, stamp_is_sane, voice_root};
 use std::mem::ManuallyDrop;
@@ -179,7 +179,7 @@ pub(crate) fn run(
     channel: ChannelId,
     name: &str,
     target: Target,
-    sink: &Sender<AudioChunk>,
+    sink: &mut crate::voice_stage::Sink,
     notices: &crate::audio::Notices,
     stopping: &AtomicBool,
 ) {

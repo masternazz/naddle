@@ -4,7 +4,7 @@ use crate::CapabilityError;
 use crate::aac::AudioPipeline;
 use crate::audio::{AudioChunk, Notices};
 use crate::audio_streams::Streams;
-use crate::encoder::{EncodedFrame, HardwareEncoder, VideoFormat};
+use crate::encoder::{EncodedFrame, HardwareEncoder, Tuning, VideoFormat};
 use crate::foreground::is_foreground;
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::{BLOCK_BYTES, SAMPLE_RATE, write_mp4};
@@ -12,12 +12,13 @@ use crate::screen::{ScreenSource, SourceHandle};
 use crate::session::{Session, SessionEnding, Shared};
 use crate::software::SoftwareEncoder;
 use crate::video::{Converter, adapter_name, create_device_on, create_texture, gpus, output_size};
+use crate::voice_stage::LiveVoice;
 use crate::wait::{Timer, Wake};
 use naddle_core::{AudioPacket, DiskStore, Payload};
 use naddle_core::{
     AudioPlan, ChannelId, ChannelMix, ChannelSet, ChannelStatus, ClipJob, ClipTrack, FocusPrivacy,
-    PlannedChannel, PrivacyTimeline, ReplayBuffer, ReplayClock, Track, VideoCodec, VideoFrame,
-    faded_level, level_of_peak,
+    PlannedChannel, PrivacyTimeline, RateControl, ReplayBuffer, ReplayClock, Track, VideoCodec,
+    VideoFrame, VoiceSettings, faded_level, level_of_peak,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -42,6 +43,13 @@ pub struct RecorderOptions {
     pub retention: Duration,
     /// Where each track's sound comes from.
     pub audio: AudioPlan,
+    /// Clean-up for the channels marked as the microphone. It can change while recording.
+    pub voice: VoiceSettings,
+    /// Draw the mouse pointer into the picture. It can change while recording.
+    pub show_cursor: bool,
+    pub rate_control: RateControl,
+    /// Seconds between keyframes: 1, 2 or 4.
+    pub keyframe_seconds: u32,
     /// Generate a tone for each channel instead of opening a device. For `naddle-doctor bench`.
     pub synthetic_audio: bool,
     /// Record on this maker's graphics card (a PCI vendor number) instead of the default one.
@@ -138,6 +146,7 @@ struct Frozen {
 enum Command {
     Pause(bool),
     Channels(Vec<ChannelMix>),
+    Cursor(bool),
     Marker,
     Privacy(FocusPrivacy),
     Save(Duration, Sender<Result<Frozen, String>>),
@@ -277,7 +286,7 @@ impl Pipeline {
         let processor = codec.is_none();
         let codec = codec.unwrap_or(VideoCodec::H264);
         let (device, context) = create_device_on(adapter)?;
-        let screen = ScreenSource::start(&device, options.source)?;
+        let screen = ScreenSource::start(&device, options.source, options.show_cursor)?;
         let size = output_size((screen.width, screen.height), options.output_height);
         // The processor encoder cannot keep up with big pictures at high rates, least of all when
         // the processor also does the graphics card's work (no adapter: no graphics driver).
@@ -308,6 +317,10 @@ impl Pipeline {
                 frames_per_second,
                 bits_per_second: options.bits_per_second,
                 codec,
+                tuning: Tuning {
+                    rate_control: options.rate_control,
+                    keyframe_seconds: options.keyframe_seconds,
+                },
                 sequence_header: Vec::new(),
             },
             processor,
@@ -387,6 +400,7 @@ pub struct Recorder {
     counters: Arc<Counters>,
     failure: Arc<Mutex<Option<String>>>,
     channels: Arc<Vec<ChannelLive>>,
+    voice: LiveVoice,
     pub started: Started,
 }
 
@@ -427,6 +441,8 @@ impl Recorder {
                 .collect::<Vec<_>>(),
         );
         let shown = channels.clone();
+        let voice = Arc::new(Mutex::new(options.voice));
+        let cleaning = voice.clone();
         let masked = Arc::new(AtomicBool::new(false));
         let masking = masked.clone();
         let buffered = Arc::new(AtomicU32::new(0));
@@ -442,7 +458,7 @@ impl Recorder {
                 &running,
                 &masking,
                 &filling,
-                (&counting, &shown),
+                (&counting, &shown, &cleaning),
             ) {
                 // Before readiness this answers `start`; afterwards nobody is listening.
                 let _ = ready.send(Err(CapabilityError(error.0.clone())));
@@ -462,6 +478,7 @@ impl Recorder {
             counters,
             failure,
             channels,
+            voice,
             started,
         })
     }
@@ -500,6 +517,17 @@ impl Recorder {
         let _ = self.commands.send(Command::Channels(
             channels.iter().map(PlannedChannel::mix).collect(),
         ));
+    }
+
+    /// Changes the microphone clean-up of the running channels. The device stays open, and the
+    /// sound stays in line with the picture whether or not suppression adds its delay.
+    pub fn set_voice(&self, voice: &VoiceSettings) {
+        *self.voice.lock().unwrap_or_else(|p| p.into_inner()) = *voice;
+    }
+
+    /// Shows or hides the mouse pointer in the picture, from the next frame.
+    pub fn set_cursor(&self, show: bool) {
+        let _ = self.commands.send(Command::Cursor(show));
     }
 
     /// Sound that is missing or from another device than chosen, in words; `None` when all is
@@ -667,7 +695,7 @@ fn run(
     alive: &AtomicBool,
     masked: &AtomicBool,
     buffered: &AtomicU32,
-    (counters, shown): (&Counters, &Arc<Vec<ChannelLive>>),
+    (counters, shown, voice): (&Counters, &Arc<Vec<ChannelLive>>, &LiveVoice),
 ) -> Result<(), CapabilityError> {
     let _media = MediaFoundation::start()?;
     let Pipeline {
@@ -704,6 +732,7 @@ fn run(
         sink,
         notices.clone(),
         options.synthetic_audio,
+        voice.clone(),
     );
     for channel in options.audio.channels.iter().filter(|c| c.record) {
         streams.want(usize::from(channel.id.0), true);
@@ -835,6 +864,7 @@ fn run(
                     }
                 }
                 Ok(Command::Pause(pause)) => paused = pause,
+                Ok(Command::Cursor(show)) => screen.set_cursor(show),
                 Ok(Command::Channels(new)) => {
                     for (index, (old, new)) in mixes.iter().zip(&new).enumerate() {
                         if old.on != new.on {

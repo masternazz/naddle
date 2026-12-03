@@ -3,6 +3,7 @@
 mod aac;
 pub mod audio;
 mod audio_streams;
+mod autostart;
 mod capability;
 pub mod capture;
 mod clipboard;
@@ -14,9 +15,11 @@ mod hdr;
 mod hotkeys;
 pub mod media_foundation;
 mod mp4;
+mod noise;
 mod nv12;
 mod process_audio;
 mod recorder;
+mod recycle;
 mod screen;
 mod session;
 mod software;
@@ -31,17 +34,21 @@ mod tray;
 mod trim;
 mod usage;
 mod video;
+mod voice_stage;
 mod wait;
 pub mod wasapi;
 
+pub use autostart::{set_starts_with_windows, starts_with_windows};
 pub use capability::CapabilityError;
 pub use clipboard::copy_files;
 pub use foreground::{foreground, window_owner};
 pub use free_space::free_bytes;
+pub use noise::measure_noise;
 pub use process_audio::{
     ProbeReport, probe as probe_process_audio, supported as process_audio_supported,
 };
 pub use recorder::{Clip, Recorder, RecorderOptions, Started, Stats};
+pub use recycle::recycle;
 pub use screen::SourceHandle;
 pub use session::{SessionEnd, SessionEnding};
 pub use sound::play_save_sound;

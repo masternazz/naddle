@@ -85,7 +85,7 @@ pub fn marker_path(clip: &Path) -> Option<PathBuf> {
 }
 
 /// The files kept beside a clip that move with it.
-fn companion_paths(clip: &Path) -> Vec<PathBuf> {
+pub(crate) fn companion_paths(clip: &Path) -> Vec<PathBuf> {
     [thumbnail_path(clip), marker_path(clip)]
         .into_iter()
         .flatten()

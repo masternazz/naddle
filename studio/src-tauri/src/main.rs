@@ -34,6 +34,10 @@ fn main() {
             commands::thumbnail,
             commands::copy_clip,
             commands::clip_markers,
+            commands::channel_levels,
+            commands::measure_noise,
+            commands::get_autostart,
+            commands::set_autostart,
         ])
         .run(tauri::generate_context!())
         .expect("Naddle Studio could not start");

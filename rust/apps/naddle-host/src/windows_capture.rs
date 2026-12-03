@@ -3,7 +3,8 @@
 use crate::{CapturePort, CaptureStart, ClipWriter, SessionWait};
 use naddle_core::{
     BufferKind, BufferStorage, CaptureMode, ChannelStatus, ClipInfo, EncoderChoice, FocusPrivacy,
-    GameWindow, RecorderSettings, estimated_bytes, parse_window_value, plan_audio, plan_buffer,
+    GameWindow, RecorderSettings, VoiceSettings, estimated_bytes, parse_window_value, plan_audio,
+    plan_buffer,
 };
 use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture, free_bytes, system_facts};
 use std::path::{Path, PathBuf};
@@ -116,6 +117,10 @@ impl CapturePort for WindowsCapture {
             adapter_vendor: None,
             output_height: settings.output_height,
             synthetic_audio: false,
+            voice: settings.voice,
+            show_cursor: settings.show_cursor,
+            rate_control: settings.rate_control,
+            keyframe_seconds: settings.keyframe_seconds,
             start_paused: plan.paused,
             replay_folder: self.replay_folder.clone().filter(|_| on_disk),
             memory_limit_bytes: plan_for_buffer.memory_limit_bytes,
@@ -179,6 +184,18 @@ impl CapturePort for WindowsCapture {
                 naddle_windows::process_audio_supported(),
             );
             recorder.set_channels(&plan.channels);
+        }
+    }
+
+    fn set_voice(&mut self, voice: &VoiceSettings) {
+        if let Some(recorder) = &self.recorder {
+            recorder.set_voice(voice);
+        }
+    }
+
+    fn set_cursor(&mut self, show: bool) {
+        if let Some(recorder) = &self.recorder {
+            recorder.set_cursor(show);
         }
     }
 

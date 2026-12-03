@@ -174,6 +174,7 @@ mod tests {
             frames_per_second: 30,
             bits_per_second: 4_000_000,
             codec: naddle_core::VideoCodec::H264,
+            tuning: Default::default(),
             sequence_header: Vec::new(),
         };
         let mut encoder = SoftwareEncoder::new(&device, &context, (320, 240), format).ok()?;

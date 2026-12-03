@@ -1,9 +1,9 @@
 //! Everything the page can ask for. It has no other access to the computer.
 
 use naddle_core::{
-    ClipFile, ClipInfo, Favorites, LocalStore, QualityPreset, StoreError, V3Config, clip_inside,
-    clip_key, import_v2, marker_path, markers_after_trim, read_info, recommend, restore, scan,
-    thumbnail_is_current, thumbnail_path, trash, unused_path, write_info,
+    ChannelStatus, ClipFile, ClipInfo, Favorites, LocalStore, QualityPreset, StoreError, V3Config,
+    VoiceSettings, clip_inside, clip_key, import_v2, marker_path, markers_after_trim, read_info,
+    recommend, restore, scan, thumbnail_is_current, thumbnail_path, trash, unused_path, write_info,
 };
 use naddle_ipc::{
     ClientError, HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token,
@@ -436,4 +436,40 @@ pub async fn trim_clip(path: PathBuf, start: f64, end: f64) -> Outcome<PathBuf> 
     // Like a save, a failure to write the info does not fail the trim.
     let _ = write_info(&target, &kept);
     Ok(target)
+}
+
+/// The channel meters, polled often. It only asks the Host for its status: no settings are read
+/// or written, and a Host that is not running (or slow) gives an empty list.
+#[tauri::command]
+pub async fn channel_levels() -> Outcome<Vec<ChannelStatus>> {
+    let status = ask(HostCommand::GetStatus, Duration::from_millis(300))
+        .await
+        .ok()
+        .and_then(|reply| reply.status);
+    Ok(status.map(|status| status.channels).unwrap_or_default())
+}
+
+/// Listens to the microphone for 3 seconds and gives the level (dB) the gate should open at.
+/// The sound stays in memory and is dropped.
+#[tauri::command]
+pub async fn measure_noise(device: Option<String>, voice: VoiceSettings) -> Result<i8, String> {
+    voice.validate()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        naddle_windows::measure_noise(device.as_deref(), &voice).map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+#[tauri::command]
+pub fn get_autostart() -> Result<bool, String> {
+    Ok(naddle_windows::starts_with_windows())
+}
+
+#[tauri::command]
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    let host = std::env::current_exe()
+        .map_err(text)?
+        .with_file_name("naddle-host.exe");
+    naddle_windows::set_starts_with_windows(&host, on).map_err(text)
 }

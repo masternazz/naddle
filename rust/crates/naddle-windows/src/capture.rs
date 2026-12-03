@@ -107,7 +107,7 @@ pub struct FrameProbe {
 /// Waits for one frame from `display` and reports its size. The pixels are never read.
 pub fn probe_frame(display: &Display, timeout: Duration) -> Result<FrameProbe, CapabilityError> {
     let (device, context) = create_device()?;
-    let screen = ScreenSource::start(&device, display.source())?;
+    let screen = ScreenSource::start(&device, display.source(), true)?;
     let target = create_texture(
         &device,
         screen.width,

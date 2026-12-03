@@ -17,6 +17,7 @@ mod quality;
 mod replay;
 mod status;
 mod storage;
+mod storage_limit;
 mod storage_policy;
 mod v2_import;
 mod voice;
@@ -33,8 +34,9 @@ pub use channels::{
     validate_channels,
 };
 pub use config::{
-    BufferStorage, CaptureMode, EncoderChoice, FocusPrivacy, OUTPUT_HEIGHTS, RecorderSettings,
-    V3Config, VideoCodec, parse_window_value, window_value,
+    BufferStorage, CaptureMode, EncoderChoice, FocusPrivacy, KEYFRAME_SECONDS, OUTPUT_HEIGHTS,
+    RateControl, RecorderSettings, STORAGE_LIMIT_GB, V3Config, VideoCodec, parse_window_value,
+    window_value,
 };
 pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, default_hotkeys};
@@ -53,6 +55,7 @@ pub use quality::{PcFacts, QualityPreset, estimated_bytes, recommend};
 pub use replay::{AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame};
 pub use status::{CaptureKind, ChannelStatus, HostStatus, RecorderPhase, StorageHealth};
 pub use storage::{Document, LocalStore};
+pub use storage_limit::{Recycled, clips_to_recycle, enforce_storage_limit};
 pub use storage_policy::{StorageDecision, decide_storage};
 pub use v2_import::{V2Import, import_v2};
 pub use voice::{VoiceChain, VoiceSettings, gate_for_floor};
