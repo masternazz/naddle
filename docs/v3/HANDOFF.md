@@ -29,6 +29,10 @@ All under `H:\vscode\_archive\`. Nothing since `6b52e1e` is pushed.
 
 GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 (V3).
 
+**Installed on the owner's PC on 2026-12-03** (0.3.0, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
+default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
+`-ReplaceV2` was not used. The installer warns about V2 anyway because it does not look at that switch.
+
 ## Next steps
 
 1. With the owner, optional: one Discord call while recording, and one evening of normal play. Everything else in
@@ -72,5 +76,6 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - Ask before pushing, merging, releasing or downloading.
 - No capture, focus stealing, key injection or sound on the desktop PC without a go-ahead, and not
   while the owner is gaming. Do not click security prompts for the owner.
+- The owner's installed V3 may be recording: ask before closing or updating it.
 - Do not replace the installed V2 copy at `I:\Downloads\Naddle-0.1.0`, or touch real
   `Videos\Naddle` data in tests.
