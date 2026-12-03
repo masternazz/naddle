@@ -166,7 +166,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
 
   // --- Cutting ---
   const duration = details?.seconds ?? 0;
-  const edit = (next: Part[]) => setHistory((h) => commit(h, { ...h.present, parts: next }));
+  const edit = (next: Part[]) => setHistory((h) => (next === h.present.parts ? h : commit(h, { ...h.present, parts: next })));
   const here = partIndexAt(parts, t);
   const canSplit = split(parts, t) !== parts;
   const canRemove = parts.length > 1 && here >= 0;
