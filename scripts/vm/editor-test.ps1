@@ -1,6 +1,7 @@
 # Runs inside the test VM's signed-in session: opens a clip with three known tones in the editor,
 # plays it while the recorder records what the PC plays, mutes one channel and takes another out of
-# the mix, cuts the middle out and saves a full quality copy. Never run on a real PC.
+# the mix, cuts the middle out and saves a full quality copy
+# and a vertical copy for sharing. Never run on a real PC.
 $ErrorActionPreference = 'Stop'
 . C:\naddle\studio-common.ps1
 Start-Transcript "$base\studio.log" -Force | Out-Null
@@ -44,6 +45,15 @@ try {
   Press 'Save as a new clip'
   Find 'Show clip' | Out-Null
   Shot 'saved'
+  Press 'Smaller file*'
+  Press 'Vertical*'
+  Start-Sleep 1
+  Shot 'share'
+  Press 'Save as a new clip'
+  for ($n = 0; $n -lt 90 -and -not (Test-Path "$root\clips\Test\tones shared.mp4"); $n++) { Start-Sleep 1 }
+  Write-Host ("t={0,5:N1} shared" -f $clock.Elapsed.TotalSeconds)
+  Start-Sleep 1
+  Shot 'shared'
   Get-ChildItem "$root\Naddle\v3\edit" | ForEach-Object { "$($_.Name) $($_.Length)" }
   Press 'Back to Library'
   Start-Sleep 2
