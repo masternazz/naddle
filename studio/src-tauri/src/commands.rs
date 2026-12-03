@@ -268,6 +268,28 @@ pub fn list_displays() -> Outcome<Vec<Display>> {
         .collect())
 }
 
+#[derive(Serialize)]
+pub struct AudioDevice {
+    id: String,
+    name: String,
+    input: bool,
+    default: bool,
+}
+
+#[tauri::command]
+pub fn list_audio_devices() -> Outcome<Vec<AudioDevice>> {
+    Ok(naddle_windows::wasapi::endpoints()
+        .map_err(text)?
+        .into_iter()
+        .map(|e| AudioDevice {
+            id: e.id,
+            name: e.name,
+            input: e.direction == naddle_windows::wasapi::Direction::Input,
+            default: e.is_default,
+        })
+        .collect())
+}
+
 #[tauri::command]
 pub fn recommended_quality() -> Outcome<QualityPreset> {
     let facts = naddle_windows::system_facts::read().map_err(text)?;

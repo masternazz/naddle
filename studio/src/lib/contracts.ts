@@ -97,6 +97,14 @@ export interface Display {
   primary: boolean;
 }
 
+/** An audio endpoint Windows reports. `name` is what the settings save. */
+export interface AudioDevice {
+  id: string;
+  name: string;
+  input: boolean;
+  default: boolean;
+}
+
 export interface Clip {
   path: string;
   name: string;

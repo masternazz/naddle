@@ -18,6 +18,7 @@ fn main() {
             commands::get_settings,
             commands::save_settings,
             commands::list_displays,
+            commands::list_audio_devices,
             commands::recommended_quality,
             commands::v2_state,
             commands::v2_import,
