@@ -1,8 +1,31 @@
 // Sample data for running the page in an ordinary browser. Never used in the desktop app.
-import type { Clip, Config, Phase } from "./contracts";
+import type { ChannelStatus, Clip, ClipDetails, Config, Phase } from "./contracts";
 import type { Api } from "./host";
 
+const demoDetails: ClipDetails = {
+  seconds: 94.3,
+  keyframes: Array.from({ length: 48 }, (_, i) => i * 2),
+  has_mix: true,
+  tracks: [
+    { name: "Game", in_mix: true, volume_percent: 100 },
+    { name: "Voice chat", in_mix: true, volume_percent: 120 },
+    { name: "Microphone", in_mix: false, volume_percent: 100 },
+  ],
+};
+
+// Believable shapes: steady game noise with explosions, talk in bursts, a mic that is mostly quiet.
+function demoPeaks(track: number, seconds: number, clean: boolean): number[] {
+  return Array.from({ length: Math.round(seconds * 20) }, (_, i) => {
+    const t = i / 20;
+    const jitter = Math.abs(Math.sin(i * 12.9898 + track * 78.233));
+    if (track === 0) return Math.round(35 + 25 * Math.abs(Math.sin(t / 3)) + 30 * jitter * (Math.sin(t * 1.7) > 0.8 ? 1 : 0.3));
+    const talking = Math.sin(t / (track === 1 ? 2.3 : 3.1) + track) > 0.35;
+    return Math.round(talking ? 25 + 55 * jitter : clean ? 0 : 4 + 6 * jitter);
+  });
+}
+
 export function demoApi(): Api {
+  let cancelled = false;
   let phase: Phase = "Buffering";
   let recordingSince: number | null = null;
   let config: Config = {
@@ -26,6 +49,11 @@ export function demoApi(): Api {
       separate_audio: true,
       voice_programs: ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe", "Vesktop.exe", "ts3client_win64.exe", "TeamSpeak.exe", "mumble.exe"],
       buffer: "Auto",
+      channels: [],
+      voice: { noise_suppression: false, gate: false, gate_open_db: -45, gain_db: 0 },
+      show_cursor: true,
+      rate_control: "Variable",
+      keyframe_seconds: 2,
     },
     profiles: [],
     hotkeys: [
@@ -34,7 +62,9 @@ export function demoApi(): Api {
       { keys: "Ctrl+Shift+F10", action: { SaveReplay: { seconds: 120 } } },
     ],
     save_sound: true,
+    storage_limit_gb: null,
   };
+  let autostart = false;
   const hour = 3_600_000;
   let beforeImport: Config | null = null;
   let clips: Clip[] = ["Deadlock", "Deadlock", "Rocket League", "Desktop"].map((game, index) => ({
@@ -49,7 +79,19 @@ export function demoApi(): Api {
   const change = (path: string, edit: Partial<Clip>) => {
     clips = clips.map((clip) => (clip.path === path ? { ...clip, ...edit } : clip));
   };
+  // Automatic is game, voice chat and microphone. Levels wobble so the bars can be seen moving.
+  const channelStatus = (): ChannelStatus[] => {
+    const names = config.defaults.channels.length > 0
+      ? config.defaults.channels.map(({ name, record }) => ({ name, record }))
+      : ["Game", "Voice chat", "Microphone"].map((name) => ({ name, record: true }));
+    return names.map(({ name, record }, index) => ({
+      name,
+      record,
+      level_percent: record ? Math.round(55 + 30 * Math.sin(Date.now() / (400 + index * 170))) : 0,
+    }));
+  };
   return {
+    channelLevels: async () => channelStatus(),
     status: async () => ({
       replaySeconds: config.defaults.replay_seconds,
       hotkeys: config.hotkeys,
@@ -60,7 +102,7 @@ export function demoApi(): Api {
         capture_mode: "AutoGame",
         active_profile: null,
         storage: { free_bytes: 212 * 1024 ** 3, reserve_bytes: config.defaults.reserve_bytes },
-        audio_routes: ["System", "Microphone"],
+        channels: channelStatus(),
         revision: 0,
         detail: null,
         unavailable_hotkeys: [],
@@ -84,8 +126,13 @@ export function demoApi(): Api {
     },
     displays: async () => [{ id: "display:\\\\.\\DISPLAY1", width: 2560, height: 1440, primary: true }],
     audioDevices: async () => [
-      { id: "demo-mic", name: "Demo microphone", input: true, default: true },
-      { id: "demo-speakers", name: "Demo speakers", input: false, default: true },
+      ...["Gaming", "Chat", "Media", "Aux", "Microphone"].map((kind, index) => ({
+        id: `sonar-out-${index}`, name: `SteelSeries Sonar - ${kind} (SteelSeries Sonar Virtual Audio Device)`, input: false, default: false,
+      })),
+      { id: "sonar-in", name: "SteelSeries Sonar - Microphone (SteelSeries Sonar Virtual Audio Device)", input: true, default: false },
+      { id: "focusrite-out", name: "Speakers (Focusrite USB Audio)", input: false, default: true },
+      { id: "focusrite-in", name: "Analogue 1 + 2 (Focusrite USB Audio)", input: true, default: true },
+      { id: "cable", name: "CABLE Input (VB-Audio Virtual Cable)", input: false, default: false },
     ],
     clipMarkers: async (path) => (path.endsWith("clip-0.mp4") ? [12, 47] : []),
     recommendedQuality: async () => "High",
@@ -94,7 +141,24 @@ export function demoApi(): Api {
     trash: async (path) => change(path, { trashed: true }),
     restore: async (path) => change(path, { trashed: false }),
     reveal: async () => {},
-    trim: async (path) => path,
+    clipDetails: async () => demoDetails,
+    trackPreview: async (_path, track, cleanVoice) => {
+      await new Promise((done) => setTimeout(done, 300 + track * 400));
+      return { file: `demo-track-${track}${cleanVoice ? "-clean" : ""}.m4a`, peaks: demoPeaks(track, demoDetails.seconds, cleanVoice) };
+    },
+    exportEdit: async (path, _request, onProgress) => {
+      cancelled = false;
+      for (let step = 1; step <= 10; step++) {
+        await new Promise((done) => setTimeout(done, 250));
+        if (cancelled) throw new Error("Cancelled.");
+        onProgress(step / 10);
+      }
+      return path.replace(".mp4", " edit.mp4");
+    },
+    cancelEdit: async () => {
+      cancelled = true;
+    },
+    closeEditor: async () => {},
     thumbnail: async (path) => path,
     copy: async () => {},
     v2State: async () => ({
@@ -111,6 +175,14 @@ export function demoApi(): Api {
     v2Undo: async () => {
       config = beforeImport ?? config;
       beforeImport = null;
+    },
+    measureNoise: async () => {
+      await new Promise((done) => setTimeout(done, 3000));
+      return -52;
+    },
+    getAutostart: async () => autostart,
+    setAutostart: async (on) => {
+      autostart = on;
     },
     mediaUrl: () => "",
   };

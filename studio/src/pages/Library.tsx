@@ -80,7 +80,7 @@ function Thumb({ path }: { path: string }) {
   );
 }
 
-export function Library({ clips, run }: { clips: Clip[]; run: Run }) {
+export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdit: (clip: Clip) => void }) {
   const [shelf, setShelf] = useState<Shelf>("All");
   const [game, setGame] = useState("");
   const [search, setSearch] = useState("");
@@ -112,7 +112,7 @@ export function Library({ clips, run }: { clips: Clip[]; run: Run }) {
         </div>
       </header>
 
-      {current && <Viewer key={current.path} clip={current} run={run} />}
+      {current && <Viewer key={current.path} clip={current} run={run} onEdit={onEdit} />}
 
       {shown.length === 0 ? (
         <p className="empty">
@@ -138,65 +138,18 @@ export function Library({ clips, run }: { clips: Clip[]; run: Run }) {
   );
 }
 
-function Viewer({ clip, run }: { clip: Clip; run: Run }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [duration, setDuration] = useState(0);
-  const [start, setStart] = useState(0);
-  const [end, setEnd] = useState(0);
+function Viewer({ clip, run, onEdit }: { clip: Clip; run: Run; onEdit: (clip: Clip) => void }) {
   const [markers, setMarkers] = useState<number[]>([]);
-  const seek = (to: number) => {
-    if (video.current) video.current.currentTime = to;
-  };
   useEffect(() => {
     api.clipMarkers(clip.path).then(setMarkers, () => setMarkers([]));
   }, [clip.path]);
 
   return (
     <section className="viewer" aria-label={clip.name}>
-      <video ref={video} src={api.mediaUrl(clip.path) || undefined} controls
-        onLoadedMetadata={(e) => {
-          setDuration(e.currentTarget.duration);
-          setEnd(e.currentTarget.duration);
-        }} />
+      <video src={api.mediaUrl(clip.path) || undefined} controls />
       {markers.length > 0 && <p className="note">Markers: {markers.map(clock).join(", ")}</p>}
       <div className="tools">
         <h2>{clip.name}</h2>
-        {!clip.trashed && duration > 0 && (
-          <fieldset className="trim">
-            <legend>Trim</legend>
-            <label>
-              Start {clock(start)}
-              <input type="range" min={0} max={duration} step={0.1} value={start}
-                onChange={(e) => {
-                  const to = Math.min(Number(e.target.value), end - 1);
-                  setStart(Math.max(0, to));
-                  seek(to);
-                }} />
-            </label>
-            <label>
-              End {clock(end)}
-              <input type="range" min={0} max={duration} step={0.1} value={end}
-                onChange={(e) => {
-                  const to = Math.max(Number(e.target.value), start + 1);
-                  setEnd(Math.min(duration, to));
-                  seek(to);
-                }} />
-            </label>
-            {markers.length > 0 && (
-              <div className="ticks">
-                {markers.filter((at) => at <= duration).map((at) => (
-                  <button key={at} type="button" className="tick" aria-label={`Marker at ${clock(at)}`}
-                    style={{ left: `${(at / duration) * 100}%` }} onClick={() => seek(at)} />
-                ))}
-              </div>
-            )}
-            <button disabled={start <= 0 && end >= duration}
-              onClick={() => run(() => api.trim(clip.path, start, end), "Saved the trimmed copy.")}>
-              Save trimmed copy
-            </button>
-            <p className="note">The original stays. The cut starts at the nearest earlier keyframe.</p>
-          </fieldset>
-        )}
         <div className="actions">
           {clip.trashed ? (
             <button className="primary" onClick={() => run(() => api.restore(clip.path), "Clip restored.")}>
@@ -208,6 +161,7 @@ function Viewer({ clip, run }: { clip: Clip; run: Run }) {
                 onClick={() => run(() => api.setFavorite(clip.path, !clip.favorite))}>
                 {clip.favorite ? "★ Favorite" : "☆ Favorite"}
               </button>
+              <button className="primary" onClick={() => onEdit(clip)}>Edit</button>
               <button onClick={() => run(() => api.copy(clip.path), "Copied. Paste it in Discord or Explorer.")}>
                 Copy
               </button>

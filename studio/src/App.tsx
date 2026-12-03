@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./lib/host";
 import type { Clip, Snapshot } from "./lib/contracts";
 import { PHASES } from "./lib/format";
+import { Editor } from "./pages/Editor";
 import { Library } from "./pages/Library";
 import { Profiles } from "./pages/Profiles";
 import { Replay } from "./pages/Replay";
@@ -17,6 +18,11 @@ export function App() {
   const [page, setPage] = useState<Page>("Replay");
   const [snapshot, setSnapshot] = useState<Snapshot>({ status: null, replaySeconds: 30, hotkeys: [] });
   const [clips, setClips] = useState<Clip[]>([]);
+  // The clip being edited takes over the main area. `ask` holds where the user wanted to go while edits are unsaved.
+  const [editing, setEditing] = useState<Clip | null>(null);
+  const dirty = useRef(false); // a ref: the click handler must see the value the editor reported a moment ago
+  const setDirty = useCallback((d: boolean) => void (dirty.current = d), []);
+  const [ask, setAsk] = useState<(() => void) | null>(null);
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
 
   const refresh = useCallback(() => {
@@ -69,6 +75,17 @@ export function App() {
     [refresh, refreshClips],
   );
 
+  /** Leaving the editor with unsaved edits asks first. */
+  const leave = (go: () => void) => {
+    if (editing && dirty.current) setAsk(() => go);
+    else go();
+  };
+  const closeEditor = () => {
+    setEditing(null);
+    setDirty(false);
+    setAsk(null);
+  };
+
   const phase = PHASES[snapshot.status?.phase ?? "Offline"];
 
   return (
@@ -76,20 +93,35 @@ export function App() {
       <nav aria-label="Sections">
         <span className="brand">Naddle</span>
         {PAGES.map((name) => (
-          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => {
+          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => leave(() => {
+              closeEditor();
               setPage(name);
               setMessage(null);
-            }}>
+            })}>
             {name}
           </button>
         ))}
         <span className={`state ${phase.tone}`}>{phase.title}</span>
       </nav>
       <main>
-        {page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} open={setPage} />}
-        {page === "Library" && <Library clips={clips} run={run} />}
-        {page === "Profiles" && <Profiles run={run} />}
-        {page === "Settings" && <SettingsPage run={run} />}
+        {editing && (
+          <>
+            {ask && (
+              <div className="leave" role="alertdialog" aria-label="Leave without saving?">
+                <p>Leave without saving? Your edits to this clip will be lost.</p>
+                <div className="actions">
+                  <button onClick={() => setAsk(null)}>Keep editing</button>
+                  <button className="primary" onClick={() => ask()}>Leave</button>
+                </div>
+              </div>
+            )}
+            <Editor key={editing.path} clip={editing} run={run} onDirty={setDirty} onBack={() => leave(closeEditor)} />
+          </>
+        )}
+        {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} open={setPage} />}
+        {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} />}
+        {!editing && page === "Profiles" && <Profiles run={run} />}
+        {!editing && page === "Settings" && <SettingsPage run={run} />}
       </main>
       <p className={`message${message?.failed ? " failed" : ""}`} role="status" aria-live="polite">
         {message?.text}

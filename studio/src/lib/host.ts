@@ -1,10 +1,12 @@
 // The only way the page reaches the computer: named commands handled by the Rust side.
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AudioDevice, Clip, Config, Display, QualityPreset, Snapshot, V2State } from "./contracts";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { AudioDevice, ChannelStatus, Clip, ClipDetails, Config, Display, EditRequest, TrackPreview, QualityPreset, Snapshot, V2State, VoiceSettings } from "./contracts";
 import { demoApi } from "./demo";
 
 export interface Api {
   status(): Promise<Snapshot>;
+  /** Light: only asks the Host for its channel levels. */
+  channelLevels(): Promise<ChannelStatus[]>;
   startRecorder(): Promise<void>;
   saveReplay(seconds: number): Promise<void>;
   setPaused(paused: boolean): Promise<void>;
@@ -21,17 +23,28 @@ export interface Api {
   trash(path: string): Promise<void>;
   restore(path: string): Promise<void>;
   reveal(path: string): Promise<void>;
-  trim(path: string, start: number, end: number): Promise<string>;
+  clipDetails(path: string): Promise<ClipDetails>;
+  trackPreview(path: string, track: number, cleanVoice: boolean): Promise<TrackPreview>;
+  /** Writes a new clip and gives its path. Progress runs from 0 to 1. */
+  exportEdit(path: string, request: EditRequest, onProgress: (done: number) => void): Promise<string>;
+  cancelEdit(): Promise<void>;
+  /** Empties the preview files. */
+  closeEditor(): Promise<void>;
   thumbnail(path: string): Promise<string>;
   copy(path: string): Promise<void>;
   v2State(): Promise<V2State>;
   v2Import(): Promise<void>;
   v2Undo(): Promise<void>;
+  /** Listens for 3 seconds and gives the level (dB) the gate should open at. null is the Windows default mic. */
+  measureNoise(device: string | null, voice: VoiceSettings): Promise<number>;
+  getAutostart(): Promise<boolean>;
+  setAutostart(on: boolean): Promise<void>;
   mediaUrl(path: string): string;
 }
 
 const tauriApi: Api = {
   status: () => invoke("get_status"),
+  channelLevels: () => invoke("channel_levels"),
   startRecorder: () => invoke("start_recorder"),
   saveReplay: (seconds) => invoke("save_replay", { seconds }),
   setPaused: (paused) => invoke("set_paused", { paused }),
@@ -48,12 +61,23 @@ const tauriApi: Api = {
   trash: (path) => invoke("trash_clip", { path }),
   restore: (path) => invoke("restore_clip", { path }),
   reveal: (path) => invoke("reveal_clip", { path }),
-  trim: (path, start, end) => invoke("trim_clip", { path, start, end }),
+  clipDetails: (path) => invoke("clip_details", { path }),
+  trackPreview: (path, track, cleanVoice) => invoke("track_preview", { path, track, cleanVoice }),
+  exportEdit: (path, request, onProgress) => {
+    const channel = new Channel<number>();
+    channel.onmessage = onProgress;
+    return invoke("export_edit", { path, request, onProgress: channel });
+  },
+  cancelEdit: () => invoke("cancel_edit"),
+  closeEditor: () => invoke("close_editor"),
   thumbnail: (path) => invoke("thumbnail", { path }),
   copy: (path) => invoke("copy_clip", { path }),
   v2State: () => invoke("v2_state"),
   v2Import: () => invoke("v2_import"),
   v2Undo: () => invoke("v2_undo"),
+  measureNoise: (device, voice) => invoke("measure_noise", { device, voice }),
+  getAutostart: () => invoke("get_autostart"),
+  setAutostart: (on) => invoke("set_autostart", { on }),
   mediaUrl: (path) => convertFileSrc(path),
 };
 

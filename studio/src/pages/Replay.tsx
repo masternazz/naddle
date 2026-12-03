@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Page, Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip, HotkeyAction, Snapshot } from "../lib/contracts";
+import { Mixer } from "./Mixer";
 import { ago, canSave, clock, PHASES, size } from "../lib/format";
 
 const describe = (action: HotkeyAction) =>
@@ -91,6 +92,7 @@ export function Replay({ snapshot, clips, run, open }: Props) {
         {hotkeys.length > 0 && (
           <p className="note">In a game: {hotkeys.map(({ keys, action }) => `${keys} ${describe(action)}`).join(", ")}.</p>
         )}
+        <Mixer status={status} run={run} />
       </section>
 
       <aside>
@@ -117,7 +119,7 @@ export function Replay({ snapshot, clips, run, open }: Props) {
               <dt>Source</dt>
               <dd>{status.capture_mode === "AutoGame" ? "Auto Game" : status.capture_mode}</dd>
               <dt>Sound</dt>
-              <dd>{status.audio_routes.map((r) => (r === "VoiceChat" ? "Voice chat" : r)).join(", ") || "None"}</dd>
+              <dd>{status.channels.filter((c) => c.record).map((c) => c.name).join(", ") || "None"}</dd>
               <dt>Free space</dt>
               <dd>{status.storage.free_bytes === null ? "Unknown" : size(status.storage.free_bytes)}</dd>
             </dl>

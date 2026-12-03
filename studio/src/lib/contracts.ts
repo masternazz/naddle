@@ -10,7 +10,30 @@ export type Phase =
   | "StoragePaused"
   | "Faulted";
 
-export type AudioRoute = "Game" | "Microphone" | "VoiceChat" | "Music" | "System";
+/** Rust enum: "Game" or { Programs: [...] } and so on. A null device is the Windows default. */
+export type ChannelSource = "Game" | { Programs: string[] } | { Output: string | null } | { Input: string | null };
+
+/** One recorded channel, a setting. An empty list in Settings means Automatic. */
+export interface AudioChannel {
+  name: string;
+  source: ChannelSource;
+  record: boolean;
+  in_mix: boolean;
+  /** 0 to 200. */
+  volume_percent: number;
+  /** -500 to 500; edited on the Advanced tab. */
+  delay_ms: number;
+  voice: boolean;
+}
+
+/** 0 is -60 dBFS, 100 is 0 dBFS. */
+export interface ChannelStatus {
+  name: string;
+  record: boolean;
+  level_percent: number;
+}
+
+export const MAX_CHANNELS = 8;
 
 export interface HostStatus {
   phase: Phase;
@@ -19,7 +42,7 @@ export interface HostStatus {
   capture_mode: "AutoGame" | "Window" | "Display";
   active_profile: string | null;
   storage: { free_bytes: number | null; reserve_bytes: number };
-  audio_routes: AudioRoute[];
+  channels: ChannelStatus[];
   revision: number;
   detail: string | null;
   /** Chords another program already holds, as text such as `Ctrl+Shift+F8`. */
@@ -45,6 +68,14 @@ export interface HotkeyBinding {
   action: HotkeyAction;
 }
 
+/** Mic clean-up; all off by default. gate_open_db -80..-10, gain_db -20..30. */
+export interface VoiceSettings {
+  noise_suppression: boolean;
+  gate: boolean;
+  gate_open_db: number;
+  gain_db: number;
+}
+
 export interface Settings {
   replay_seconds: number;
   frames_per_second: number;
@@ -64,6 +95,13 @@ export interface Settings {
   separate_audio: boolean;
   voice_programs: string[];
   buffer: "Auto" | "Memory" | "Disk";
+  /** Empty is Automatic. */
+  channels: AudioChannel[];
+  voice: VoiceSettings;
+  show_cursor: boolean;
+  rate_control: "Variable" | "Steady";
+  /** 1, 2 or 4. */
+  keyframe_seconds: number;
 }
 
 /** The presets the Rust side recommends. */
@@ -91,6 +129,8 @@ export interface Config {
   profiles: Profile[];
   hotkeys: HotkeyBinding[];
   save_sound: boolean;
+  /** Oldest clips that are not favorites go to the Recycle Bin above this. null is off. */
+  storage_limit_gb: number | null;
 }
 
 export interface Display {
@@ -122,4 +162,45 @@ export interface V2State {
   /** What an import would write, or null when this PC has no V2 settings. */
   found: { config: Config; notes: string[] } | null;
   canUndo: boolean;
+}
+
+export interface ClipTrack {
+  name: string;
+  in_mix: boolean;
+  volume_percent: number;
+}
+
+export interface ClipDetails {
+  seconds: number;
+  /** Times (seconds) where the video can be cut without re-encoding. */
+  keyframes: number[];
+  has_mix: boolean;
+  tracks: ClipTrack[];
+}
+
+export interface TrackPreview {
+  file: string;
+  /** 20 a second, 0 to 100. */
+  peaks: number[];
+}
+
+export interface KeepRange {
+  start: number;
+  end: number;
+}
+
+export interface TrackEdit {
+  volume_percent: number;
+  in_mix: boolean;
+  muted: boolean;
+  clean_voice: boolean;
+}
+
+export type Shape = "Original" | { Vertical: { center_percent: number } } | { Square: { center_percent: number } };
+export type EditOutput = "Copy" | { Share: { height: number; shape: Shape; max_megabytes: number | null } };
+
+export interface EditRequest {
+  keep: KeepRange[];
+  tracks: TrackEdit[];
+  output: EditOutput;
 }
