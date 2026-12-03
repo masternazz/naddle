@@ -1,5 +1,6 @@
 //! The editor engine against clips made from tones, clicks and flashes.
 
+use super::details::{by_seeking, clip_details_by_scanning};
 use super::{Source, clip_details, export_edit, track_preview};
 use crate::media_foundation::MediaFoundation;
 use crate::test_clip::write_clip;
@@ -8,17 +9,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Media::MediaFoundation::*;
 
-const SECONDS: u32 = 12;
-const FLASHES: [f64; 6] = [1.0, 3.0, 5.0, 7.0, 9.0, 11.0];
+pub(super) const SECONDS: u32 = 12;
+pub(super) const FLASHES: [f64; 6] = [1.0, 3.0, 5.0, 7.0, 9.0, 11.0];
 
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("naddle-v3-edit-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     folder
 }
 
-fn tone(hertz: f32, amplitude: f32) -> Vec<i16> {
+pub(super) fn tone(hertz: f32, amplitude: f32) -> Vec<i16> {
     (0..SECONDS as usize * 48_000)
         .flat_map(|n| {
             let v =
@@ -29,7 +30,7 @@ fn tone(hertz: f32, amplitude: f32) -> Vec<i16> {
 }
 
 /// A 10 ms burst of 1 kHz at each flash.
-fn clicks() -> Vec<i16> {
+pub(super) fn clicks() -> Vec<i16> {
     let mut pcm = vec![0i16; SECONDS as usize * 96_000];
     for time in FLASHES {
         for n in 0..480 {
@@ -42,7 +43,7 @@ fn clicks() -> Vec<i16> {
     pcm
 }
 
-fn names(names: &[&str]) -> Vec<ClipTrack> {
+pub(super) fn names(names: &[&str]) -> Vec<ClipTrack> {
     names
         .iter()
         .map(|name| ClipTrack {
@@ -54,7 +55,7 @@ fn names(names: &[&str]) -> Vec<ClipTrack> {
 }
 
 /// Game 440 Hz, Music 880 Hz, Clicks; with a mix. None where this PC cannot make video.
-fn three_channels(folder: &Path, with_info: bool) -> Option<PathBuf> {
+pub(super) fn three_channels(folder: &Path, with_info: bool) -> Option<PathBuf> {
     let path = folder.join("clip.mp4");
     let channels = [tone(440.0, 8_000.0), tone(880.0, 8_000.0), clicks()];
     if !write_clip(&path, SECONDS, &FLASHES, &channels) {
@@ -74,7 +75,7 @@ fn three_channels(folder: &Path, with_info: bool) -> Option<PathBuf> {
     Some(path)
 }
 
-fn edit(volume_percent: u16, in_mix: bool) -> TrackEdit {
+pub(super) fn edit(volume_percent: u16, in_mix: bool) -> TrackEdit {
     TrackEdit {
         volume_percent,
         in_mix,
@@ -83,7 +84,7 @@ fn edit(volume_percent: u16, in_mix: bool) -> TrackEdit {
     }
 }
 
-fn request(keep: &[(f64, f64)], tracks: Vec<TrackEdit>) -> EditRequest {
+pub(super) fn request(keep: &[(f64, f64)], tracks: Vec<TrackEdit>) -> EditRequest {
     EditRequest {
         keep: keep
             .iter()
@@ -94,18 +95,18 @@ fn request(keep: &[(f64, f64)], tracks: Vec<TrackEdit>) -> EditRequest {
     }
 }
 
-fn run(clip: &Path, target: &Path, request: &EditRequest) -> Vec<KeepRange> {
+pub(super) fn run(clip: &Path, target: &Path, request: &EditRequest) -> Vec<KeepRange> {
     export_edit(clip, target, request, &|_| {}, &AtomicBool::new(false)).unwrap()
 }
 
 /// Sound streams of a file.
-fn sound_streams(path: &Path) -> usize {
+pub(super) fn sound_streams(path: &Path) -> usize {
     let _media = MediaFoundation::start().unwrap();
     Source::open(path).unwrap().sound.len()
 }
 
 /// Every frame of a sound stream laid out by its time stamps, read the plain way.
-fn decode(path: &Path, sound: usize) -> Vec<i16> {
+pub(super) fn decode(path: &Path, sound: usize) -> Vec<i16> {
     let _media = MediaFoundation::start().unwrap();
     let source = Source::open(path).unwrap();
     let stream = source.sound[sound];
@@ -130,7 +131,7 @@ fn decode(path: &Path, sound: usize) -> Vec<i16> {
 }
 
 /// Amplitude of `hertz` in the left side of `pcm` from `from` to `to` seconds.
-fn amplitude(pcm: &[i16], hertz: f64, from: f64, to: f64) -> f64 {
+pub(super) fn amplitude(pcm: &[i16], hertz: f64, from: f64, to: f64) -> f64 {
     let (a, b) = ((from * 48_000.0) as usize, (to * 48_000.0) as usize);
     let (mut re, mut im) = (0.0, 0.0);
     for n in a..b {
@@ -142,12 +143,12 @@ fn amplitude(pcm: &[i16], hertz: f64, from: f64, to: f64) -> f64 {
     2.0 * (re * re + im * im).sqrt() / (b - a) as f64
 }
 
-fn rms(pcm: &[i16]) -> f64 {
+pub(super) fn rms(pcm: &[i16]) -> f64 {
     (pcm.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>() / pcm.len().max(1) as f64).sqrt()
 }
 
 /// Where the 10 ms bursts are: the centre of the energy in each stretch around `expected`.
-fn click_centre(pcm: &[i16], expected: f64) -> f64 {
+pub(super) fn click_centre(pcm: &[i16], expected: f64) -> f64 {
     let (a, b) = (
         ((expected - 0.1).max(0.0) * 48_000.0) as usize,
         ((expected + 0.15) * 48_000.0) as usize,
@@ -162,7 +163,7 @@ fn click_centre(pcm: &[i16], expected: f64) -> f64 {
 }
 
 /// Times of the white frames: the first of each run of unusually big pictures that are not keyframes.
-fn flashes_in(path: &Path) -> Vec<f64> {
+pub(super) fn flashes_in(path: &Path) -> Vec<f64> {
     let _media = MediaFoundation::start().unwrap();
     let source = Source::open(path).unwrap();
     source.select(&[source.video], true).unwrap();
@@ -344,16 +345,9 @@ fn cancelling_and_failing_leave_no_file() {
     );
     assert_eq!(result.unwrap_err().0, "cancelled");
     assert!(!target.exists() && !partial.exists());
-    // A bad request, and the sharing export that is not built yet.
+    // A bad request.
     let bad = request(&[(0.0, 99.0)], vec![edit(100, true); 3]);
     assert!(export_edit(&clip, &target, &bad, &|_| {}, &AtomicBool::new(false)).is_err());
-    let mut share = ask.clone();
-    share.output = EditOutput::Share {
-        height: 720,
-        shape: naddle_core::Shape::Original,
-        max_megabytes: None,
-    };
-    assert!(export_edit(&clip, &target, &share, &|_| {}, &AtomicBool::new(false)).is_err());
     assert!(!target.exists() && !partial.exists());
     let _ = std::fs::remove_dir_all(&folder);
 }
@@ -405,6 +399,196 @@ fn a_preview_is_a_playable_wav_with_peaks_and_can_be_stopped() {
         "a stopped preview leaves no file"
     );
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_clip_without_a_mix_gets_its_volume_in_the_track_itself() {
+    let folder = folder("one-channel");
+    let path = folder.join("clip.mp4");
+    if !write_clip(&path, SECONDS, &[], &[tone(440.0, 8_000.0)]) {
+        return;
+    }
+    assert_eq!(sound_streams(&path), 1, "one channel has no mix");
+    // Half volume is applied to the only track; in_mix means nothing.
+    let target = folder.join("half.mp4");
+    run(
+        &path,
+        &target,
+        &request(&[(0.0, 6.0)], vec![edit(50, false)]),
+    );
+    assert_eq!(sound_streams(&target), 1);
+    let half = decode(&target, 0);
+    assert!(
+        (amplitude(&half, 440.0, 1.5, 2.5) / 4_000.0 - 1.0).abs() < 0.1,
+        "{}",
+        amplitude(&half, 440.0, 1.5, 2.5)
+    );
+    // Untouched (100, in_mix either way): the sound is copied as it is.
+    let target = folder.join("same.mp4");
+    run(
+        &path,
+        &target,
+        &request(&[(0.0, 6.0)], vec![edit(100, false)]),
+    );
+    let same = decode(&target, 0);
+    assert!((amplitude(&same, 440.0, 1.5, 2.5) / 8_000.0 - 1.0).abs() < 0.1);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_copy_with_every_channel_muted_has_no_sound_track_at_all() {
+    let folder = folder("all-muted");
+    let Some(clip) = three_channels(&folder, true) else {
+        return;
+    };
+    let target = folder.join("out.mp4");
+    let mut tracks = vec![edit(100, true); 3];
+    tracks.iter_mut().for_each(|t| t.muted = true);
+    run(&clip, &target, &request(&[(0.0, 4.0)], tracks));
+    assert_eq!(sound_streams(&target), 0);
+    let details = clip_details(&target).unwrap();
+    assert!(!details.has_mix && details.tracks.is_empty());
+    assert!((details.seconds - 4.0).abs() < 0.1, "{}", details.seconds);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The sound and picture of `clip` copied into a fragmented MP4, as a recording session is.
+fn fragmented(clip: &Path, target: &Path) {
+    let _media = MediaFoundation::start().unwrap();
+    let source = Source::open(clip).unwrap();
+    let streams: Vec<usize> = std::iter::once(source.video)
+        .chain(source.sound.iter().copied())
+        .collect();
+    source
+        .select(&(0..source.types.len()).collect::<Vec<_>>(), true)
+        .unwrap();
+    let mut samples = Vec::new();
+    for (number, &stream) in streams.iter().enumerate() {
+        while let Some((time, sample)) = source.read(stream).unwrap() {
+            samples.push((time, number as u32, sample));
+        }
+    }
+    samples.sort_by_key(|(time, number, _)| (*time, *number));
+    // SAFETY: attributes and writer are set up on this thread before writing begins.
+    unsafe {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 3).unwrap();
+        let attributes = attributes.unwrap();
+        attributes
+            .SetGUID(
+                &MF_TRANSCODE_CONTAINERTYPE,
+                &MFTranscodeContainerType_FMPEG4,
+            )
+            .unwrap();
+        attributes
+            .SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)
+            .unwrap();
+        attributes
+            .SetUINT64(&MF_MPEG4SINK_MIN_FRAGMENT_DURATION, 10_000_000)
+            .unwrap();
+        let writer =
+            MFCreateSinkWriterFromURL(&windows::core::HSTRING::from(target), None, &attributes)
+                .unwrap();
+        for &stream in &streams {
+            let at = writer.AddStream(&source.types[stream]).unwrap();
+            writer
+                .SetInputMediaType(at, &source.types[stream], None)
+                .unwrap();
+        }
+        writer.BeginWriting().unwrap();
+        for (_, number, sample) in samples {
+            writer.WriteSample(number, &sample).unwrap();
+        }
+        writer.Finalize().unwrap();
+    }
+}
+
+#[test]
+fn finding_keyframes_by_seeking_gives_what_reading_everything_gives() {
+    let folder = folder("details");
+    let Some(clip) = three_channels(&folder, true) else {
+        return;
+    };
+    let _media = MediaFoundation::start().unwrap();
+    let saved = || {
+        let source = Source::open(&clip).unwrap();
+        source.select(&[source.video], true).unwrap();
+        by_seeking(&source).unwrap()
+    };
+    // The saved clip is answered by seeking, not by the fallback.
+    let (keyframes, end) = saved().expect("a saved clip can be sought");
+    assert_eq!(keyframes.len(), 6);
+    assert!((end as f64 / 1e7 - 12.0).abs() < 0.1);
+    let by_seek = clip_details(&clip).unwrap();
+    assert_eq!(by_seek, clip_details_by_scanning(&clip).unwrap());
+    assert_eq!(by_seek.keyframes.len(), 6);
+
+    // A session file is fragmented.
+    let session = folder.join("session.mp4");
+    fragmented(&clip, &session);
+    let source = Source::open(&session).unwrap();
+    source.select(&[source.video], true).unwrap();
+    // Windows seeks a fragmented file to the start of a fragment, which is not always a
+    // keyframe, so the check inside `by_seeking` refuses and the file is read through.
+    assert!(by_seeking(&source).unwrap().is_none());
+    let by_seek = clip_details(&session).unwrap();
+    assert_eq!(by_seek, clip_details_by_scanning(&session).unwrap());
+    assert!((by_seek.seconds - 12.0).abs() < 0.1);
+    assert_eq!(by_seek.tracks.len(), 3);
+    // Every real keyframe is found (Windows may also call a fragment's first picture one).
+    for real in [0.0, 2.0, 4.0, 6.0, 8.0, 10.0] {
+        assert!(
+            by_seek.keyframes.iter().any(|k| (k - real).abs() < 0.01),
+            "{real}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+fn big_ten_minutes() -> PathBuf {
+    std::env::temp_dir().join("naddle-v3-edit-ten-minutes-1080p60.mp4")
+}
+
+/// A 10 minute 1080p60 clip with real amounts of picture data (about 1 GB), made on the graphics
+/// card: `cargo test --release -p naddle-windows --lib make_big_ten_minute_clip -- --ignored`
+#[test]
+#[ignore = "slow; makes a clip of about a gigabyte in the temp folder"]
+fn make_big_ten_minute_clip() {
+    assert!(crate::test_clip::write_big_clip(
+        &big_ten_minutes(),
+        600,
+        (1920, 1080),
+        60,
+        true
+    ));
+}
+
+/// Time to find the keyframes of the 10 minute clip both ways. Run on its own, after
+/// `make_ten_minute_clip`:
+/// `cargo test --release -p naddle-windows --lib ten_minute_details -- --ignored --nocapture`
+#[test]
+#[ignore = "needs the clip from make_ten_minute_clip"]
+fn ten_minute_details() {
+    for clip in [ten_minutes(), big_ten_minutes()] {
+        if !clip.exists() {
+            continue;
+        }
+        for round in 0..3 {
+            let started = std::time::Instant::now();
+            let by_seek = clip_details(&clip).unwrap();
+            let seek = started.elapsed();
+            let started = std::time::Instant::now();
+            let by_scan = clip_details_by_scanning(&clip).unwrap();
+            let scan = started.elapsed();
+            assert_eq!(by_seek, by_scan);
+            println!(
+                "{} ({} MB) round {round}: {} keyframes, seeking {seek:?}, scanning {scan:?}",
+                clip.file_name().unwrap().to_string_lossy(),
+                std::fs::metadata(&clip).unwrap().len() / 1_000_000,
+                by_seek.keyframes.len()
+            );
+        }
+    }
 }
 
 struct Rng(u64);
@@ -483,7 +667,7 @@ fn clean_voice_quietens_noise_and_keeps_the_sound_where_it_was() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
-fn ten_minutes() -> PathBuf {
+pub(super) fn ten_minutes() -> PathBuf {
     std::env::temp_dir().join("naddle-v3-edit-ten-minutes.mp4")
 }
 
@@ -491,7 +675,7 @@ fn ten_minutes() -> PathBuf {
 /// `cargo test --release -p naddle-windows --lib make_ten_minute_clip -- --ignored`
 #[test]
 #[ignore = "slow; makes a 10 minute clip in the temp folder"]
-fn make_ten_minute_clip() {
+pub(super) fn make_ten_minute_clip() {
     let seconds = 600usize;
     let channels: Vec<Vec<i16>> = [440.0f32, 880.0, 660.0]
         .iter()

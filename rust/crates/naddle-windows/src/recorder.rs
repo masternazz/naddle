@@ -157,14 +157,14 @@ enum Command {
 }
 
 /// Whichever way pictures are turned into H.264 or HEVC (the processor makes only H.264).
-enum Video {
+pub(crate) enum Video {
     Graphics(Box<(Converter, HardwareEncoder)>),
     Processor(Box<SoftwareEncoder>),
 }
 
 impl Video {
     /// The graphics encoder for `format.codec`, or with `processor` the processor (H.264).
-    fn open(
+    pub(crate) fn open(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
         source: (u32, u32),
@@ -186,7 +186,7 @@ impl Video {
         Ok(Self::Graphics(Box::new((converter, encoder))))
     }
 
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         match self {
             Self::Graphics(parts) => parts.1.name.clone(),
             Self::Processor(encoder) => format!("{} (processor)", encoder.name),
@@ -217,14 +217,14 @@ impl Video {
         }
     }
 
-    fn ready(&self) -> bool {
+    pub(crate) fn ready(&self) -> bool {
         match self {
             Self::Graphics(parts) => parts.1.ready() && parts.0.ready(),
             Self::Processor(_) => true,
         }
     }
 
-    fn submit(
+    pub(crate) fn submit(
         &mut self,
         picture: Option<&ID3D11Texture2D>,
         time: Duration,
@@ -239,7 +239,7 @@ impl Video {
         }
     }
 
-    fn poll(&mut self, output: &mut Vec<EncodedFrame>) -> Result<(), CapabilityError> {
+    pub(crate) fn poll(&mut self, output: &mut Vec<EncodedFrame>) -> Result<(), CapabilityError> {
         match self {
             Self::Graphics(parts) => {
                 let first = output.len();
@@ -256,10 +256,22 @@ impl Video {
         }
     }
 
-    fn format(&self) -> Result<VideoFormat, CapabilityError> {
+    pub(crate) fn format(&self) -> Result<VideoFormat, CapabilityError> {
         match self {
             Self::Graphics(parts) => parts.1.format(),
             Self::Processor(encoder) => encoder.format(),
+        }
+    }
+
+    /// Takes every frame still inside the encoder. No pictures can follow.
+    pub(crate) fn finish(&mut self, output: &mut Vec<EncodedFrame>) -> Result<(), CapabilityError> {
+        match self {
+            Self::Graphics(parts) => parts.1.finish(output),
+            Self::Processor(encoder) => {
+                encoder.finish()?;
+                encoder.poll(output);
+                Ok(())
+            }
         }
     }
 }

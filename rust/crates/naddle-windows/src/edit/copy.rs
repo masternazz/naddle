@@ -26,11 +26,6 @@ pub fn export_edit(
     progress: &dyn Fn(f32),
     cancel: &AtomicBool,
 ) -> Result<Vec<KeepRange>, CapabilityError> {
-    if !matches!(request.output, EditOutput::Copy) {
-        return Err(CapabilityError(
-            "exporting for sharing is not built yet".into(),
-        ));
-    }
     if target.exists() {
         return Err(CapabilityError("the new file already exists".into()));
     }
@@ -38,7 +33,11 @@ pub fn export_edit(
     name.push(".partial");
     let partial = PathBuf::from(name);
     let _ = std::fs::remove_file(&partial);
-    let result = run(clip, &partial, request, progress, cancel).and_then(|kept| {
+    let made = match request.output {
+        EditOutput::Copy => run(clip, &partial, request, progress, cancel),
+        EditOutput::Share { .. } => super::share::run(clip, &partial, request, progress, cancel),
+    };
+    let result = made.and_then(|kept| {
         std::fs::rename(&partial, target)?;
         Ok(kept)
     });
@@ -62,7 +61,7 @@ fn run(
         .validate(length, video.tracks.len())
         .map_err(CapabilityError)?;
     let ranges = kept_ranges(&video, &request.keep, length)?;
-    if ranges.len() == 1 && keeps_sound(request, &video.tracks) {
+    if ranges.len() == 1 && keeps_sound(request, &video.tracks, video.has_mix) {
         copy_packets(&video, partial, ranges[0], progress, cancel)?;
     } else {
         remake(clip, &video, partial, request, &ranges, progress, cancel)?;
@@ -195,54 +194,59 @@ fn copy_packets(
 }
 
 /// One finished track: sound goes in as it is made, and packets come out in order.
-struct Output {
+pub(super) struct Output {
     encoder: AacEncoder,
     pending: Vec<i16>,
     packets: u64,
 }
 
 impl Output {
-    fn push(
-        &mut self,
-        pcm: &[i16],
-        out: &IMFSinkWriter,
-        stream: u32,
-        total: i64,
-    ) -> Result<(), CapabilityError> {
+    pub fn new() -> Result<Self, CapabilityError> {
+        Ok(Self {
+            encoder: AacEncoder::new()?,
+            pending: Vec::new(),
+            packets: 0,
+        })
+    }
+
+    /// How the file describes this encoder's packets.
+    pub fn config(&self) -> Result<Vec<u8>, CapabilityError> {
+        self.encoder.user_data()
+    }
+
+    /// Takes sound and returns the packets that are ready to be written.
+    pub fn push(&mut self, pcm: &[i16], total: i64) -> Result<Vec<IMFSample>, CapabilityError> {
         self.pending.extend_from_slice(pcm);
+        let mut out = Vec::new();
         while self.pending.len() >= PACKET * 2 {
             let chunk: Vec<i16> = self.pending.drain(..PACKET * 2).collect();
             let packets = self.encoder.encode(&chunk)?;
-            self.write(packets, out, stream, total)?;
+            self.samples(packets, total, &mut out)?;
         }
-        Ok(())
+        Ok(out)
     }
 
     /// Pads the last packet with silence and empties the encoder.
-    fn finish(
-        &mut self,
-        out: &IMFSinkWriter,
-        stream: u32,
-        total: i64,
-    ) -> Result<(), CapabilityError> {
+    pub fn finish(&mut self, total: i64) -> Result<Vec<IMFSample>, CapabilityError> {
+        let mut out = Vec::new();
         if !self.pending.is_empty() {
             self.pending.resize(PACKET * 2, 0);
             let chunk = std::mem::take(&mut self.pending);
             let packets = self.encoder.encode(&chunk)?;
-            self.write(packets, out, stream, total)?;
+            self.samples(packets, total, &mut out)?;
         }
         let packets = self.encoder.finish()?;
-        self.write(packets, out, stream, total)
+        self.samples(packets, total, &mut out)?;
+        Ok(out)
     }
 
     /// Packet `n` holds the sound from frame `n * 1024`. Packets that begin after the last
     /// picture's time are dropped.
-    fn write(
+    fn samples(
         &mut self,
         packets: Vec<Vec<u8>>,
-        out: &IMFSinkWriter,
-        stream: u32,
         total: i64,
+        out: &mut Vec<IMFSample>,
     ) -> Result<(), CapabilityError> {
         for data in packets {
             let first = self.packets as i64 * PACKET as i64;
@@ -253,17 +257,33 @@ impl Output {
             let at = Duration::from_nanos((first * 1_000_000_000 / RATE) as u64);
             let length = Duration::from_nanos(PACKET as u64 * 1_000_000_000 / RATE as u64);
             let packet = sample(&data, at, length)?;
-            // SAFETY: the sample and writer are live on this thread for the duration of the call.
-            unsafe {
-                packet.SetUINT32(&MFSampleExtension_CleanPoint, 1)?;
-                out.WriteSample(stream, &packet)?;
-            }
+            // SAFETY: the sample is live on this thread.
+            unsafe { packet.SetUINT32(&MFSampleExtension_CleanPoint, 1)? };
+            out.push(packet);
         }
         Ok(())
     }
 }
 
-fn frames_to_ticks(frames: i64) -> i64 {
+fn put(out: &IMFSinkWriter, stream: u32, samples: Vec<IMFSample>) -> Result<(), CapabilityError> {
+    for packet in samples {
+        // SAFETY: the sample and writer are live on this thread for the duration of the call.
+        unsafe { out.WriteSample(stream, &packet)? };
+    }
+    Ok(())
+}
+
+/// `pcm` scaled by `percent`, saturating.
+pub(super) fn scaled(pcm: &[i16], percent: u16) -> Vec<i16> {
+    pcm.iter()
+        .map(|&v| {
+            (i32::from(v) * i32::from(percent) / 100)
+                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+        })
+        .collect()
+}
+
+pub(super) fn frames_to_ticks(frames: i64) -> i64 {
     frames * 10_000_000 / RATE
 }
 
@@ -281,16 +301,13 @@ fn remake(
     let kept: Vec<usize> = (0..request.tracks.len())
         .filter(|&n| !request.tracks[n].muted)
         .collect();
-    let mix = pictures.has_mix;
+    // A clip with every channel muted has no sound at all, not a silent mix.
+    let mix = pictures.has_mix && !kept.is_empty();
     let mut outputs = Vec::new();
     for _ in 0..usize::from(mix) + kept.len() {
-        outputs.push(Output {
-            encoder: AacEncoder::new()?,
-            pending: Vec::new(),
-            packets: 0,
-        });
+        outputs.push(Output::new()?);
     }
-    let config = outputs.first().map(|o| o.encoder.user_data()).transpose()?;
+    let config = outputs.first().map(Output::config).transpose()?;
     let audio_types = outputs
         .iter()
         .map(|_| aac_type(config.as_deref()))
@@ -343,19 +360,22 @@ fn remake(
                         *total += i32::from(*value) * gain / 100;
                     }
                 }
-                outputs[usize::from(mix) + j].push(
-                    &pcm,
-                    &out,
-                    1 + (usize::from(mix) + j) as u32,
-                    total,
-                )?;
+                // With no mix the track is the only sound there is, so the volume is its own.
+                let own = if mix {
+                    pcm
+                } else {
+                    scaled(&pcm, edit.volume_percent)
+                };
+                let packets = outputs[usize::from(mix) + j].push(&own, total)?;
+                put(&out, 1 + (usize::from(mix) + j) as u32, packets)?;
             }
             if mix {
                 let pcm: Vec<i16> = sum
                     .iter()
                     .map(|&v| v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16)
                     .collect();
-                outputs[0].push(&pcm, &out, 1, total)?;
+                let packets = outputs[0].push(&pcm, total)?;
+                put(&out, 1, packets)?;
             }
             done += count as i64;
             // The picture up to the end of what was just written.
@@ -367,7 +387,8 @@ fn remake(
         written += frames;
     }
     for (n, output) in outputs.iter_mut().enumerate() {
-        output.finish(&out, 1 + n as u32, total)?;
+        let packets = output.finish(total)?;
+        put(&out, 1 + n as u32, packets)?;
     }
     // SAFETY: the writer was started above and is finished exactly once.
     unsafe { out.Finalize()? };

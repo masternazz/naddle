@@ -4,6 +4,7 @@
 mod copy;
 mod details;
 mod preview;
+mod share;
 mod sound;
 
 pub use copy::export_edit;
@@ -42,9 +43,17 @@ pub(crate) struct Source {
 
 impl Source {
     pub fn open(clip: &Path) -> Result<Self, CapabilityError> {
+        Self::open_with(clip, None)
+    }
+
+    /// `attributes` configure the reader (a Direct3D device for decoding on the graphics card).
+    pub fn open_with(
+        clip: &Path,
+        attributes: Option<&IMFAttributes>,
+    ) -> Result<Self, CapabilityError> {
         // SAFETY: the reader lives on this thread; the calls take only valid local pointers.
         unsafe {
-            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(clip), None)?;
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(clip), attributes)?;
             let mut types: Vec<IMFMediaType> = Vec::new();
             while let Ok(kind) = reader.GetNativeMediaType(types.len() as u32, 0) {
                 types.push(kind);
@@ -165,5 +174,7 @@ pub(crate) fn seconds_to_ticks(seconds: f64) -> i64 {
     ticks(Duration::from_secs_f64(seconds.max(0.0)))
 }
 
+#[cfg(test)]
+mod share_tests;
 #[cfg(test)]
 mod tests;
