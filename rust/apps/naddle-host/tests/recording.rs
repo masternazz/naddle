@@ -118,7 +118,7 @@ fn the_hotkey_toggles_the_recording() {
 }
 
 #[test]
-fn after_a_crash_an_unreadable_session_is_removed_and_a_clip_partial_is_kept() {
+fn after_a_crash_only_an_empty_session_is_removed() {
     let rig = Rig::new("crash");
     let clips = rig.dir.join("clips");
     fs::create_dir_all(&clips).unwrap();
@@ -137,8 +137,10 @@ fn after_a_crash_an_unreadable_session_is_removed_and_a_clip_partial_is_kept() {
     journal.begin(&clip).unwrap();
     drop(journal);
     let moved = RecoveryJournal::open(&path).unwrap().recover().unwrap();
-    assert_eq!(moved, [clips.join("a 3.mp4.partial.incomplete")]);
-    assert_eq!(rig.files(), ["a 3.mp4.partial.incomplete"]);
+    // A session without a readable picture is still kept: this PC may only lack the decoder.
+    let (kept, clip) = ("a session 1.mp4", "a 3.mp4.partial.incomplete");
+    assert_eq!(moved, [clips.join(kept), clips.join(clip)]);
+    assert_eq!(rig.files(), [clip, kept]);
 }
 
 #[test]

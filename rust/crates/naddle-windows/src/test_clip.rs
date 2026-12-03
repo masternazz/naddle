@@ -1,10 +1,11 @@
 //! A short real MP4 of synthetic frames, made through the existing encoder and writer. Tests only.
 
+use crate::aac::AudioPipeline;
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::write_mp4;
 use crate::software::SoftwareEncoder;
 use crate::video::{create_device, create_texture};
-use naddle_core::{ClipJob, VideoFrame};
+use naddle_core::{AudioRoute, ClipJob, VideoFrame};
 use std::sync::Arc;
 use std::time::Duration;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -59,13 +60,27 @@ pub(crate) fn write_synthetic_clip(path: &std::path::Path) -> bool {
             })
         })
         .collect();
+    // Two sources with sound, so the clip has their mix as well: three audio tracks.
+    let routes = [AudioRoute::System, AudioRoute::Microphone];
+    let (mut audio, mut audio_config) = (Vec::new(), Vec::new());
+    if let Ok(mut pipeline) = AudioPipeline::new(&routes) {
+        audio_config = pipeline.user_data.clone();
+        for piece in 0..300u64 {
+            let start = Duration::from_millis(piece * 10);
+            for route in routes {
+                pipeline.push(route, start, &[3_000; 960]);
+            }
+            let packets = pipeline.advance(start + Duration::from_millis(30)).unwrap();
+            audio.extend(packets.into_iter().map(Arc::new));
+        }
+    }
     let job = ClipJob {
         id: 0,
         zero: Duration::ZERO,
         video,
-        audio: Vec::new(),
+        audio,
     };
     let format = encoder.format().unwrap();
-    write_mp4(path, &format, &[], &job, &[]).unwrap();
+    write_mp4(path, &format, &audio_config, &job, &routes).unwrap();
     true
 }

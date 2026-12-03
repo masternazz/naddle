@@ -63,7 +63,7 @@ impl RecoveryJournal {
 
     /// Renames leftover `.partial` files to `.incomplete` and returns their new paths. A leftover
     /// session recording is instead made a playable `.mp4` (it is fragmented, so it holds all but
-    /// its last moments), or removed if nothing in it can be read. Nothing else is deleted, and
+    /// its last moments), or removed if it is empty. Nothing else is deleted, and
     /// any other file is left alone whatever the journal says.
     pub fn recover(&mut self) -> Result<Vec<PathBuf>, StoreError> {
         let mut moved = Vec::new();
@@ -101,8 +101,7 @@ impl RecoveryJournal {
     }
 }
 
-/// Names a crashed session's file as its video and checks that it can be read. `Ok(None)` means
-/// it held nothing readable and was removed; `Err` means it could not be moved yet.
+/// Names a crashed session's file as its video. `Ok(None)` means it was empty and was removed; `Err` means it could not be moved yet.
 fn keep_session(partial: &Path) -> Result<Option<PathBuf>, ()> {
     if partial.metadata().is_ok_and(|file| file.len() == 0) {
         let _ = fs::remove_file(partial);
@@ -113,11 +112,9 @@ fn keep_session(partial: &Path) -> Result<Option<PathBuf>, ()> {
         target.set_extension("recovered.mp4");
     }
     fs::rename(partial, &target).map_err(|_| ())?;
-    if naddle_windows::write_thumbnail(&target).is_ok() {
-        return Ok(Some(target));
-    }
-    let _ = fs::remove_file(&target);
-    Ok(None)
+    // Kept whether or not a picture can be made of it: this PC may lack the decoder.
+    let _ = naddle_windows::write_thumbnail(&target);
+    Ok(Some(target))
 }
 
 fn empty() -> Pending {

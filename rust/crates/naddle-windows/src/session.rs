@@ -459,18 +459,13 @@ mod tests {
         );
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&trimmed);
-        eprintln!(
-            "{streams} streams, {pictures} pictures (writer said {}), {duration:.2} s, trim {cut:?}",
-            end.frames
-        );
+        assert!(cut.unwrap() <= Duration::from_secs(1));
         // The picture, the mix, and the two routes.
         assert!(thumbnail.is_ok(), "thumbnail: {thumbnail:?}");
         assert_eq!(streams, 4);
         assert_eq!(pictures as u64, end.frames);
         assert!((60..=130).contains(&pictures), "{pictures} pictures");
         assert!((2.0..=4.5).contains(&duration), "{duration} s");
-        // Trimming a clip with sound fails the same way for an ordinary saved clip, so it is
-        // reported rather than asserted here.
     }
 
     #[test]

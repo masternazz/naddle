@@ -306,6 +306,8 @@ mod tests {
             let on_disk: Vec<_> = video
                 .iter()
                 .map(|f| {
+                    // Chunks this small would fill the queue at once, which counts as a slow disk.
+                    std::thread::sleep(Duration::from_millis(2));
                     Arc::new(VideoFrame {
                         start: f.start,
                         duration: f.duration,
