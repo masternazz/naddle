@@ -151,7 +151,9 @@ fn the_host_answers_while_a_clip_is_being_written() {
     let host = Arc::new(HostService::new(lifecycle));
     let saving = {
         let host = host.clone();
-        std::thread::spawn(move || host.perform(naddle_host::HotkeyAction::Save(30)))
+        std::thread::spawn(move || {
+            host.perform(&naddle_core::HotkeyAction::SaveReplay { seconds: 30 })
+        })
     };
     std::thread::sleep(Duration::from_millis(200));
     let asked = std::time::Instant::now();

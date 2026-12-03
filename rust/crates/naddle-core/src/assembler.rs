@@ -15,9 +15,12 @@ const FRAME_VALUES: usize = FRAME_SAMPLES * 2;
 const LATE_LIMIT: Duration = Duration::from_millis(100);
 /// Timestamps wander by a fraction of a buffer. A packet within this many samples (10 ms) of where
 /// the last one ended is treated as its continuation, so jitter makes no clicks; anything further
-/// is a real gap or overlap. This is also what bounds clock drift: device and system clocks differ
-/// by parts per million, and the difference is corrected whenever it grows past this.
+/// is a real gap or overlap.
 const JITTER: u64 = 480;
+/// Device and system clocks differ by parts per million. Once the smoothed difference passes this
+/// many samples, one sample per packet is repeated or dropped, which nobody hears; waiting for
+/// [`JITTER`] would cut or pad 10 ms every few minutes.
+const DRIFT: f64 = 24.0;
 /// Packets stamped further ahead than this are ignored, so a bad timestamp cannot grow memory.
 const MAX_AHEAD: u64 = SAMPLE_RATE as u64 * 10;
 
@@ -47,6 +50,8 @@ struct Lane {
     base: u64,
     /// Where the last real sample ended.
     end: Option<u64>,
+    /// How far packets start after the previous one ended, smoothed, in samples.
+    drift: f64,
     /// Emitted frames the mix has not used yet.
     unmixed: VecDeque<Vec<i16>>,
 }
@@ -73,6 +78,7 @@ impl Assembler {
                     live: VecDeque::new(),
                     base: 0,
                     end: None,
+                    drift: 0.0,
                     unmixed: VecDeque::new(),
                 })
                 .collect(),
@@ -89,14 +95,28 @@ impl Assembler {
         };
         let mut pcm = &pcm[..pcm.len() / 2 * 2];
         let mut at = samples_at(start);
+        let mut longer = Vec::new();
         if let Some(end) = lane.end {
             if at.abs_diff(end) <= JITTER {
+                lane.drift += (at as f64 - end as f64 - lane.drift) / 64.0;
                 at = end;
+                if lane.drift > DRIFT && pcm.len() >= 2 {
+                    longer.extend_from_slice(pcm);
+                    longer.extend_from_slice(&pcm[pcm.len() - 2..]);
+                    pcm = &longer;
+                    lane.drift -= 1.0;
+                } else if lane.drift < -DRIFT && pcm.len() > 2 {
+                    pcm = &pcm[..pcm.len() - 2];
+                    lane.drift += 1.0;
+                }
             } else if at < end {
                 // A real overlap: the earlier sound stays.
                 let skip = ((end - at) as usize * 2).min(pcm.len());
                 pcm = &pcm[skip..];
                 at = end;
+                lane.drift = 0.0;
+            } else {
+                lane.drift = 0.0;
             }
         }
         // Whatever was already emitted cannot change.
@@ -298,7 +318,12 @@ mod tests {
         for k in 0..30_000u64 {
             let real = Duration::from_micros(k * 10_010);
             assembler.push(MIC, real, &vec![5; 480 * 2]);
-            grid += assembler.advance(real + ms(30)).len() as u64;
+            let frames = assembler.advance(real + ms(30));
+            assert!(
+                frames.iter().all(|frame| !frame.pcm.contains(&0)),
+                "the correction must not be a burst of silence"
+            );
+            grid += frames.len() as u64;
         }
         let elapsed = 30_000 * 10_010 * 48 / 1_000; // samples of real time
         let emitted = grid * FRAME_SAMPLES as u64;

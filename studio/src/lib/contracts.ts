@@ -22,6 +22,8 @@ export interface HostStatus {
   audio_routes: AudioRoute[];
   revision: number;
   detail: string | null;
+  /** Chords another program already holds, as text such as `Ctrl+Shift+F8`. */
+  unavailable_hotkeys: string[];
 }
 
 /** `status` is null while the recorder is not running. */
@@ -32,6 +34,13 @@ export interface Snapshot {
 
 export type CaptureMode = "AutoGame" | { Display: string } | { Window: string };
 export type FocusPrivacy = "MaskVideoKeepMic" | "PauseCapture" | "Continue";
+
+export type HotkeyAction = { SaveReplay: { seconds: number } } | "PauseResume" | "Marker";
+
+export interface HotkeyBinding {
+  keys: string;
+  action: HotkeyAction;
+}
 
 export interface Settings {
   replay_seconds: number;
@@ -44,7 +53,18 @@ export interface Settings {
   microphone: boolean;
   system_audio: boolean;
   excluded_executables: string[];
+  /** null is the native height. */
+  output_height: number | null;
+  codec: "H264" | "Hevc";
+  microphone_device: string | null;
+  output_device: string | null;
+  separate_audio: boolean;
+  voice_programs: string[];
+  buffer: "Auto" | "Memory" | "Disk";
 }
+
+/** The presets the Rust side recommends. */
+export type QualityPreset = "Low" | "Medium" | "High" | "Native";
 
 export interface Overrides {
   replay_seconds: number | null;
@@ -52,6 +72,7 @@ export interface Overrides {
   bitrate_bits_per_second: number | null;
   microphone: boolean | null;
   system_audio: boolean | null;
+  output_height: "Native" | { Height: number } | null;
 }
 
 export interface Profile {
@@ -65,6 +86,8 @@ export interface Config {
   clip_root: string;
   defaults: Settings;
   profiles: Profile[];
+  hotkeys: HotkeyBinding[];
+  save_sound: boolean;
 }
 
 export interface Display {

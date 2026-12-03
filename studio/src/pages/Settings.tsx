@@ -1,22 +1,136 @@
 import { useEffect, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
-import type { Display, FocusPrivacy, Settings } from "../lib/contracts";
+import type { Display, FocusPrivacy, HotkeyAction, HotkeyBinding, Settings } from "../lib/contracts";
 import { useConfig } from "./useConfig";
 import { V2Import } from "./V2Import";
 
 const GB = 1024 ** 3;
 
+type Preset = "Low" | "Medium" | "High" | "Native";
+const PRESET_NAMES: Preset[] = ["Low", "Medium", "High", "Native"];
+const PRESETS: Record<Preset, Pick<Settings, "output_height" | "frames_per_second" | "bitrate_bits_per_second">> = {
+  Low: { output_height: 720, frames_per_second: 30, bitrate_bits_per_second: 5_000_000 },
+  Medium: { output_height: 1080, frames_per_second: 60, bitrate_bits_per_second: 12_000_000 },
+  High: { output_height: 1440, frames_per_second: 60, bitrate_bits_per_second: 20_000_000 },
+  Native: { output_height: null, frames_per_second: 60, bitrate_bits_per_second: 30_000_000 },
+};
+
+/** The preset whose values these are, or "Custom". */
+function presetOf(settings: Settings): Preset | "Custom" {
+  return PRESET_NAMES.find((name) => {
+    const preset = PRESETS[name];
+    return preset.output_height === settings.output_height
+      && preset.frames_per_second === settings.frames_per_second
+      && preset.bitrate_bits_per_second === settings.bitrate_bits_per_second;
+  }) ?? "Custom";
+}
+
+/** Size of a full replay in MB: video plus 192 kbit/s per audio track. Mirrors naddle-core. */
+function estimateMb(settings: Settings): number {
+  const tracks = settings.separate_audio
+    ? Number(settings.microphone) + Number(settings.system_audio)
+    : Number(settings.microphone || settings.system_audio);
+  const bitsPerSecond = settings.bitrate_bits_per_second + tracks * 192_000;
+  return Math.round((bitsPerSecond * settings.replay_seconds) / 8 / 1_000_000);
+}
+
+const NAMED_KEYS: Record<string, string> = {
+  Insert: "Insert", Delete: "Delete", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown",
+  ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
+  Pause: "Pause", PrintScreen: "PrintScreen", ScrollLock: "ScrollLock",
+  NumpadAdd: "NumpadAdd", NumpadSubtract: "NumpadSubtract", NumpadMultiply: "NumpadMultiply",
+  NumpadDecimal: "NumpadDecimal", NumpadDivide: "NumpadDivide",
+};
+
+/** The chord text for a key press, or null for a modifier alone or a key Naddle cannot bind. */
+function chordFrom(event: React.KeyboardEvent): string | null {
+  const code = event.code;
+  let key = NAMED_KEYS[code];
+  const letter = /^Key([A-Z])$/.exec(code);
+  const digit = /^(?:Digit|Numpad)([0-9])$/.exec(code);
+  const fkey = /^F(\d{1,2})$/.exec(code);
+  if (letter) key = letter[1];
+  else if (digit) key = code.startsWith("Numpad") ? `Numpad${digit[1]}` : digit[1];
+  else if (fkey && Number(fkey[1]) >= 1 && Number(fkey[1]) <= 24 && Number(fkey[1]) !== 12) key = `F${fkey[1]}`;
+  if (!key) return null;
+  const modifiers = [
+    event.ctrlKey && "Ctrl",
+    event.altKey && "Alt",
+    event.shiftKey && "Shift",
+    event.metaKey && "Win",
+  ].filter(Boolean);
+  return [...modifiers, key].join("+");
+}
+
+function HotkeyRow({ binding, taken, onChange, onRemove }: {
+  binding: HotkeyBinding;
+  taken: boolean;
+  onChange: (next: HotkeyBinding) => void;
+  onRemove: () => void;
+}) {
+  const kind = typeof binding.action === "string" ? binding.action : "SaveReplay";
+  const seconds = typeof binding.action === "string" ? 30 : binding.action.SaveReplay.seconds;
+  const setAction = (action: HotkeyAction) => onChange({ ...binding, action });
+  return (
+    <div className="hotkey-row">
+      <select aria-label="Action" value={kind}
+        onChange={(e) => setAction(e.target.value === "SaveReplay" ? { SaveReplay: { seconds } } : (e.target.value as "PauseResume" | "Marker"))}>
+        <option value="SaveReplay">Save the last</option>
+        <option value="PauseResume">Pause or resume</option>
+      </select>
+      {kind === "SaveReplay" ? (
+        <input aria-label="Seconds" type="number" min={5} max={1200} required value={seconds}
+          onChange={(e) => setAction({ SaveReplay: { seconds: Number(e.target.value) } })} />
+      ) : <span className="note">&nbsp;</span>}
+      <div>
+        <input aria-label="Keys" readOnly placeholder="Press keys" value={binding.keys}
+          onKeyDown={(e) => {
+            const chord = chordFrom(e);
+            if (!chord) return;
+            e.preventDefault();
+            onChange({ ...binding, keys: chord });
+          }} />
+        {taken && <span className="taken">In use by another program</span>}
+      </div>
+      <button type="button" onClick={onRemove}>Remove</button>
+    </div>
+  );
+}
+
 export function SettingsPage({ run }: { run: Run }) {
   const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
   const [displays, setDisplays] = useState<Display[]>([]);
+  const [taken, setTaken] = useState<string[]>([]);
+  const [custom, setCustom] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
+    api.status().then((snapshot) => setTaken(snapshot.status?.unavailable_hotkeys ?? []), () => setTaken([]));
   }, []);
   if (!draft) return <p className="empty">Loading settings…</p>;
 
   const settings = draft.defaults;
   const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...settings, ...edit } });
+  const shownPreset = custom ? "Custom" : presetOf(settings);
+  const choosePreset = (name: string) => {
+    if (name === "Custom") {
+      setCustom(true);
+      return;
+    }
+    setCustom(false);
+    set(PRESETS[name as Preset]);
+  };
+  const recommend = async () => {
+    try {
+      const name = (await api.recommendedQuality()) as Preset;
+      setCustom(false);
+      set(PRESETS[name]);
+      setNote(`Set to ${name} for this PC.`);
+    } catch (error) {
+      setNote(`Could not check this PC: ${String(error)}`);
+    }
+  };
   const capture =
     typeof settings.capture === "string"
       ? settings.capture
@@ -61,20 +175,48 @@ export function SettingsPage({ run }: { run: Run }) {
           <input type="number" min={5} max={1200} required value={settings.replay_seconds}
             onChange={(e) => set({ replay_seconds: Number(e.target.value) })} />
         </label>
+        <p className="note">About {estimateMb(settings)} MB for a full replay.</p>
         <label>
-          Frames per second
-          <select value={settings.frames_per_second}
-            onChange={(e) => set({ frames_per_second: Number(e.target.value) })}>
-            {[...new Set([30, 60, 120, settings.frames_per_second])].sort((a, b) => a - b).map((fps) => (
-              <option key={fps}>{fps}</option>
-            ))}
+          Quality preset
+          <select value={shownPreset} onChange={(e) => choosePreset(e.target.value)}>
+            <option value="Low">Low: 720p, 30 fps, 5 Mbps</option>
+            <option value="Medium">Medium: 1080p, 60 fps, 12 Mbps</option>
+            <option value="High">High: 1440p, 60 fps, 20 Mbps</option>
+            <option value="Native">Native: screen size, 60 fps, 30 Mbps</option>
+            <option value="Custom">Custom</option>
           </select>
         </label>
-        <label>
-          Quality (Mbps)
-          <input type="number" min={1} max={150} required value={settings.bitrate_bits_per_second / 1_000_000}
-            onChange={(e) => set({ bitrate_bits_per_second: Math.round(Number(e.target.value) * 1_000_000) })} />
-        </label>
+        <button type="button" onClick={recommend}>Recommended for this PC</button>
+        {note && <p className="note">{note}</p>}
+        {shownPreset === "Custom" && (
+          <>
+            <label>
+              Height
+              <select value={settings.output_height ?? ""}
+                onChange={(e) => set({ output_height: e.target.value === "" ? null : Number(e.target.value) })}>
+                <option value="">Native (screen size)</option>
+                <option value="1440">1440p</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="480">480p</option>
+              </select>
+            </label>
+            <label>
+              Frames per second
+              <select value={settings.frames_per_second}
+                onChange={(e) => set({ frames_per_second: Number(e.target.value) })}>
+                {[...new Set([30, 60, 120, settings.frames_per_second])].sort((a, b) => a - b).map((fps) => (
+                  <option key={fps}>{fps}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Quality (Mbps)
+              <input type="number" min={1} max={150} required value={settings.bitrate_bits_per_second / 1_000_000}
+                onChange={(e) => set({ bitrate_bits_per_second: Math.round(Number(e.target.value) * 1_000_000) })} />
+            </label>
+          </>
+        )}
         <label>
           Encoder
           <select value={settings.encoder} onChange={(e) => set({ encoder: e.target.value as Settings["encoder"] })}>
@@ -82,10 +224,6 @@ export function SettingsPage({ run }: { run: Run }) {
             <option value="Cpu">Processor</option>
           </select>
         </label>
-        <p className="note">
-          About {Math.round((settings.bitrate_bits_per_second * settings.replay_seconds) / 8 / 1_000_000)} MB of memory
-          for a full buffer.
-        </p>
       </fieldset>
 
       <fieldset>
@@ -124,10 +262,24 @@ export function SettingsPage({ run }: { run: Run }) {
         </label>
       </fieldset>
 
+      <fieldset>
+        <legend>Hotkeys</legend>
+        {draft.hotkeys.map((binding, index) => (
+          <HotkeyRow key={index} binding={binding}
+            taken={taken.some((chord) => chord.toLowerCase() === binding.keys.toLowerCase())}
+            onChange={(next) => setDraft({ ...draft, hotkeys: draft.hotkeys.map((item, at) => (at === index ? next : item)) })}
+            onRemove={() => setDraft({ ...draft, hotkeys: draft.hotkeys.filter((_, at) => at !== index) })} />
+        ))}
+        <button type="button" onClick={() => setDraft({ ...draft, hotkeys: [...draft.hotkeys, { keys: "", action: { SaveReplay: { seconds: 30 } } }] })}>
+          Add hotkey
+        </button>
+        <p className="note">Hotkeys work while the recorder runs. Windows keys and F12 are not available.</p>
+      </fieldset>
+
       <V2Import run={run} onChanged={reload} />
 
       <div className="savebar">
-        <button type="submit" className="primary" disabled={!changed}>Save settings</button>
+        <button type="submit" className="primary" disabled={!changed || draft.hotkeys.some((binding) => !binding.keys)}>Save settings</button>
         <button type="button" disabled={!changed} onClick={discard}>Discard</button>
         <span className="note">Changing capture or quality restarts the buffer.</span>
       </div>

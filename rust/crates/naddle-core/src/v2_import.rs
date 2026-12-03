@@ -151,6 +151,7 @@ pub fn import_v2(text: &str, default_clip_root: PathBuf) -> Result<V2Import, Str
             ),
             microphone: (theirs.microphone != base.microphone).then_some(theirs.microphone),
             system_audio: (theirs.system_audio != base.system_audio).then_some(theirs.system_audio),
+            output_height: None,
         };
         config.profiles.push(GameProfile {
             name,

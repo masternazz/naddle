@@ -529,6 +529,11 @@ fn run(
             }
         }
     };
+    // Kept apart, since the buffer still holds packets if the encoder later fails.
+    let audio_config = audio
+        .as_ref()
+        .map(|a| a.user_data.clone())
+        .unwrap_or_default();
 
     let interval = Duration::from_secs(1) / frames_per_second;
     let mut replay = ReplayBuffer::new(options.retention, 2);
@@ -573,10 +578,7 @@ fn run(
                             .map_err(|error| format!("nothing to save: {error:?}"))?;
                         Ok(Frozen {
                             format,
-                            audio_config: audio
-                                .as_ref()
-                                .map(|a| a.user_data.clone())
-                                .unwrap_or_default(),
+                            audio_config: audio_config.clone(),
                             job,
                         })
                     });

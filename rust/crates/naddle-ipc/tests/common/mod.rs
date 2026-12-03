@@ -37,6 +37,7 @@ impl HostHandler for Fake {
             audio_routes: vec![AudioRoute::Microphone],
             revision: 7,
             detail: None,
+            unavailable_hotkeys: Vec::new(),
         }
     }
 

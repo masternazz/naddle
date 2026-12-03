@@ -54,4 +54,7 @@ pub struct HostStatus {
     /// Configuration revision; it only increases.
     pub revision: u64,
     pub detail: Option<String>,
+    /// Chords another program already holds, as their text.
+    #[serde(default)]
+    pub unavailable_hotkeys: Vec<String>,
 }

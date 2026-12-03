@@ -1,9 +1,11 @@
 //! The Host's capture port, backed by the Windows recorder.
 
 use crate::{CapturePort, CaptureStart, ClipWriter};
-use naddle_core::{AudioRoute, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow};
+use naddle_core::{
+    AudioRoute, CaptureMode, EncoderChoice, FocusPrivacy, GameWindow, parse_window_value,
+};
 use naddle_windows::{Recorder, RecorderOptions, SourceHandle, capture};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -11,8 +13,6 @@ pub struct WindowsCapture {
     recorder: Option<Recorder>,
     /// The length asked for at start, which bounds what a save can return.
     retention: Duration,
-    /// A chosen window and the process that owned it when it was first captured.
-    bound: Option<(isize, u32)>,
 }
 
 /// Turns saved settings into a live handle. Window handles are only valid for this session.
@@ -24,35 +24,30 @@ fn source(mode: &CaptureMode, game: Option<&GameWindow>) -> Result<SourceHandle,
             .find(|display| display.id == *id)
             .map(capture::Display::source)
             .ok_or_else(|| "the chosen display is not connected".into()),
-        CaptureMode::Window(id) => id
-            .strip_prefix("window:0x")
-            .and_then(|hex| isize::from_str_radix(hex, 16).ok())
-            .map(SourceHandle::Window)
-            .ok_or_else(|| "the chosen window is not valid".into()),
+        CaptureMode::Window(value) => {
+            window_target(value).map(|(window, _)| SourceHandle::Window(window))
+        }
         CaptureMode::AutoGame => game
             .map(|game| SourceHandle::Window(game.window))
             .ok_or_else(|| "no game has been chosen".into()),
     }
 }
 
-impl WindowsCapture {
-    /// Refuses a window handle that now belongs to something else.
-    fn check_owner(&mut self, window: isize, game: Option<&GameWindow>) -> Result<(), String> {
-        let (process, executable) =
-            naddle_windows::window_owner(window).ok_or("the chosen window is closed")?;
-        let same = match game {
-            Some(game) => game.executable == executable,
-            None => self
-                .bound
-                .is_none_or(|(bound, owner)| bound != window || owner == process),
-        };
-        if !same {
-            return Err("the chosen window is closed".into());
-        }
-        if game.is_none() {
-            self.bound = Some((window, process));
-        }
+fn window_target(value: &str) -> Result<(isize, PathBuf), String> {
+    parse_window_value(value).ok_or_else(|| "the chosen window needs choosing again".into())
+}
+
+/// Window handles are reused, so a saved one is only trusted while the same program owns it.
+fn check_owner(window: isize, expected: &Path) -> Result<(), String> {
+    let (_, executable) =
+        naddle_windows::window_owner(window).ok_or("the chosen window is closed")?;
+    if executable
+        .as_os_str()
+        .eq_ignore_ascii_case(expected.as_os_str())
+    {
         Ok(())
+    } else {
+        Err("the chosen window is closed; choose the window again".into())
     }
 }
 
@@ -67,10 +62,16 @@ impl CapturePort for WindowsCapture {
             routes.push(AudioRoute::Microphone);
         }
         let retention = Duration::from_secs(settings.replay_seconds.into());
-        let target = source(&settings.capture, plan.game.as_ref())?;
-        if let SourceHandle::Window(window) = target {
-            self.check_owner(window, plan.game.as_ref())?;
+        // Auto Game may retry a window some time after it was seen.
+        match (&settings.capture, &plan.game) {
+            (CaptureMode::Window(value), _) => {
+                let (window, executable) = window_target(value)?;
+                check_owner(window, &executable)?;
+            }
+            (CaptureMode::AutoGame, Some(game)) => check_owner(game.window, &game.executable)?,
+            _ => {}
         }
+        let target = source(&settings.capture, plan.game.as_ref())?;
         let recorder = Recorder::start(RecorderOptions {
             source: target,
             // An explicitly chosen target is recorded whatever is in front.
@@ -81,7 +82,7 @@ impl CapturePort for WindowsCapture {
             routes,
             force_cpu: settings.encoder == EncoderChoice::Cpu,
             adapter_vendor: None,
-            output_height: None,
+            output_height: settings.output_height,
             synthetic_audio: false,
             start_paused: plan.paused,
         })

@@ -1,10 +1,7 @@
 //! Wires the Host together and runs it until the user quits.
 
-use crate::{
-    CapturePort, FileSettings, HostLifecycle, HostService, HotkeyAction, RecoveryJournal,
-    default_hotkeys,
-};
-use naddle_core::{GameWindow, HostStatus, RecorderPhase, Settle};
+use crate::{CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal};
+use naddle_core::{Chord, GameWindow, HostStatus, HotkeyAction, RecorderPhase, Settle};
 use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
 use naddle_windows::{ShellEvent, TrayAction};
 use std::error::Error;
@@ -52,14 +49,19 @@ impl HostApp {
 
     /// Runs until Quit, Ctrl+C or the end of `events`, then shuts down in order.
     /// `tray` receives the tooltip text and, for a finished save, a message to pop up.
+    /// `register` replaces the system hotkeys and returns the indexes another program holds.
     pub async fn run(
         self,
         mut events: Receiver<ShellEvent>,
         tray: impl Fn(&str, Option<&str>),
+        register: impl Fn(&[Chord]) -> Vec<usize>,
     ) -> Result<(), Box<dyn Error>> {
         let Self { service, server } = self;
         check_health(&service);
         service.lifecycle().start();
+        // The chords and actions in force; a hotkey event indexes into this list.
+        let mut applied = Vec::new();
+        apply_hotkeys(&service, &register, &mut applied);
         let mut serving = tokio::spawn(server.run());
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let mut reported = None;
@@ -71,9 +73,20 @@ impl HostApp {
             tokio::select! {
                 event = events.recv() => match event {
                     None | Some(ShellEvent::Tray(TrayAction::Quit)) => break Ok(()),
-                    Some(event) => {
-                        actions.spawn(dispatch(service.clone(), event));
+                    Some(ShellEvent::Hotkey(index)) => {
+                        if let Some((_, action)) = applied.get(index) {
+                            actions.spawn(dispatch(service.clone(), Some(action.clone())));
+                        }
                     }
+                    Some(ShellEvent::Tray(TrayAction::SaveReplay)) => {
+                        // The same save as the first default hotkey.
+                        let action = HotkeyAction::SaveReplay { seconds: 30 };
+                        actions.spawn(dispatch(service.clone(), Some(action)));
+                    }
+                    Some(ShellEvent::Tray(TrayAction::PauseResume)) => {
+                        actions.spawn(dispatch(service.clone(), Some(HotkeyAction::PauseResume)));
+                    }
+                    Some(ShellEvent::Tray(TrayAction::OpenStudio)) => open_studio(),
                 },
                 Some(done) = actions.join_next() => {
                     if let Some(message) = done?? {
@@ -81,6 +94,7 @@ impl HostApp {
                     }
                 }
                 _ = tick.tick() => {
+                    apply_hotkeys(&service, &register, &mut applied);
                     let service = service.clone();
                     // A window must stay in front for a moment before Auto Game takes it.
                     let game = front.observe(naddle_windows::foreground(), started.elapsed());
@@ -108,6 +122,32 @@ impl HostApp {
     }
 }
 
+/// Registers the saved hotkeys whenever they differ from the ones in force.
+fn apply_hotkeys(
+    service: &HostService,
+    register: &impl Fn(&[Chord]) -> Vec<usize>,
+    applied: &mut Vec<(Chord, HotkeyAction)>,
+) {
+    // A binding that does not parse is skipped; saving validates them, so this is a guard only.
+    let wanted: Vec<(Chord, HotkeyAction)> = service
+        .lifecycle()
+        .hotkeys()
+        .into_iter()
+        .filter_map(|binding| Some((binding.chord().ok()?, binding.action)))
+        .collect();
+    if wanted == *applied {
+        return;
+    }
+    let chords: Vec<Chord> = wanted.iter().map(|(chord, _)| chord.clone()).collect();
+    let taken = register(&chords)
+        .into_iter()
+        .filter_map(|index| chords.get(index))
+        .map(ToString::to_string)
+        .collect();
+    service.lifecycle().set_unavailable_hotkeys(taken);
+    *applied = wanted;
+}
+
 fn observe(service: &HostService, game: Option<&GameWindow>) {
     service.lifecycle().observe_foreground(game);
 }
@@ -133,26 +173,19 @@ fn tooltip(status: &HostStatus) -> String {
     format!("Naddle: {state}")
 }
 
-/// Carries out a tray or hotkey action. A save returns the message that confirms it.
+/// Carries out a hotkey or tray action. A save returns the message that confirms it.
 async fn dispatch(
     service: Arc<HostService>,
-    event: ShellEvent,
+    action: Option<HotkeyAction>,
 ) -> Result<Option<String>, tokio::task::JoinError> {
     tokio::task::spawn_blocking(move || {
-        let action = match event {
-            ShellEvent::Hotkey(index) => default_hotkeys().get(index).map(|(_, action)| *action),
-            ShellEvent::Tray(TrayAction::SaveReplay) => Some(default_hotkeys()[0].1),
-            ShellEvent::Tray(TrayAction::PauseResume) => Some(HotkeyAction::TogglePause),
-            ShellEvent::Tray(TrayAction::OpenStudio) => {
-                open_studio();
-                None
-            }
-            ShellEvent::Tray(TrayAction::Quit) => None,
-        }?;
-        let code = service.perform(action);
+        let action = action?;
+        let code = service.perform(&action);
         match action {
-            HotkeyAction::Save(_) if code == ReplyCode::Ok => Some("Replay saved.".into()),
-            HotkeyAction::Save(_) => Some(
+            HotkeyAction::SaveReplay { .. } if code == ReplyCode::Ok => {
+                Some("Replay saved.".into())
+            }
+            HotkeyAction::SaveReplay { .. } => Some(
                 service
                     .status_now()
                     .detail
