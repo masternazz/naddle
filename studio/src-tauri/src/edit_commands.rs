@@ -178,9 +178,11 @@ pub fn cancel_edit() {
     }
 }
 
-/// The editor is closed: its preview files are not needed.
+/// The editor is closed: its preview files are not needed, and one still being made removes its
+/// own file when it stops.
 #[tauri::command]
 pub fn close_editor() -> Outcome<()> {
+    cancel_edit();
     empty(&preview_folder()?);
     Ok(())
 }
