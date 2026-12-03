@@ -238,6 +238,12 @@ export function SettingsPage({ run }: { run: Run }) {
             onChange={(e) => set({ microphone: e.target.checked })} />
           Record the microphone
         </label>
+        <label className="check">
+          <input type="checkbox" checked={draft.save_sound}
+            onChange={(e) => setDraft({ ...draft, save_sound: e.target.checked })} />
+          Play a sound when a clip is saved
+        </label>
+        <p className="note">The sound is picked up by the system sound recording, so it can appear at the start of the next clip.</p>
       </fieldset>
 
       <fieldset>

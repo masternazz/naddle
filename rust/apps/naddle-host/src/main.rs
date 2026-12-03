@@ -39,6 +39,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             events,
             move |tip, balloon| notifier.show(tip, balloon),
             move |chords| notifier.set_hotkeys(chords),
+            naddle_windows::play_save_sound,
         )
         .await;
     drop(shell);

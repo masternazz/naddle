@@ -81,6 +81,8 @@ export function demoApi(): Api {
     restore: async (path) => change(path, { trashed: false }),
     reveal: async () => {},
     trim: async (path) => path,
+    thumbnail: async (path) => path,
+    copy: async () => {},
     v2State: async () => ({
       found: {
         config: { ...structuredClone(config), defaults: { ...config.defaults, frames_per_second: 30 } },

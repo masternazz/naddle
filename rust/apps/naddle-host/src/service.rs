@@ -40,7 +40,12 @@ impl HostHandler for HostService {
                 Ok(pending) => {
                     // Writing happens unlocked, so status and hotkeys keep answering.
                     let (partial, written) = pending.write();
-                    self.lifecycle().finish_save(&partial, written)
+                    let code = self.lifecycle().finish_save(&partial, written);
+                    if code == ReplyCode::Ok {
+                        // The thumbnail is a convenience: a failure never fails the save.
+                        let _ = naddle_windows::write_thumbnail(&partial.with_extension(""));
+                    }
+                    code
                 }
                 Err(code) => code,
             };
