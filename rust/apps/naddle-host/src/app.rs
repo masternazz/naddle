@@ -103,12 +103,22 @@ impl HostApp {
                     let service = service.clone();
                     // A window must stay in front for a moment before Auto Game takes it.
                     let game = front.observe(naddle_windows::foreground(), started.elapsed());
-                    let status = tokio::task::spawn_blocking(move || {
+                    let (status, finished) = tokio::task::spawn_blocking(move || {
                         check_health(&service);
                         observe(&service, game.as_ref());
-                        service.status_now()
+                        let mut host = service.lifecycle();
+                        let finished = host.take_finished_session().then(|| host.save_sound());
+                        drop(host);
+                        (service.status_now(), finished)
                     })
                     .await?;
+                    // A session that ended by itself (the reserve, a closed game) is saved too.
+                    if let Some(with_sound) = finished {
+                        if with_sound {
+                            sound();
+                        }
+                        tray(&tooltip(&status), Some("Recording saved."));
+                    }
                     if reported.as_ref() != Some(&(status.phase, status.detail.clone())) {
                         println!("{:?} {}", status.phase, status.detail.as_deref().unwrap_or(""));
                         tray(&tooltip(&status), None);
@@ -186,6 +196,7 @@ async fn dispatch(
 ) -> Result<Option<(String, bool)>, tokio::task::JoinError> {
     tokio::task::spawn_blocking(move || {
         let action = action?;
+        let was_recording = service.status_now().recording_seconds.is_some();
         let code = service.perform(&action);
         match action {
             HotkeyAction::SaveReplay { .. } if code == ReplyCode::Ok => {
@@ -204,6 +215,18 @@ async fn dispatch(
                     .status_now()
                     .detail
                     .unwrap_or_else(|| "No marker: nothing is being recorded.".into()),
+                false,
+            )),
+            HotkeyAction::ToggleRecording if code == ReplyCode::Ok => {
+                // A stopped recording is announced, with its sound, by the loop's tick, which
+                // sees it finish; this only confirms a start.
+                (!was_recording).then(|| ("Recording started.".into(), false))
+            }
+            HotkeyAction::ToggleRecording => Some((
+                service
+                    .status_now()
+                    .detail
+                    .unwrap_or_else(|| "The recording did not start.".into()),
                 false,
             )),
             _ => None,

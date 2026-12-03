@@ -15,6 +15,8 @@ fn main() {
             commands::start_recorder,
             commands::save_replay,
             commands::set_paused,
+            commands::start_recording,
+            commands::stop_recording,
             commands::get_settings,
             commands::save_settings,
             commands::list_displays,

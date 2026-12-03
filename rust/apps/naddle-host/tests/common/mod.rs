@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 use naddle_core::{CaptureMode, FocusPrivacy, StoreError, V3Config};
 use naddle_host::{
-    CapturePort, CaptureStart, ClipWriter, HostLifecycle, RecoveryJournal, SettingsSource,
+    CapturePort, CaptureStart, ClipWriter, HostLifecycle, RecoveryJournal, SessionWait,
+    SettingsSource,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,11 @@ pub struct Capture {
     pub masked: bool,
     pub failure: Option<String>,
     pub save_delay: std::time::Duration,
+    /// The session file being written, while one runs.
+    pub session: Option<PathBuf>,
+    /// The session ended by itself (the game closed, the disk failed).
+    pub session_over: bool,
+    pub session_error: Option<String>,
 }
 
 pub struct FakeCapture(pub Arc<Mutex<Capture>>);
@@ -95,6 +101,28 @@ impl CapturePort for FakeCapture {
     fn add_marker(&mut self) -> Result<(), String> {
         self.0.lock().unwrap().calls.push("marker".into());
         Ok(())
+    }
+
+    fn start_session(&mut self, partial: &Path) -> Result<(), String> {
+        let mut capture = self.0.lock().unwrap();
+        capture.calls.push("session start".into());
+        std::fs::write(partial, b"session").map_err(|e| e.to_string())?;
+        capture.session = Some(partial.to_path_buf());
+        capture.session_over = false;
+        Ok(())
+    }
+
+    fn session_seconds(&self) -> Option<u32> {
+        let capture = self.0.lock().unwrap();
+        (capture.session.is_some() && !capture.session_over).then_some(7)
+    }
+
+    fn stop_session(&mut self) -> Option<SessionWait> {
+        let mut capture = self.0.lock().unwrap();
+        capture.calls.push("session stop".into());
+        capture.session.take()?;
+        let error = capture.session_error.take();
+        Some(Box::new(move || (90, error)))
     }
 }
 

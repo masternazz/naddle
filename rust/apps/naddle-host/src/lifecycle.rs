@@ -17,6 +17,10 @@ const GAME_CLOSED: &str = "The game closed. Its replay can still be saved.";
 /// Writes one frozen clip.
 pub type ClipWriter = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
+/// Waits for a stopped session's file to be finished. Returns the pictures in it, and why the
+/// session stopped by itself, if it did.
+pub type SessionWait = Box<dyn FnOnce() -> (u64, Option<String>) + Send>;
+
 /// A save that has been frozen and not yet written.
 pub struct PendingSave {
     partial: PathBuf,
@@ -71,6 +75,24 @@ pub trait CapturePort: Send {
         finished: &Path,
     ) -> Result<ClipWriter, String>;
     fn add_marker(&mut self) -> Result<(), String>;
+    /// Starts writing the session to `partial`, from the next keyframe on, beside the replay.
+    fn start_session(&mut self, _partial: &Path) -> Result<(), String> {
+        Err("this recorder cannot record a session".into())
+    }
+    /// Seconds recorded, while the session runs; `None` once it has ended for any reason.
+    fn session_seconds(&self) -> Option<u32> {
+        None
+    }
+    /// Tells the session to finish, whether it is running or ended by itself.
+    fn stop_session(&mut self) -> Option<SessionWait> {
+        None
+    }
+}
+
+/// A session recording in progress.
+struct Recording {
+    partial: PathBuf,
+    finished: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +130,9 @@ pub struct HostLifecycle {
     notice: Option<String>,
     /// Hotkey chords another program holds, as the Shell reported them.
     unavailable_hotkeys: Vec<String>,
+    recording: Option<Recording>,
+    /// Sessions finished since the app last asked, so it can play the save sound.
+    finished_sessions: u32,
 }
 
 /// The folder a clip belongs in: the game's program name, or what kind of source was recorded.
@@ -182,6 +207,8 @@ impl HostLifecycle {
             broke: false,
             notice: None,
             unavailable_hotkeys: Vec::new(),
+            recording: None,
+            finished_sessions: 0,
         })
     }
 
@@ -216,6 +243,7 @@ impl HostLifecycle {
     }
 
     pub fn stop(&mut self) {
+        self.end_recording(None);
         if self.state == State::Running || self.kept {
             self.capture.stop();
             self.kept = false;
@@ -257,6 +285,14 @@ impl HostLifecycle {
             self.storage_paused,
         ) == StorageDecision::PauseForStorage;
         self.apply_hold(was_holding);
+        // The session stops with the reserve, when it ends by itself, and when capture is gone.
+        if self.recording.is_some() {
+            if self.storage_paused {
+                self.end_recording(Some("Free space is below the reserve."));
+            } else if self.capture.session_seconds().is_none() || !self.capture.is_alive() {
+                self.end_recording(None);
+            }
+        }
         // A chosen screen or window may come back, for instance after a display is replugged.
         // Auto Game instead waits for a different window.
         if matches!(self.state, State::Faulted(_)) && (!self.auto_game() || self.broke) {
@@ -425,6 +461,84 @@ impl HostLifecycle {
         }
     }
 
+    /// Starts writing the whole session to one file, beside the replay.
+    pub fn start_recording(&mut self) -> ReplyCode {
+        let refusal = match self.state {
+            State::Running if self.recording.is_some() => "A recording is already running.",
+            State::Running if self.storage_paused => {
+                "Free space is below the reserve, so nothing can be recorded."
+            }
+            State::Running if self.holding() => "Capture is paused. Resume it to record.",
+            State::Running => "",
+            State::Waiting => "No game is being captured yet, so there is nothing to record.",
+            _ => "Capture is not running, so there is nothing to record.",
+        };
+        if !refusal.is_empty() {
+            return self.refuse(format!("No recording: {refusal}"));
+        }
+        let (partial, finished) = self.next_paths("session ");
+        if let Some(folder) = partial.parent()
+            && let Err(error) = std::fs::create_dir_all(folder)
+        {
+            return self.refuse(format!("No recording: {error}"));
+        }
+        if let Err(error) = self.journal.begin_session(&partial) {
+            return self.refuse(format!("No recording: {error}"));
+        }
+        if let Err(reason) = self.capture.start_session(&partial) {
+            let _ = self.journal.complete(&partial);
+            return self.refuse(format!("No recording: {reason}"));
+        }
+        self.notice = None;
+        self.recording = Some(Recording { partial, finished });
+        ReplyCode::Ok
+    }
+
+    pub fn stop_recording(&mut self) -> ReplyCode {
+        if self.recording.is_none() {
+            return self.refuse("No recording is running.".into());
+        }
+        self.end_recording(None);
+        ReplyCode::Ok
+    }
+
+    /// Whether a session has finished since the last call, for the save sound.
+    pub fn take_finished_session(&mut self) -> bool {
+        std::mem::take(&mut self.finished_sessions) > 0
+    }
+
+    /// Finishes the session file and names it. `why` is told to the user when the session was
+    /// not stopped by them. Waits for the file, which is short: only the last fragment is left.
+    fn end_recording(&mut self, why: Option<&str>) {
+        let Some(Recording { partial, finished }) = self.recording.take() else {
+            return;
+        };
+        let (frames, error) = self.capture.stop_session().map_or((0, None), |wait| wait());
+        let note = why
+            .map(|text| format!("Recording finished. {text}"))
+            .or(error);
+        if frames == 0 || !partial.is_file() {
+            let _ = std::fs::remove_file(&partial);
+            let _ = self.journal.complete(&partial);
+            self.notice = note.or_else(|| Some("Nothing was recorded.".into()));
+            return;
+        }
+        if let Err(error) = std::fs::rename(&partial, &finished) {
+            // The journal entry stays, so the next start keeps the file.
+            self.notice = Some(format!("The recording was not named: {error}"));
+            return;
+        }
+        // The thumbnail is a convenience: a failure never fails the recording.
+        let _ = naddle_windows::write_thumbnail(&finished);
+        self.finished_sessions += 1;
+        self.notice = self
+            .journal
+            .complete(&partial)
+            .err()
+            .map(|error| format!("recording saved, but the journal was not updated: {error}"))
+            .or(note);
+    }
+
     pub fn status(&self) -> HostStatus {
         let (settings, active_profile) = effective(&self.config, self.game.as_ref());
         let audio_routes = self.capture.audio_routes().unwrap_or_else(|| {
@@ -482,6 +596,10 @@ impl HostLifecycle {
             revision: self.revision,
             detail,
             unavailable_hotkeys: self.unavailable_hotkeys.clone(),
+            recording_seconds: self
+                .recording
+                .as_ref()
+                .map(|_| self.capture.session_seconds().unwrap_or(0)),
         }
     }
 
@@ -505,11 +623,15 @@ impl HostLifecycle {
         ReplyCode::Rejected
     }
 
-    /// `<clips>/<game>/<game> <date time>.mp4`, with the partial file beside it.
     fn next_clip_paths(&self) -> (PathBuf, PathBuf) {
+        self.next_paths("")
+    }
+
+    /// `<clips>/<game>/<game> <label><date time>.mp4`, with the partial file beside it.
+    fn next_paths(&self, label: &str) -> (PathBuf, PathBuf) {
         let game = self.group.clone();
         let folder = self.config.clip_root.join(&game);
-        let stem = format!("{game} {}", naddle_windows::local_timestamp());
+        let stem = format!("{game} {label}{}", naddle_windows::local_timestamp());
         (1u32..)
             .map(|n| {
                 let name = match n {

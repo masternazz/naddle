@@ -16,13 +16,17 @@ pub const CHANNELS: u32 = 2;
 pub const BLOCK_BYTES: u32 = CHANNELS * 2;
 
 /// Reads a packet's bytes, from the disk buffer if it lives there.
-fn bytes(payload: &Payload) -> Result<std::borrow::Cow<'_, [u8]>, CapabilityError> {
+pub(crate) fn bytes(payload: &Payload) -> Result<std::borrow::Cow<'_, [u8]>, CapabilityError> {
     payload
         .read()
         .map_err(|error| CapabilityError(format!("the replay could not be read back: {error}")))
 }
 
-fn sample(data: &[u8], time: Duration, duration: Duration) -> Result<IMFSample, CapabilityError> {
+pub(crate) fn sample(
+    data: &[u8],
+    time: Duration,
+    duration: Duration,
+) -> Result<IMFSample, CapabilityError> {
     // SAFETY: the buffer is created with room for `data` and written only while locked.
     unsafe {
         let buffer = MFCreateMemoryBuffer(data.len() as u32)?;
@@ -36,6 +40,48 @@ fn sample(data: &[u8], time: Duration, duration: Duration) -> Result<IMFSample, 
         sample.SetSampleTime(ticks(time))?;
         sample.SetSampleDuration(ticks(duration))?;
         Ok(sample)
+    }
+}
+
+/// Opens a sink writer on `path` with one video stream and `audio_tracks` AAC streams, already
+/// writing. The input types are the output types, so the writer copies packets without encoding.
+/// The caller sends samples on the returned stream numbers (video, then audio in track order).
+///
+/// # Safety
+/// Media Foundation must be started, and the writer used on one thread only.
+pub(crate) unsafe fn open_writer(
+    path: &Path,
+    container: &windows::core::GUID,
+    format: &VideoFormat,
+    audio_config: &[u8],
+    audio_tracks: usize,
+) -> Result<(IMFSinkWriter, u32, Vec<u32>), CapabilityError> {
+    // SAFETY: attributes and types are created here and handed only to the writer.
+    unsafe {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 3)?;
+        let attributes = attributes.ok_or_else(|| CapabilityError("no attributes".into()))?;
+        // The path ends in `.partial`, so the container cannot be inferred from it.
+        attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, container)?;
+        // Packets are already timed; the writer must not pace them.
+        attributes.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
+        if *container == MFTranscodeContainerType_FMPEG4 {
+            // A crash costs at most about the last second.
+            attributes.SetUINT64(&MF_MPEG4SINK_MIN_FRAGMENT_DURATION, 10_000_000)?;
+        }
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attributes)?;
+        let video = video_type(&subtype(format.codec), format)?;
+        let video_stream = writer.AddStream(&video)?;
+        writer.SetInputMediaType(video_stream, &video, None)?;
+        let mut audio_streams = Vec::new();
+        for _ in 0..audio_tracks {
+            let kind = aac_type(Some(audio_config))?;
+            let stream = writer.AddStream(&kind)?;
+            writer.SetInputMediaType(stream, &kind, None)?;
+            audio_streams.push(stream);
+        }
+        writer.BeginWriting()?;
+        Ok((writer, video_stream, audio_streams))
     }
 }
 
@@ -68,26 +114,13 @@ pub fn write_mp4(
         .collect();
     // SAFETY: the writer is configured before BeginWriting and used only on this thread.
     unsafe {
-        let mut attributes = None;
-        MFCreateAttributes(&mut attributes, 2)?;
-        let attributes = attributes.ok_or_else(|| CapabilityError("no attributes".into()))?;
-        // The path ends in `.partial`, so the container cannot be inferred from it.
-        attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
-        // A file is written as fast as the disk allows; there is no live source to pace.
-        attributes.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
-        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attributes)?;
-        let video = video_type(&subtype(format.codec), format)?;
-        let video_stream = writer.AddStream(&video)?;
-        writer.SetInputMediaType(video_stream, &video, None)?;
-        let mut audio_streams = Vec::new();
-        for _ in &tracks {
-            // The input is the output type, so the writer copies packets without encoding.
-            let kind = aac_type(Some(audio_config))?;
-            let stream = writer.AddStream(&kind)?;
-            writer.SetInputMediaType(stream, &kind, None)?;
-            audio_streams.push(stream);
-        }
-        writer.BeginWriting()?;
+        let (writer, video_stream, audio_streams) = open_writer(
+            path,
+            &MFTranscodeContainerType_MPEG4,
+            format,
+            audio_config,
+            tracks.len(),
+        )?;
 
         let mut written = vec![0usize; tracks.len()];
         // Interleaved by time, so the writer never has to hold a whole stream back.

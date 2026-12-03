@@ -8,6 +8,7 @@ use crate::foreground::is_foreground;
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::{BLOCK_BYTES, SAMPLE_RATE, write_mp4};
 use crate::screen::{ScreenSource, SourceHandle};
+use crate::session::{Session, SessionEnding, Shared};
 use crate::software::SoftwareEncoder;
 use crate::video::{Converter, adapter_name, create_device_on, create_texture, gpus, output_size};
 use crate::wait::{Timer, Wake};
@@ -89,6 +90,8 @@ struct Counters {
     dropped: AtomicU64,
     /// Audio problems, which the streams update from their own threads.
     notices: Arc<Notices>,
+    /// The session being recorded, or the last one until it is collected.
+    session: Mutex<Option<Arc<Shared>>>,
 }
 
 struct Frozen {
@@ -106,6 +109,8 @@ enum Command {
     Privacy(FocusPrivacy),
     Save(Duration, Sender<Result<Frozen, String>>),
     Finished(u64),
+    StartSession(PathBuf, Sender<Result<(), String>>),
+    StopSession,
     Stop,
 }
 
@@ -206,6 +211,13 @@ impl Video {
                 encoder.poll(output);
                 Ok(())
             }
+        }
+    }
+
+    fn request_keyframe(&self) {
+        match self {
+            Self::Graphics(parts) => parts.1.request_keyframe(),
+            Self::Processor(encoder) => encoder.request_keyframe(),
         }
     }
 
@@ -471,6 +483,45 @@ impl Recorder {
         }
     }
 
+    /// Starts writing everything from the next keyframe on to one fragmented MP4 at `path`,
+    /// beside the replay. The file is finished when the session stops, ends by itself, or the
+    /// recorder goes.
+    pub fn start_session(&self, path: &Path) -> Result<(), CapabilityError> {
+        let stopped = || CapabilityError("capture has stopped".into());
+        let (reply, answer) = mpsc::channel();
+        self.commands
+            .send(Command::StartSession(path.to_path_buf(), reply))
+            .map_err(|_| stopped())?;
+        answer
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| stopped())?
+            .map_err(CapabilityError)
+    }
+
+    /// Seconds recorded so far, while a session runs. `None` when there is none, or it has ended.
+    pub fn session_seconds(&self) -> Option<u32> {
+        let slot = self
+            .counters
+            .session
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        slot.as_ref()
+            .filter(|shared| !shared.is_done())
+            .map(|shared| shared.seconds())
+    }
+
+    /// Asks the session to finish, if there is one (running or ended by itself), and hands back
+    /// the way to wait for its file.
+    pub fn stop_session(&self) -> Option<SessionEnding> {
+        let _ = self.commands.send(Command::StopSession);
+        self.counters
+            .session
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+            .map(SessionEnding)
+    }
+
     /// Writes the last `window` to `path`. Capture continues while the file is written.
     pub fn save(&self, window: Duration, path: &Path) -> Result<(), CapabilityError> {
         self.freeze(window)?.write(path)
@@ -664,9 +715,36 @@ fn run(
     // Clip time of the last picture handed to the encoder.
     let mut last_time: Option<Duration> = None;
     let mut encoded = Vec::new();
+    // Dropped last-but-before-return, which finishes its file.
+    let mut session: Option<Session> = None;
     loop {
         loop {
             match inbox.try_recv() {
+                Ok(Command::StartSession(path, reply)) => {
+                    let started = if session.is_some() {
+                        Err("already recording".to_string())
+                    } else if ended {
+                        Err("capture has stopped".to_string())
+                    } else {
+                        encoder.format().map_err(|e| e.0).map(|format| {
+                            notices.clear("session");
+                            // Without the audio encoder the file has only the picture.
+                            let routes: &[AudioRoute] = if audio.is_some() { &opened } else { &[] };
+                            let started =
+                                Session::start(path, format, audio_config.clone(), routes);
+                            *counters.session.lock().unwrap_or_else(|p| p.into_inner()) =
+                                Some(started.shared());
+                            session = Some(started);
+                            encoder.request_keyframe();
+                        })
+                    };
+                    let _ = reply.send(started);
+                }
+                Ok(Command::StopSession) => {
+                    if let Some(session) = session.take() {
+                        session.close();
+                    }
+                }
                 Ok(Command::Pause(pause)) => paused = pause,
                 Ok(Command::Marker) => {
                     if !paused
@@ -704,6 +782,9 @@ fn run(
             ended = true;
             alive.store(false, Ordering::SeqCst);
             streams.clear();
+            if let Some(session) = session.take() {
+                session.close();
+            }
         }
         if ended {
             timer.sleep(wake, Duration::from_millis(200));
@@ -747,12 +828,15 @@ fn run(
         encoder.poll(&mut encoded)?;
         for frame in encoded.drain(..) {
             // An out-of-order frame would corrupt the file; it is left out.
-            let _ = replay.push_video(VideoFrame {
+            if let Ok(Some(frame)) = replay.push_video(VideoFrame {
                 start: frame.time,
                 duration: interval,
                 keyframe: frame.keyframe,
                 data: place(&mut store, frame.data.into()),
-            });
+            }) && let Some(session) = session.as_mut()
+            {
+                session.push_video(&frame);
+            }
         }
         if !disk_failed && store.as_ref().is_some_and(|s| s.failure().is_some()) {
             disk_failed = true;
@@ -761,6 +845,13 @@ fn run(
                 "The replay is kept in memory and may be shorter: the disk could not keep up."
                     .into(),
             );
+        }
+        // A session that failed has said why; the replay goes on without it.
+        if let Some(why) = session.as_ref().and_then(|s| s.shared().reason()) {
+            notices.set("session", format!("Recording stopped: {why}"));
+            if let Some(session) = session.take() {
+                session.close();
+            }
         }
         buffered.store(replay.span().as_secs() as u32, Ordering::SeqCst);
         let present = now();
@@ -825,10 +916,13 @@ fn run(
         if let (Some(pipeline), Some(at)) = (audio.as_mut(), clock.map(now())) {
             match pipeline.advance(at) {
                 Ok(packets) => packets.into_iter().for_each(|p| {
-                    replay.push_audio(AudioPacket {
+                    let packet = replay.push_audio(AudioPacket {
                         data: place(&mut store, p.data),
                         ..p
                     });
+                    if let Some(session) = session.as_mut() {
+                        session.push_audio(&packet);
+                    }
                 }),
                 // The picture is what matters: keep recording it, and say the sound is gone.
                 Err(_) => {

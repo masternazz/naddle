@@ -43,7 +43,7 @@ impl Notices {
         self.0
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|key, _| matches!(*key, "codec" | "buffer" | "buffer plan"));
+            .retain(|key, _| matches!(*key, "codec" | "buffer" | "buffer plan" | "session"));
     }
 
     pub fn text(&self) -> Option<String> {

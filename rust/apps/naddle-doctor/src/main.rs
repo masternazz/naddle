@@ -16,7 +16,7 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
-       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--disk] [--hevc] [--hdr] [--cpu | --amd | --nvidia]
+       naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--disk] [--hevc] [--hdr] [--session] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
@@ -186,7 +186,7 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let bad = |text: &str| CapabilityError(text.into());
     let (mut seconds, mut size, mut fps, mut height) = (None, (1920, 1080), 60, None);
     let (mut cpu, mut vendor, mut audio) = (false, None, true);
-    let (mut disk, mut hevc, mut hdr) = (false, false, false);
+    let (mut disk, mut hevc, mut hdr, mut session) = (false, false, false, false);
     let mut rest = arguments.iter();
     while let Some(&argument) = rest.next() {
         match argument {
@@ -195,6 +195,7 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
             "--disk" => disk = true,
             "--hevc" => hevc = true,
             "--hdr" => hdr = true,
+            "--session" => session = true,
             "--amd" => vendor = Some(0x1002),
             "--nvidia" => vendor = Some(0x10de),
             "--fps" => {
@@ -267,6 +268,12 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
         buffer_notice: buffer.notice.map(String::from),
     })?;
     let info = recorder.started.clone();
+    // A session beside the replay for the whole run, from the same packets.
+    let session_path =
+        std::env::temp_dir().join(format!("naddle-bench-session-{}.mp4", std::process::id()));
+    if session {
+        recorder.start_session(&session_path)?;
+    }
     std::thread::sleep(Duration::from_secs(seconds).saturating_sub(started.elapsed()));
     if let Some(failure) = recorder.failure() {
         return Err(CapabilityError(failure));
@@ -274,8 +281,11 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     let stats = recorder.stats();
     let recorder_notice = recorder.audio_notice();
     let saved = recorder.save(Duration::from_secs(seconds), &path);
+    let session_end = recorder.stop_session().map(|ending| ending.wait());
     drop(recorder);
     let usage = process_usage();
+    let session_bytes = std::fs::metadata(&session_path).map_or(0, |file| file.len());
+    let _ = std::fs::remove_file(&session_path);
     let file = std::fs::metadata(&path).map_or(0, |file| file.len());
     let _ = std::fs::remove_file(&path);
     saved?;
@@ -299,6 +309,14 @@ fn bench_report(arguments: &[&str]) -> Result<(), CapabilityError> {
     println!("cpu seconds: {:.2}", usage.cpu_seconds - before.cpu_seconds);
     println!("peak private bytes: {}", usage.peak_private_bytes);
     println!("file bytes: {file}");
+    if let Some(end) = session_end {
+        println!(
+            "session: {session_bytes} bytes, {} frames{}",
+            end.frames,
+            end.error
+                .map_or(String::new(), |e| format!(", stopped early: {e}"))
+        );
+    }
     Ok(())
 }
 

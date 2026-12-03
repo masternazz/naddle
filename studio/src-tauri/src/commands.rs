@@ -156,6 +156,27 @@ pub async fn set_paused(paused: bool) -> Outcome<()> {
 }
 
 #[tauri::command]
+pub async fn start_recording() -> Outcome<()> {
+    command(
+        HostCommand::StartRecording,
+        Duration::from_secs(15),
+        "the recorder could not start a recording",
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn stop_recording() -> Outcome<()> {
+    // Finishing the file waits for the last of it to reach the disk.
+    command(
+        HostCommand::StopRecording,
+        Duration::from_secs(60),
+        "no recording is running",
+    )
+    .await
+}
+
+#[tauri::command]
 pub fn get_settings() -> Outcome<V3Config> {
     load_config()
 }

@@ -38,8 +38,8 @@ fn filled(until: u64) -> ReplayBuffer {
 fn frames_must_move_forward_in_time() {
     let mut replay = filled(2_000);
     assert_eq!(
-        replay.push_video(frame(1_500)),
-        Err(ReplayError::OutOfOrder)
+        replay.push_video(frame(1_500)).err(),
+        Some(ReplayError::OutOfOrder)
     );
     replay.push_video(frame(2_000)).unwrap();
 }

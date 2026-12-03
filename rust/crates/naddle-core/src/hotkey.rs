@@ -6,9 +6,13 @@ use std::fmt;
 /// What a hotkey does. A save takes the same 5 to 1200 seconds as the replay length.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HotkeyAction {
-    SaveReplay { seconds: u32 },
+    SaveReplay {
+        seconds: u32,
+    },
     PauseResume,
     Marker,
+    /// Starts a session recording, or finishes the one that is running.
+    ToggleRecording,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

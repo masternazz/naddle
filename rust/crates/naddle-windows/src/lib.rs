@@ -17,6 +17,7 @@ mod nv12;
 mod process_audio;
 mod recorder;
 mod screen;
+mod session;
 mod software;
 mod sound;
 pub mod system_facts;
@@ -41,6 +42,7 @@ pub use process_audio::{
 };
 pub use recorder::{Clip, Recorder, RecorderOptions, Started, Stats};
 pub use screen::SourceHandle;
+pub use session::{SessionEnd, SessionEnding};
 pub use sound::play_save_sound;
 pub use thumbnail::write_thumbnail;
 pub use time::local_timestamp;

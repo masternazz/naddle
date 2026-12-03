@@ -10,7 +10,9 @@ mod windows_capture;
 
 pub use app::{HostApp, HostPaths};
 pub use journal::RecoveryJournal;
-pub use lifecycle::{CapturePort, CaptureStart, ClipWriter, HostLifecycle, PendingSave};
+pub use lifecycle::{
+    CapturePort, CaptureStart, ClipWriter, HostLifecycle, PendingSave, SessionWait,
+};
 pub use service::HostService;
 pub use settings_source::{FileSettings, SettingsSource};
 pub use windows_capture::WindowsCapture;

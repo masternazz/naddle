@@ -8,6 +8,8 @@ export interface Api {
   startRecorder(): Promise<void>;
   saveReplay(seconds: number): Promise<void>;
   setPaused(paused: boolean): Promise<void>;
+  startRecording(): Promise<void>;
+  stopRecording(): Promise<void>;
   settings(): Promise<Config>;
   saveSettings(config: Config): Promise<void>;
   displays(): Promise<Display[]>;
@@ -33,6 +35,8 @@ const tauriApi: Api = {
   startRecorder: () => invoke("start_recorder"),
   saveReplay: (seconds) => invoke("save_replay", { seconds }),
   setPaused: (paused) => invoke("set_paused", { paused }),
+  startRecording: () => invoke("start_recording"),
+  stopRecording: () => invoke("stop_recording"),
   settings: () => invoke("get_settings"),
   saveSettings: (config) => invoke("save_settings", { config }),
   displays: () => invoke("list_displays"),
