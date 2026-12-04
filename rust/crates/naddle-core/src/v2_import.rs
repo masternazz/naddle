@@ -1,5 +1,6 @@
 //! Reads a V2 `config.naddle` into V3 settings. The V2 file is only ever read.
 
+use crate::config::is_drive_root;
 use crate::{
     CaptureMode, Document, EncoderChoice, FocusPrivacy, GameProfile, Matcher, Overrides,
     RecorderSettings, V3Config,
@@ -89,6 +90,14 @@ fn settings(fields: &Fields, prefix: &str, base: &RecorderSettings) -> RecorderS
     out
 }
 
+fn is_network_path(path: &std::path::Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if !matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    )
+}
+
 /// `default_clip_root` is used when V2 was saving to its own default folder.
 pub fn import_v2(text: &str, default_clip_root: PathBuf) -> Result<V2Import, String> {
     let mut lines = text.lines();
@@ -108,10 +117,20 @@ pub fn import_v2(text: &str, default_clip_root: PathBuf) -> Result<V2Import, Str
 
     let mut config = V3Config::new(default_clip_root);
     config.defaults = settings(&fields, "settings.", &config.defaults);
-    if let Some(folder) = text_of("settings.replay.storage_directory").filter(|f| !f.is_empty()) {
-        config.clip_root = folder.into();
-    }
     let mut notes = Vec::new();
+    if let Some(folder) = text_of("settings.replay.storage_directory").filter(|f| !f.is_empty()) {
+        // The file is not trusted: it could point V3 at a share on another machine or at a
+        // whole drive. Only a plain local folder is taken over.
+        let folder = PathBuf::from(folder);
+        if folder.is_absolute() && !is_network_path(&folder) && !is_drive_root(&folder) {
+            config.clip_root = folder;
+        } else {
+            notes.push(format!(
+                "V2 saved clips to {}, which V3 does not take over from a file. V3 keeps its default clip folder; choose another in Settings.",
+                folder.display()
+            ));
+        }
+    }
     config.defaults.capture = CaptureMode::AutoGame;
     if fields.get("settings.capture_mode") != Some(&"automatic_game") {
         notes.push("V2 recorded a chosen screen or window. V3 will use Auto Game.".into());

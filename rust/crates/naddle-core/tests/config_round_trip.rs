@@ -77,3 +77,14 @@ fn invalid_documents_do_not_replace_the_file() {
     }
     assert_eq!(LocalStore::load::<V3Config>(&path).unwrap(), config());
 }
+
+#[test]
+fn a_bare_drive_root_is_refused_but_a_network_share_is_not() {
+    use naddle_core::Document;
+    let check = |root: &str| V3Config::new(root.into()).validate();
+    assert!(check(r"D:\").is_err());
+    assert!(check(r"\\?\D:\").is_err());
+    assert!(check(r"D:\Clips").is_ok());
+    assert!(check(r"\\nas\clips").is_ok());
+    assert!(check(r"\\nas\clips\2026").is_ok());
+}
