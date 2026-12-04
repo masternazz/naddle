@@ -1,6 +1,7 @@
 # Fails if the Rust sources use anything an anti-cheat could take for cheating: injecting code,
-# hooks, raw or simulated input, another process's memory, overlay windows, or opening a process
-# with more access than PROCESS_QUERY_LIMITED_INFORMATION. Scans rust\ and studio\src-tauri\.
+# hooks, raw or simulated input, another process's memory, see-through windows, windows above all
+# others, or opening a process with more access than PROCESS_QUERY_LIMITED_INFORMATION. Only the
+# on-screen overlay may be above the others (docs\v3\OVERLAY.md). Scans rust\ and studio\src-tauri\.
 [CmdletBinding()]
 param([string]$Root)
 
@@ -15,11 +16,14 @@ $forbidden = @(
   'ReadProcessMemory', 'WriteProcessMemory', 'NtReadVirtualMemory', 'NtWriteVirtualMemory',
   'VirtualAllocEx', 'VirtualProtectEx', 'CreateRemoteThread(Ex)?', 'NtCreateThreadEx',
   'QueueUserAPC', 'SetThreadContext', 'DebugActiveProcess', 'AttachThreadInput', 'NtOpenProcess',
-  'WS_EX_LAYERED', 'WS_EX_TOPMOST',
+  'WS_EX_LAYERED', 'WS_EX_TOPMOST', 'HWND_TOPMOST',
   'PROCESS_ALL_ACCESS', 'PROCESS_VM_READ', 'PROCESS_VM_WRITE', 'PROCESS_VM_OPERATION',
   'PROCESS_CREATE_THREAD', 'PROCESS_DUP_HANDLE', 'PROCESS_SET_INFORMATION', 'PROCESS_TERMINATE',
   'PROCESS_SUSPEND_RESUME', 'PROCESS_QUERY_INFORMATION'
 )
+# The only file that may make its windows topmost, and the only names it is let off.
+$overlay = 'rust\crates\naddle-windows\src\overlay.rs'
+$topmost = 'WS_EX_TOPMOST', 'HWND_TOPMOST'
 $names = [regex]('\b(' + ($forbidden -join '|') + ')\b')
 $open = [regex]'\bOpenProcess\s*\(\s*([^,)]*)'
 
@@ -32,10 +36,11 @@ foreach ($folder in 'rust', 'studio\src-tauri') {
   foreach ($file in $files) {
     # Comments may name these calls (to say they are not used); the code may not. Naive on
     # purpose: a "//" inside a string hides the rest of its line.
-    $code = (Get-Content $file.FullName) | ForEach-Object { $_ -replace '//.*$', '' }
+    $code = @((Get-Content $file.FullName) | ForEach-Object { $_ -replace '//.*$', '' })
     $relative = $file.FullName.Substring($Root.TrimEnd('\').Length + 1)
     for ($n = 0; $n -lt $code.Count; $n++) {
       foreach ($hit in $names.Matches($code[$n])) {
+        if ($relative -eq $overlay -and $topmost -ccontains $hit.Value) { continue }
         $problems += "${relative}:$($n + 1): $($hit.Value)"
       }
     }

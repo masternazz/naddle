@@ -147,6 +147,11 @@ impl SettingsSource for Settings {
     fn load(&self) -> Result<V3Config, StoreError> {
         Ok(self.0.lock().unwrap().clone())
     }
+
+    fn save(&self, config: &V3Config) -> Result<(), StoreError> {
+        *self.0.lock().unwrap() = config.clone();
+        Ok(())
+    }
 }
 
 pub struct Rig {

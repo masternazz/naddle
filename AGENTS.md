@@ -21,8 +21,9 @@ cd ..
 ./scripts/check-anticheat.ps1
 ```
 
-`scripts/package-v3.ps1` builds both and writes the release zip. Never add injection, hooks, simulated input,
-reading another process's memory or an in-game overlay; `check-anticheat.ps1` fails on them.
+`scripts/package-v3.ps1` builds both and writes the release zip. Never add injection, hooks, simulated input or
+reading another process's memory, and never draw anything inside a game; `check-anticheat.ps1` fails on them. The
+on-screen overlay is an ordinary window of the recorder and follows `docs/v3/OVERLAY.md`.
 
 ## V2 build (C++)
 

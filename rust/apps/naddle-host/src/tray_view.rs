@@ -5,16 +5,21 @@ use naddle_windows::{MenuLine, TrayAction, TrayIcon, TrayView};
 
 /// `source` is the name of what is or was captured: a game, or "Desktop".
 pub(crate) fn tray_view(status: &HostStatus, source: &str, hotkeys: &[HotkeyBinding]) -> TrayView {
-    let (icon, state) = state(status);
-    let line = match (icon, status.recording_seconds) {
-        (TrayIcon::Recording, Some(seconds)) => format!("{state} {}", clock(seconds)),
-        (TrayIcon::Ready, _) if !source.is_empty() => format!("{state}: {source}"),
-        _ => state.into(),
+    let (icon, short) = state(status);
+    let state = match (icon, status.recording_seconds) {
+        (TrayIcon::Recording, Some(seconds)) => format!("{short} {}", clock(seconds)),
+        _ => short.into(),
+    };
+    let line = match icon {
+        TrayIcon::Ready if !source.is_empty() => format!("{state}: {source}"),
+        _ => state.clone(),
     };
     TrayView {
         icon,
-        tip: format!("Naddle: {state}"),
+        state,
+        tip: format!("Naddle: {short}"),
         menu: menu(status, line, hotkeys),
+        overlay: None,
     }
 }
 
@@ -106,11 +111,11 @@ fn menu(status: &HostStatus, state: String, hotkeys: &[HotkeyBinding]) -> Vec<Me
 }
 
 /// "60 seconds", "2 minutes".
-fn length(seconds: u32) -> String {
-    if seconds > 60 && seconds.is_multiple_of(60) {
-        format!("{} minutes", seconds / 60)
-    } else {
-        format!("{seconds} seconds")
+pub(crate) fn length(seconds: u32) -> String {
+    match seconds {
+        1 => "1 second".into(),
+        _ if seconds > 60 && seconds.is_multiple_of(60) => format!("{} minutes", seconds / 60),
+        _ => format!("{seconds} seconds"),
     }
 }
 
@@ -178,6 +183,7 @@ mod tests {
         });
         let view = tray_view(&status, "PVP SLOP", &hotkeys);
         assert_eq!(view.tip, "Naddle: Replay ready");
+        assert_eq!(view.state, "Replay ready");
         assert_eq!(
             lines(&view),
             [

@@ -1,6 +1,6 @@
 // Pure helpers for the channel list: what to suggest, how it reads, and what it costs.
 import { MAX_CHANNELS } from "./contracts";
-import type { AudioChannel, AudioDevice, ChannelSource, Settings } from "./contracts";
+import type { AudioChannel, AudioDevice, ChannelSource, Config, Settings } from "./contracts";
 
 const channel = (name: string, source: ChannelSource, voice = false): AudioChannel =>
   ({ name, source, record: true, in_mix: true, volume_percent: 100, delay_ms: 0, voice });
@@ -61,6 +61,16 @@ export function withChannels(settings: Settings, channels: AudioChannel[], befor
   if (channels.length > 0) return { ...settings, channels, microphone: true, system_audio: true };
   const microphone = settings.channels.some((c) => c.record && typeof c.source === "object" && "Input" in c.source);
   return { ...settings, channels, ...(before ?? { microphone, system_audio: true }) };
+}
+
+/**
+ * The draft with the volumes saved by now. The settings pages do not change them, but the mixer and the overlay's
+ * panel may have done so while the draft was open.
+ */
+export function withSavedVolumes(draft: Config, saved: Config): Config {
+  const volumes = new Map(saved.defaults.channels.map((c) => [c.name, c.volume_percent]));
+  const channels = draft.defaults.channels.map((c) => ({ ...c, volume_percent: volumes.get(c.name) ?? c.volume_percent }));
+  return { ...draft, defaults: { ...draft.defaults, channels } };
 }
 
 /** The source in a few words for under a channel's name; `full` keeps the whole device name. */

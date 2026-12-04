@@ -154,10 +154,27 @@ fn frame_about_a_third_in(clip: &Path) -> Result<(Vec<u8>, u32, u32), Capability
 
 /// Scales the frame to `THUMBNAIL_WIDTH` and writes it as a JPEG.
 fn write_jpeg(pixels: &[u8], width: u32, height: u32, path: &Path) -> Result<(), CapabilityError> {
-    let (new_width, new_height) = (
+    let new_size = (
         THUMBNAIL_WIDTH.min(width).max(1),
         ((height as u64 * THUMBNAIL_WIDTH.min(width) as u64) / width.max(1) as u64).max(1) as u32,
     );
+    write_picture(
+        pixels,
+        (width, height),
+        new_size,
+        &GUID_ContainerFormatJpeg,
+        path,
+    )
+}
+
+/// Writes 32-bit pixels, top row first, as a picture of the given size and format.
+pub(crate) fn write_picture(
+    pixels: &[u8],
+    (width, height): (u32, u32),
+    (new_width, new_height): (u32, u32),
+    format: &GUID,
+    path: &Path,
+) -> Result<(), CapabilityError> {
     crate::com::initialise()?;
     // SAFETY: COM objects are created and used on this thread; the stream is dropped (closing the
     // file) before the caller renames it.
@@ -189,17 +206,16 @@ fn write_jpeg(pixels: &[u8], width: u32, height: u32, path: &Path) -> Result<(),
         )?;
         let stream = factory.CreateStream()?;
         stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
-        let encoder = factory.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+        let encoder = factory.CreateEncoder(format, std::ptr::null())?;
         encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
         let mut frame = None;
         let mut options = None;
         encoder.CreateNewFrame(&mut frame, &mut options)?;
-        let frame =
-            frame.ok_or_else(|| CapabilityError("the JPEG frame was not created".into()))?;
+        let frame = frame.ok_or_else(|| CapabilityError("the picture was not created".into()))?;
         frame.Initialize(options.as_ref())?;
         frame.SetSize(new_width, new_height)?;
-        let mut format = GUID_WICPixelFormat24bppBGR;
-        frame.SetPixelFormat(&mut format)?;
+        let mut pixel_format = GUID_WICPixelFormat24bppBGR;
+        frame.SetPixelFormat(&mut pixel_format)?;
         frame.WriteSource(&converter, std::ptr::null())?;
         frame.Commit()?;
         encoder.Commit()?;

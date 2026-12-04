@@ -53,6 +53,19 @@ describe("mixer", () => {
   });
 });
 
+describe("mixer and overlay", () => {
+  it("shows a volume the overlay changed as soon as the window is in front again", async () => {
+    await withChannels();
+    render(<Mixer status={null} run={async (action) => (await action(), true)} />);
+    const slider = (await screen.findByLabelText("Game volume")) as HTMLInputElement;
+    const config = await api.settings();
+    config.defaults.channels[0].volume_percent = 60;
+    await api.saveSettings(config);
+    fireEvent.focus(window);
+    await waitFor(() => expect(slider.value).toBe("60"));
+  });
+});
+
 describe("mixer saves", () => {
   it("never lets a slow save hide the first change from the next one", async () => {
     await withChannels();

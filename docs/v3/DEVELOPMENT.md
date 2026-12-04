@@ -25,16 +25,27 @@ instead, set `defaults.capture` in `config.json` to a display ID from the captur
 example `{"Display": "display:\\\\.\\DISPLAY2"}`. `record --cpu` in the doctor tests the processor
 encoder.
 
+The on-screen overlay (`OVERLAY.md`) is off by default. Its settings are this part of `config.json`, which Studio writes under Settings;
+without `panel_hotkey` there is no panel. `"hide_overlay": true` in the `overrides` of a profile switches it off there.
+
+```json
+"overlay": {"enabled": true, "dot": true, "messages": true, "corner": "TopRight", "panel_hotkey": "Ctrl+Shift+F7"}
+```
+
 ## Doctors
 
 ```powershell
 cargo run -p naddle-doctor -- capture --probe-first-display
 cargo run -p naddle-doctor -- audio --list
 cargo run -p naddle-doctor -- encoder
+cargo run -p naddle-doctor -- overlay <new file.png>
 ```
 
 They report metadata only. The frame probe drops its one frame unread and no audio stream is
 opened. A listed encoder has not been test-encoded.
+
+`overlay` draws the overlay's dot, messages and panel at 100 and 150 %, on a dark and a bright picture, into a PNG. It
+shows nothing on the screen.
 
 `record --capture-screen-and-audio <seconds>` records the primary display, system sound and the
 microphone, then deletes the file. `--keep <new file.mp4>` keeps it.

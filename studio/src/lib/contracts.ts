@@ -114,12 +114,24 @@ export interface Overrides {
   microphone: boolean | null;
   system_audio: boolean | null;
   output_height: "Native" | { Height: number } | null;
+  hide_overlay: boolean;
 }
 
 export interface Profile {
   name: string;
   matcher: { FileName: string } | { ExactPath: string };
   overrides: Overrides;
+}
+
+export type Corner = "TopLeft" | "TopRight" | "BottomLeft" | "BottomRight";
+
+export interface OverlaySettings {
+  enabled: boolean;
+  dot: boolean;
+  messages: boolean;
+  corner: Corner;
+  /** Opens and closes the panel. null is no panel. */
+  panel_hotkey: string | null;
 }
 
 export interface Config {
@@ -131,6 +143,7 @@ export interface Config {
   save_sound: boolean;
   /** Oldest clips that are not favorites go to the Recycle Bin above this. null is off. */
   storage_limit_gb: number | null;
+  overlay: OverlaySettings;
 }
 
 export interface Display {

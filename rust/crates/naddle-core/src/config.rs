@@ -1,6 +1,6 @@
 use crate::{
-    AudioChannel, Document, GameProfile, HotkeyBinding, VoiceSettings, default_hotkeys,
-    validate_channels,
+    AudioChannel, Chord, Document, GameProfile, HotkeyBinding, OverlaySettings, VoiceSettings,
+    default_hotkeys, validate_channels,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -208,6 +208,8 @@ pub struct V3Config {
     /// Above this many GB of clips, the oldest that are not favorites go to the Recycle Bin.
     #[serde(default)]
     pub storage_limit_gb: Option<u32>,
+    #[serde(default)]
+    pub overlay: OverlaySettings,
 }
 
 /// The saved form of a chosen window: its handle, then the program that owned it.
@@ -232,6 +234,7 @@ impl V3Config {
             hotkeys: default_hotkeys(),
             save_sound: true,
             storage_limit_gb: None,
+            overlay: OverlaySettings::default(),
         }
     }
 }
@@ -269,6 +272,12 @@ impl Document for V3Config {
         for binding in &self.hotkeys {
             let chord = binding.chord()?;
             if !chords.insert(chord.clone()) {
+                return Err(format!("two hotkeys use {chord}"));
+            }
+        }
+        if let Some(keys) = &self.overlay.panel_hotkey {
+            let chord = Chord::parse(keys)?;
+            if chords.contains(&chord) {
                 return Err(format!("two hotkeys use {chord}"));
             }
         }
@@ -326,6 +335,8 @@ mod tests {
             "microphone":true,"system_audio":true},"profiles":[]}"#;
         let mut config: V3Config = serde_json::from_str(old).unwrap();
         assert_eq!(config.storage_limit_gb, None);
+        assert_eq!(config.overlay, OverlaySettings::default());
+        assert!(!config.overlay.enabled);
         assert!(config.validate().is_ok());
         for (gb, ok) in [(4, false), (5, true), (100_000, true), (100_001, false)] {
             config.storage_limit_gb = Some(gb);
@@ -337,6 +348,23 @@ mod tests {
         config.defaults.keyframe_seconds = 4;
         config.defaults.voice.gain_db = 31;
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn the_overlay_is_filled_in_and_its_key_must_be_free() {
+        let mut config = V3Config::new(std::env::temp_dir());
+        config.overlay = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert!(config.overlay.dot && config.overlay.messages);
+        assert_eq!(config.overlay.corner, crate::Corner::TopRight);
+        assert_eq!(config.overlay.panel_hotkey, None);
+        for (keys, ok) in [
+            ("Ctrl+Shift+F7", true),
+            ("shift+ctrl+f8", false),
+            ("F", false),
+        ] {
+            config.overlay.panel_hotkey = Some(keys.into());
+            assert_eq!(config.validate().is_ok(), ok, "{keys}");
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeSource, estimateMb, suggestChannels, trackNote, withChannels } from "./channels";
+import { describeSource, estimateMb, suggestChannels, trackNote, withChannels, withSavedVolumes } from "./channels";
 import type { AudioChannel, AudioDevice, Settings } from "./contracts";
 import { demoApi } from "./demo";
 
@@ -82,6 +82,18 @@ describe("own channels", () => {
     expect(withChannels(own, [], null).microphone).toBe(true);
     const game = own.channels.filter((c) => c.name === "Game");
     expect(withChannels({ ...own, channels: game }, [], null).microphone).toBe(false);
+  });
+});
+
+describe("volumes changed elsewhere", () => {
+  it("are kept when an older draft is saved, and nothing else is", async () => {
+    const config = await demoApi().settings();
+    const channels = suggestChannels(sonar).channels;
+    const draft = { ...config, save_sound: false, defaults: { ...config.defaults, channels: [channels[1], { ...channels[0], name: "New" }] } };
+    const louder = channels.map((c) => ({ ...c, record: false, volume_percent: 140 }));
+    const saved = withSavedVolumes(draft, { ...config, defaults: { ...config.defaults, channels: louder } });
+    expect(saved.save_sound).toBe(false);
+    expect(saved.defaults.channels.map((c) => [c.name, c.record, c.volume_percent])).toEqual([["Voice chat", true, 140], ["New", true, 100]]);
   });
 });
 

@@ -1,6 +1,7 @@
-//! The Host's tray icon and hotkeys, on a thread that does nothing but pump their messages.
+//! The Host's tray icon, hotkeys and overlay, on a thread that does nothing but pump their messages.
 
 use crate::hotkeys;
+use crate::overlay::{self, OverlayView};
 use crate::tray_icon::TrayIcon;
 use naddle_core::{Chord, HotkeyAction};
 use std::cell::RefCell;
@@ -15,7 +16,8 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, QUNS_RUNNING_D3D_FULL_SCREEN,
+    SHQueryUserNotificationState, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -62,8 +64,12 @@ pub enum MenuLine {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrayView {
     pub icon: TrayIcon,
+    /// What the recorder is doing, with the time of a running recording.
+    pub state: String,
     pub tip: String,
     pub menu: Vec<MenuLine>,
+    /// `None` when there is no overlay to show.
+    pub overlay: Option<OverlayView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,12 +77,17 @@ pub enum ShellEvent {
     Tray(TrayAction),
     /// Index into the chords last given to [`Notifier::set_hotkeys`].
     Hotkey(usize),
+    /// A volume was changed in the overlay's panel.
+    Volume {
+        channel: String,
+        percent: u16,
+    },
 }
 
 type Sink = Box<dyn Fn(ShellEvent)>;
 
 thread_local! {
-    static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
+    pub(crate) static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
     static VIEW: RefCell<TrayView> = RefCell::new(TrayView {
         tip: "Naddle".into(),
         ..TrayView::default()
@@ -85,10 +96,14 @@ thread_local! {
     static TASKBAR_CREATED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// How many hotkeys are registered on the shell thread.
     static REGISTERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The one of them that opens the overlay's panel.
+    static PANEL_KEY: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static WINDOW: std::cell::Cell<HWND> = const { std::cell::Cell::new(std::ptr::null_mut()) };
 }
 
 struct HotkeyRequest {
     chords: Vec<Chord>,
+    panel: Option<usize>,
     unavailable: Vec<usize>,
 }
 
@@ -104,10 +119,13 @@ pub struct Notifier {
 }
 
 impl Notifier {
-    /// Replaces the registered hotkeys. Returns the indexes another program already holds.
-    pub fn set_hotkeys(&self, chords: &[Chord]) -> Vec<usize> {
+    /// Replaces the registered hotkeys. The one with the index `panel` opens the overlay's panel
+    /// and causes no event: only here, on the thread that gets the key press, may the panel come
+    /// to the front. Returns the indexes another program already holds.
+    pub fn set_hotkeys(&self, chords: &[Chord], panel: Option<usize>) -> Vec<usize> {
         let mut request = HotkeyRequest {
             chords: chords.to_vec(),
+            panel,
             unavailable: Vec::new(),
         };
         // SAFETY: SendMessageW returns only after the window procedure has finished with
@@ -123,7 +141,8 @@ impl Notifier {
         request.unavailable
     }
 
-    /// Sets the icon, tooltip and menu, and pops up `balloon` if given.
+    /// Sets the icon, tooltip, menu and overlay. `balloon` is shown by the overlay, or pops up if
+    /// the overlay cannot be seen.
     pub fn show(&self, view: TrayView, balloon: Option<&str>) {
         let notice = Box::into_raw(Box::new(Notice {
             view,
@@ -149,7 +168,7 @@ fn copy_into(target: &mut [u16], text: &str) {
     }
 }
 
-fn emit(event: ShellEvent) {
+pub(crate) fn emit(event: ShellEvent) {
     SINK.with_borrow(|sink| {
         if let Some(sink) = sink {
             sink(event);
@@ -190,7 +209,9 @@ impl Shell {
             unsafe {
                 let mut message: MSG = std::mem::zeroed();
                 while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-                    DispatchMessageW(&message);
+                    if !overlay::handles(&message) {
+                        DispatchMessageW(&message);
+                    }
                 }
                 Shell_NotifyIconW(NIM_DELETE, &icon_data(window));
             }
@@ -252,6 +273,7 @@ fn create_window() -> io::Result<HWND> {
         if window.is_null() {
             Err(io::Error::last_os_error())
         } else {
+            WINDOW.set(window);
             Ok(window)
         }
     }
@@ -321,11 +343,22 @@ fn show_icon(window: HWND, balloon: Option<&str>) {
     }
 }
 
-fn open_studio(window: HWND) {
-    // SAFETY: takes a handle of this thread. Windows lets only a program started by the one in
-    // front come to the front itself, so this one goes there first.
-    unsafe { SetForegroundWindow(window) };
-    emit(ShellEvent::Tray(TrayAction::OpenStudio));
+/// Passes on what was chosen in the menu, on the icon or in the overlay's panel.
+pub(crate) fn act(action: TrayAction) {
+    if action == TrayAction::OpenStudio {
+        // SAFETY: takes a handle of this thread. Windows lets only a program started by the one in
+        // front come to the front itself, so this one goes there first.
+        unsafe { SetForegroundWindow(WINDOW.get()) };
+    }
+    emit(ShellEvent::Tray(action));
+}
+
+/// Whether a game has the display to itself, so that no other window may be seen on it.
+fn exclusive_full_screen() -> bool {
+    let mut state = 0;
+    // SAFETY: writes into the local.
+    let asked = unsafe { SHQueryUserNotificationState(&mut state) };
+    asked >= 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN
 }
 
 fn show_menu(window: HWND) {
@@ -377,7 +410,7 @@ fn show_menu(window: HWND) {
         ..
     }) = line
     {
-        emit(ShellEvent::Tray(action.clone()));
+        act(action.clone());
     }
 }
 
@@ -394,7 +427,11 @@ unsafe extern "system" fn window_procedure(
     match message {
         NOTICE_MESSAGE => {
             // SAFETY: the pointer is the box sent by `Notifier::show`, received once.
-            let notice = unsafe { Box::from_raw(lparam as *mut Notice) };
+            let mut notice = unsafe { Box::from_raw(lparam as *mut Notice) };
+            let seen = overlay::update(&notice.view, notice.balloon.as_deref());
+            if seen && !exclusive_full_screen() {
+                notice.balloon = None;
+            }
             let before = VIEW.replace(notice.view);
             // While a session is recorded only the menu changes, every second.
             let same = VIEW.with_borrow(|now| now.icon == before.icon && now.tip == before.tip);
@@ -403,6 +440,7 @@ unsafe extern "system" fn window_procedure(
             }
         }
         WM_TIMER | WM_DPICHANGED => show_icon(window, None),
+        WM_HOTKEY if PANEL_KEY.get() == Some(wparam) => overlay::toggle_panel(),
         WM_HOTKEY => emit(ShellEvent::Hotkey(wparam)),
         HOTKEYS_MESSAGE => {
             // SAFETY: the pointer is the request that `Notifier::set_hotkeys` is blocked on.
@@ -410,9 +448,10 @@ unsafe extern "system" fn window_procedure(
             let previous = REGISTERED.get();
             request.unavailable = hotkeys::replace(window, previous, &request.chords);
             REGISTERED.set(request.chords.len());
+            PANEL_KEY.set(request.panel);
         }
         TRAY_MESSAGE => match lparam as u32 {
-            WM_LBUTTONUP | NIN_BALLOONUSERCLICK => open_studio(window),
+            WM_LBUTTONUP | NIN_BALLOONUSERCLICK => act(TrayAction::OpenStudio),
             WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(window),
             _ => {}
         },

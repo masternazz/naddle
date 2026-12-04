@@ -39,6 +39,9 @@ pub struct Overrides {
     pub microphone: Option<bool>,
     pub system_audio: Option<bool>,
     pub output_height: Option<HeightOverride>,
+    /// No overlay over this game, whatever the overlay settings say.
+    #[serde(default)]
+    pub hide_overlay: bool,
 }
 
 impl Overrides {
@@ -77,6 +80,7 @@ pub struct ExecutableIdentity {
 pub struct EffectiveProfile {
     pub profile_name: Option<String>,
     pub settings: RecorderSettings,
+    pub hide_overlay: bool,
 }
 
 /// An exact-path profile wins over a file-name profile.
@@ -98,5 +102,6 @@ pub fn resolve_profile(
             || defaults.clone(),
             |profile| profile.overrides.apply(defaults),
         ),
+        hide_overlay: found.is_some_and(|profile| profile.overrides.hide_overlay),
     }
 }
