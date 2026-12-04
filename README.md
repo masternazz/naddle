@@ -1,160 +1,156 @@
+<div align="center">
+
 # Naddle
 
-[![V3 Rust](https://github.com/masternazz/naddle/actions/workflows/v3-rust.yml/badge.svg)](https://github.com/masternazz/naddle/actions/workflows/v3-rust.yml)
-[![Windows build (V2)](https://github.com/masternazz/naddle/actions/workflows/windows-build.yml/badge.svg)](https://github.com/masternazz/naddle/actions/workflows/windows-build.yml)
+**Press a key and the last minute of your game is a clip.**
 
-Naddle keeps the last couple of minutes of your game and saves them as a clip when you press a hotkey.
-It runs on Windows, and your clips stay on your PC.
+Instant replay for Windows with separate sound tracks and a small editor.<br>
+Free, no account, and nothing leaves your PC.
 
-![The clip editor: a game clip with its middle cut out, and separate game, voice chat and microphone tracks](docs/images/editor.png)
+[Download](https://github.com/masternazz/naddle/releases) ·
+[Hotkeys](#hotkeys) ·
+[Sound tracks](#everyone-gets-their-own-track) ·
+[Not tested yet](#before-you-rely-on-it) ·
+[Build it](#build-it-yourself)
 
-**Video: Naddle in 100 seconds (voice: elevenlabs.io)**
+</div>
 
-[![Video: a last-second win in a made-up game, and nobody was recording](docs/images/video.png)](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4)
+[![A last-second win, nobody was recording, then Naddle saves the last minute with one key press](docs/images/preview.webp)](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4)
 
-[Download the video](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4) (MP4, 24 MB, with sound). The game in it, PVP SLOP, is not real.
+<div align="center">
 
-**Status: alpha, and not code-signed.** It works on the PCs it was tested on, but expect bugs.
-See [what has not been tested](#not-tested-yet) before you rely on it.
+[Download the whole video with sound: Naddle in 100 seconds (voice: elevenlabs.io)](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4)
+
+</div>
+
+> [!WARNING]
+> This is an alpha and it is not code-signed. It works on the PCs it was tested on. Expect bugs, and read
+> [what has not been tested](#before-you-rely-on-it) first.
 
 ## Install
 
-You need 64-bit Windows. Testing was done on Windows 11.
+1. Download the newest zip from [Releases](https://github.com/masternazz/naddle/releases) and unzip it.
+2. Run `install.cmd`. It installs for your account only and needs no administrator rights.
+3. Start a game. Naddle is already recording, and it starts again when you sign in.
 
-1. Download the newest zip from the [Releases page](https://github.com/masternazz/naddle/releases).
-   Releases marked `0.3` and up are this version.
-2. Unzip it and run `install.cmd`.
-3. Start a game. Naddle is already running and starts again when you sign in.
+Open **Naddle V3** from the Start menu for your clips and settings. Uninstalling keeps your clips.
 
-It installs for your account only and does not ask for administrator rights. Open **Naddle V3** from the Start
-menu to see your clips and settings.
+Windows may warn you because the files are not signed. If Smart App Control is on, it can block Naddle, and Windows
+has no way to allow a single app.
 
-Windows does not know these files because they are not signed. SmartScreen may warn you before they run.
-If Smart App Control is on, it can block Naddle completely, and Windows has no way to allow a single app.
+## Hotkeys
 
-To remove it, go to Settings > Apps > Installed apps > Naddle V3. Your clips and settings are kept.
+| Press | To save the last |
+|:--|:--|
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F8</kbd> | 30 seconds |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F9</kbd> | 60 seconds |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F10</kbd> | 2 minutes |
 
-## Save a clip
+You can change the keys, and set the lengths from 5 seconds to 20 minutes. There are optional keys for pausing,
+for markers and for recording a whole session.
 
-| Keys | What it saves |
-|---|---|
-| Ctrl+Shift+F8 | the last 30 seconds |
-| Ctrl+Shift+F9 | the last 60 seconds |
-| Ctrl+Shift+F10 | the last 2 minutes |
+## Cut it
 
-Clips go to `Videos\Naddle\clips`, in a folder for each game. You can change the keys, the lengths (5 seconds to
-20 minutes) and the folder in Settings. You can also add keys for pausing, for markers, and for starting and
-stopping a full recording.
+Trim the ends, take out the boring middle and turn each track up or down. A full-quality copy does not re-encode the
+picture, and your original is never changed.
 
-## What it does
+![The editor with the middle of a clip cut out and a volume for game, voice chat and microphone](docs/images/editor.png)
 
-**Finds your game.** Naddle records full-screen and borderless games by itself. Add a profile for a windowed game,
-or to give one game its own quality settings. When you switch to another window, the picture goes black and only
-your microphone is kept, so your desktop does not end up in a clip. You can change that.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-**Keeps clips in one place.** The library sorts them by game, with search, favorites and a trash you can restore
-from. Set a storage limit and the oldest clips that are not favorites go to the Windows Recycle Bin.
+### Find it
 
-![The clip library with eight clips](docs/images/library.png)
+Clips are sorted by game, with search and favorites. Set a storage limit and the oldest clips go to the Recycle Bin.
+Favorites stay.
 
-**Edits clips.** Trim the ends, cut out the middle, and set the volume of each sound track. A full-quality copy does
-not re-encode the picture. The original file is never changed.
+<img src="docs/images/library.png" alt="The library with clips from three games">
 
-**Makes a smaller file to share.** Choose a size limit, 1080p, 720p or 480p, and a normal, vertical or square
-picture. The sound becomes one mixed track. Then press Copy and paste the file where you want it.
+</td>
+<td width="50%" valign="top">
 
-![The sharing export with a vertical crop and a 20 MB limit](docs/images/share.png)
+### Send it
 
-**Also:** recording whole sessions, H.264 or HEVC, HDR games saved as normal SDR video, and quality presets up to
-your screen's own resolution. It uses the encoder on your graphics card and falls back to the processor.
+Pick a size limit, such as 20 MB, and a normal, vertical or square picture. Press Copy and paste the file into the
+chat.
 
-*The screenshots show the real app with sample data. The game picture is Half-Life 2, recorded with Naddle.*
+<img src="docs/images/share.png" alt="Saving a smaller vertical file with a 20 MB limit">
 
-## Separate sound tracks
+</td>
+</tr>
+</table>
 
-By default a clip has the mix on track 1, then your game, your voice chat and your microphone on tracks of their
-own. You can turn down a loud friend later without touching the game. Other programs, such as a music player, are
-left out.
+## Everyone gets their own track
 
-You can also make your own channels, up to eight, and add music that way. Each one takes its sound from the game, from programs you choose,
-from an output device or from a microphone. Track 1 stays the mix, and your channels follow in the order you set.
-While you play, the mixer lets you change the volume, stop recording a channel, or keep it out of the mix.
+The game, your voice chat and your microphone are recorded apart, next to a normal mix. So you can turn down the loud
+friend later and keep the game as it was.
 
-![The replay page with a mixer for game, voice chat, music and microphone](docs/images/replay.png)
+![The mixer with game, voice chat, music and microphone](docs/images/mixer.png)
 
-![Settings for your own sound channels, with the list of tracks in the clip](docs/images/channels.png)
+You can also set up as many as eight channels of your own, from the game, any programs, an output device or a
+microphone. The mixer changes volumes while you play. Your microphone can have noise suppression, a noise gate and
+extra volume, all off until you turn them on.
 
-Clips are ordinary MP4 files with several audio tracks, meant for editors such as DaVinci Resolve where each track
-can be edited alone. Importing into Resolve itself has not been tested yet. MP4 tracks have no names here, so
-players and editors show them by number.
+<details>
+<summary><b>How the channels and tracks work</b></summary>
+<br>
 
-Sound from single programs needs Windows 11, or Windows 10 build 20348 or newer.
+![Sound channel settings with the list of tracks in the clip](docs/images/channels.png)
 
-The microphone can be cleaned up with noise suppression, a noise gate and extra volume. These are off until you turn
-them on, and you should leave them off if another program already cleans your microphone.
+- Track 1 is always the mix. Your channels follow in the order you set.
+- Programs you did not choose, such as a music player, are left out.
+- Clips are ordinary MP4 files. Players and editors show the tracks by number, because MP4 tracks have no names here.
+- Sound from single programs needs Windows 11, or Windows 10 build 20348 or newer.
 
-![The Advanced tab with microphone clean-up and sync settings](docs/images/advanced.png)
+</details>
 
-## How light it is
+## How much it uses
 
-Measured on a Ryzen 9 7950X3D with an RTX 3090. Your numbers will differ, and weak PCs have not been measured with
-a game running.
+| Recorder | Measured |
+|:--|:--|
+| **Memory** | about 170 MB at 1080p60 |
+| **Processor** | about a tenth of one core at 1080p60 |
+| **Frame rate** | 0.8% lower in Half-Life 2 at 4K60, and 2.4% with the graphics card near its limit |
 
-Recording a generated 1080p60 picture for 20 seconds, with no dropped frames:
+Measured on a Ryzen 9 7950X3D with an RTX 3090. The first two are 20-second runs with a generated picture. Memory
+grows with quality and replay length: the 4K60 game with 60 seconds kept reached 543 MB. Long replays can stay on disk
+instead. Weak PCs have not been measured with a game running. [All measurements](docs/v3/PERFORMANCE.md).
 
-| Sound | Processor time for the 20 s | Memory |
-|---|---|---|
-| Automatic | 1.84 to 1.97 s (about a tenth of one core) | about 170 MB |
-| 3 channels | 1.53 s | 185 MB |
-| 8 channels | 2.38 s | 242 MB |
-| 2 channels with voice clean-up | 1.42 s | 173 MB |
+It uses the encoder on your graphics card, whatever the brand, and falls back to the processor.
 
-These are short runs, so small differences between rows are noise. Memory grows with the replay length and quality.
-In a real game, Half-Life 2 at 4K60 with a 60-second replay in memory, it levelled off at 543 MB. The game's frame
-rate dropped by 0.8% at default quality and 2.4% with the graphics card near its limit.
+## Good to know
 
-Making a smaller file from a 60-second clip:
+**Anti-cheat.** Naddle injects nothing, installs no hooks, does not read other programs' memory and draws nothing over
+your game. It uses the normal Windows capture, audio and hotkey functions, and
+[a script](scripts/check-anticheat.ps1) checks the source for forbidden calls before each release. It has not been
+tested with any anti-cheat, so there is no promise.
 
-| From | To | RTX 3090 | Processor only |
-|---|---|---|---|
-| 1080p60 | 1080p | 10.5 s | 64 s |
-| 1080p60 | 720p, 20 MB limit | 7.7 s | 58.6 s |
-| 4K60 | 1080p | 16.7 s | 197 s |
+**Privacy.** No account, no cloud, no upload. When you switch away from the game, the picture goes black and only your
+microphone is kept, so your desktop stays out of the clip. You can change that. One small log on your PC holds the times
+the recorder started and why it stopped.
 
-More numbers, including an entry-level card and integrated graphics: [PERFORMANCE.md](docs/v3/PERFORMANCE.md).
+**Which games.** Full-screen and borderless games are found by themselves. Add a profile for a windowed game, or to
+give one game its own quality. HDR games are saved as normal SDR video.
 
-## Anti-cheat
+## Before you rely on it
 
-Naddle does not inject anything into games, install hooks, read another program's memory, or draw an overlay in the
-game. It records through the normal Windows capture and audio interfaces and uses normal Windows hotkeys.
-[A script](scripts/check-anticheat.ps1) checks the source for forbidden calls each time a release is packaged.
+Nobody has tried these yet:
 
-It has **not been tested with games that use anti-cheat**, so there is no promise about any of them.
+- games with anti-cheat, and a long evening in a modern game
+- a real Discord call, and real Sonar, Focusrite and microphone setups (only stand-ins)
+- weak PCs with a game running, the RTX 5000, the GTX 970 and Intel Quick Sync
+- sleep and resume, switching HDR, or unplugging a device while recording
+- a full or slow disk, and two hours in one go
+- opening clips in DaVinci Resolve
 
-## Privacy
-
-There is no account, no cloud and no upload. Recordings, settings and the replay stay on your PC.
-The recorder keeps one small local file, `%LOCALAPPDATA%\Naddle\v3\recorder.log`, with the times it started
-and why it ended. It never holds window titles, clip names or anything recorded.
-
-## Not tested yet
-
-- Real SteelSeries Sonar, Focusrite and microphone setups (only stand-ins were used)
-- A real Discord call
-- Importing clips into DaVinci Resolve
-- Games with anti-cheat, and long play of a modern game
-- PC sleep and resume
-- Switching HDR on or off, or unplugging a device, while recording
-- A full or slow disk, and a 2-hour soak test
-- Weak PCs, the RTX 5000, the GTX 970 and Intel Quick Sync
-
-What has been tested, and the known limits: [VALIDATION.md](docs/v3/VALIDATION.md). If something breaks, please
+What was tested, and the known limits, are in [VALIDATION.md](docs/v3/VALIDATION.md). If something breaks,
 [open an issue](https://github.com/masternazz/naddle/issues).
 
-## Build from source
+## Build it yourself
 
-You need 64-bit Windows, [Rust](https://rustup.rs) (the version is pinned in `rust/`), Node.js, and the Visual Studio
-2022 Build Tools with **Desktop development with C++**.
+The recorder is Rust. The window is Tauri and React. You need 64-bit Windows, [Rust](https://rustup.rs), Node.js and the
+Visual Studio 2022 Build Tools with **Desktop development with C++**.
 
 ```powershell
 git clone https://github.com/masternazz/naddle.git
@@ -164,9 +160,11 @@ cd ..
 ./scripts/package-v3.ps1
 ```
 
-That builds the recorder and Studio and writes `out\package\Naddle-V3-<version>.zip`.
+The zip lands in `out\package`.
 
-To run the tests:
+<details>
+<summary><b>Tests, folders and docs</b></summary>
+<br>
 
 ```powershell
 cd rust
@@ -177,21 +175,24 @@ npm test
 
 `npm run dev` in `studio/` shows the interface in a browser with sample data, without the recorder.
 
-## Where things are
-
 | Folder | What is in it |
-|---|---|
-| `rust/` | V3 recorder: `naddle-host` (background recorder), `naddle-doctor` (diagnostics) and their libraries |
-| `studio/` | V3 desktop app, Tauri and React |
-| `scripts/` | Build, packaging, install and VM test scripts |
-| `docs/v3/` | V3 documentation |
-| `engine/`, `apps/`, `tests/` | V2, the older C++ version, built with CMake |
+|:--|:--|
+| `rust/` | The recorder `naddle-host`, the diagnostics tool `naddle-doctor`, and their libraries |
+| `studio/` | The desktop app |
+| `scripts/` | Build, packaging, install and test scripts |
+| `docs/v3/` | Documentation |
+| `engine/`, `apps/`, `tests/` | V2, the older C++ version |
 
-Docs: [development](docs/v3/DEVELOPMENT.md), [performance](docs/v3/PERFORMANCE.md),
-[validation](docs/v3/VALIDATION.md), [V3 design](docs/superpowers/specs/2026-11-11-v3-rust-tauri-successor-design.md),
-[audio channels and editor design](docs/superpowers/specs/2026-12-03-audio-channels-and-editor-design.md),
-[V2 architecture](docs/ARCHITECTURE.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md).
+[Development](docs/v3/DEVELOPMENT.md) · [Performance](docs/v3/PERFORMANCE.md) · [Validation](docs/v3/VALIDATION.md) ·
+[V3 design](docs/superpowers/specs/2026-11-11-v3-rust-tauri-successor-design.md) ·
+[Sound and editor design](docs/superpowers/specs/2026-12-03-audio-channels-and-editor-design.md) ·
+[V2 architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+</details>
 
 ## License
 
 No license has been chosen yet.
+
+<sub>The screenshots show the real app with sample data. PVP SLOP, Forklift GP and Ranked Fishing are not real games. Video
+voice: elevenlabs.io.</sub>

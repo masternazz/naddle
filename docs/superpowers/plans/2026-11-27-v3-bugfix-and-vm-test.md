@@ -27,8 +27,7 @@ without its check.
 
 ## Phase 0: harness (first)
 
-- [ ] `qm start 159` on the host; confirm `ssh naddle@test-machine` (DHCP, so check the router if the
-      address changed).
+- [ ] Start the test VM and confirm SSH works (its address can change).
 - [ ] `sh scripts/vm/run-test.sh MaskVideoKeepMic` and `PauseCapture` still pass.
 - [ ] Turn the scripts into named scenarios with a pass/fail line each and a non-zero exit on
       failure, so the whole matrix runs with one command. Copy `ffprobe` checks from `run-test.sh`.
@@ -84,7 +83,7 @@ Each row is one scenario: check the Host status lines, decode the clip, check pi
 - [ ] Update the V3 plan's Task 5 note.
 - [ ] Static build, zip, self-test the unzipped copy.
 - [ ] Ask, then push and publish `v0.3.0-alpha.3` as a pre-release.
-- [ ] `qm shutdown 159`; note the result in `private-notes/logs/changes.md`.
+- [ ] Shut the test VM down and note the result.
 
 ## Phase 5: V2 and its desktop window
 

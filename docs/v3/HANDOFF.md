@@ -11,8 +11,8 @@ GPU, separate audio tracks, and a real Studio app.
 ## Plan
 
 `docs/superpowers/plans/2026-12-02-v3-lightweight-and-parity.md` (approved by the owner): tasks A1-A7
-(engine) and B1-B6 (app), the rules for agents, and the decisions. The lead dispatches helper
-agents per task, reviews every diff, merges and verifies. Measured numbers: `docs/v3/PERFORMANCE.md`.
+(engine) and B1-B6 (app), the rules for agents, and the decisions. The lead
+reviews every diff, merges and verifies. Measured numbers: `docs/v3/PERFORMANCE.md`.
 
 **Status: every task A1-A7 and B1-B6 is built, merged and tested as far as that goes without the owner.**
 
@@ -65,9 +65,7 @@ ElevenLabs plan, so the video stays non-commercial and its title must keep "elev
 1. With the owner, optional: one Discord call while recording, and one evening of normal play. Everything else in
    their list was checked with stand-ins (`VALIDATION.md`).
 2. Fix what that finds. Ask before the next release.
-3. The README pictures `editor`, `library`, `share` and `replay` still show Half-Life 2 or its name. PVP SLOP, the
-   made-up game from the video, can replace it.
-4. After that: the 2-hour soak, weak PCs with a real game, and code signing, without which Smart App Control can
+3. After that: the 2-hour soak, weak PCs with a real game, and code signing, without which Smart App Control can
    block Naddle.
 
 How the real-game test ran: Half-Life 2 started as `hl2.exe -game <temporary folder>` with a copied `gameinfo.txt`
@@ -90,12 +88,10 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - Studio must be built with `npx tauri build --no-bundle` (plain cargo loads the dev URL).
 - Installer: `scripts\package-v3.ps1` writes `out\package\Naddle-V3-<version>.zip` (0.4.0 now). Both builds
   link the C runtime statically.
-- VM: Proxmox 159 `naddle-test` on the host (`qm start 159`, user `naddle`, last at test-machine,
-  key `~/.ssh/test_key`). No GPU. `scripts/vm/` has the capture and install tests.
-  It is stopped.
-- AI box `test-machine` (`private-notes/services/ai-box.md`): the one approved Windows boot was used on
-  2026-12-03. It is back on Debian with its other service healthy. Ask before another; its other service is down meanwhile. Smart App
-  Control there blocks some unsigned builds; do not turn it off without asking.
+- VM: a Windows test VM without a GPU. `scripts/vm/` has the capture and install tests; they need `NADDLE_VM` and
+  `NADDLE_VM_KEY`. The address and the key are in the owner's private notes. It is stopped.
+- AI box (RTX 5000): the one approved Windows boot was used on 2026-12-03. Ask before another; its other services
+  are down meanwhile. Smart App Control there blocks some unsigned builds; do not turn it off without asking.
 - Studio without the app: `npm run dev` in `studio/` shows it with demo data.
 - Desktop test scripts were in a session temp folder and may be gone. Recreate as needed: launch
   with throwaway `LOCALAPPDATA` and `USERPROFILE`; the Host window class is `NaddleV3HostWindow`

@@ -76,7 +76,7 @@ Effort: S = up to 2 days, M = up to 2 weeks, L = more. Risk: technical or anti-c
 
 ## V2 features that V3 lacks
 
-All confirmed in `H:\vscode\_archive\naddle-v2-recorder-core` source [code]:
+All confirmed in the V2 source [code]:
 
 - **Application Loopback audio.** `audio_process_capture_windows.cpp` and `audio_process_routing.cpp`.
   The recorder puts a voice-chat app on its own track and excludes it from the system track

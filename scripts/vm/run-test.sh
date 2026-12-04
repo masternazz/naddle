@@ -1,12 +1,12 @@
 #!/bin/sh
 # usage: run-test.sh <MaskVideoKeepMic|PauseCapture>
-# Needs VM 159 running (qm start 159 on the host) and a release build.
+# Needs the test VM running and a release build. Set NADDLE_VM (its address) and NADDLE_VM_KEY (the SSH key file).
 # Copies the binaries to the test VM, runs the scenario in its desktop session, fetches the results.
 set -e
 cd "$(dirname "$0")"
 policy="$1"
-K=~/.ssh/test_key
-VM="naddle@${NADDLE_VM:-test-machine}"
+K="${NADDLE_VM_KEY:?set NADDLE_VM_KEY}"
+VM="naddle@${NADDLE_VM:?set NADDLE_VM}"
 BIN="$(cd ../.. && pwd)/rust/target/release"
 run() { ssh -i $K -o BatchMode=yes -o ConnectTimeout=10 $VM "$@"; }
 run 'if not exist C:\naddle mkdir C:\naddle'

@@ -119,6 +119,6 @@ beside the clip, shown on the trim timeline.
 ## Checks by the lead
 
 After each wave: review the diff, merge the app branch, full checks, self-test, `bench` numbers against the
-baseline. Then the AI box (Windows: RTX 5000, GTX 970, P400; owner approved the reboot), the Proxmox VM
+baseline. Then the AI box (Windows: RTX 5000, GTX 970, P400; owner approved the reboot), the test VM
 (no GPU), and the AMD integrated graphics in the owner's PC by `bench --amd`. No Intel graphics is
 available, so Quick Sync stays untested and must be said so.
