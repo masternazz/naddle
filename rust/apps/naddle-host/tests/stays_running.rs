@@ -7,7 +7,7 @@ use naddle_host::{
     CapturePort, CaptureStart, ClipWriter, FileSettings, HostApp, HostLifecycle, HostPaths,
     RecoveryJournal,
 };
-use naddle_windows::{ShellEvent, TrayAction};
+use naddle_windows::{ShellEvent, TrayAction, TrayView};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -61,7 +61,7 @@ async fn an_internal_error_in_a_save_or_a_check_does_not_end_the_recorder() {
         events.send(ShellEvent::Tray(TrayAction::Quit)).await
     };
     let messages = std::sync::Mutex::new(Vec::new());
-    let tray = |_: &str, text: Option<&str>| {
+    let tray = |_: TrayView, text: Option<&str>| {
         messages.lock().unwrap().extend(text.map(String::from));
     };
     let (outcome, sent) = tokio::join!(app.run(receiver, tray, |_| Vec::new(), || {}), script);

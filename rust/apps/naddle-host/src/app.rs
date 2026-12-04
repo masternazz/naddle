@@ -1,12 +1,14 @@
 //! Wires the Host together and runs it until the user quits.
 
+use crate::tray_view::tray_view;
 use crate::{CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal};
 use naddle_core::{Chord, GameWindow, HostStatus, HotkeyAction, RecorderPhase, Settle};
 use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
-use naddle_windows::{ShellEvent, TrayAction};
+use naddle_windows::{ShellEvent, TrayAction, TrayView};
 use std::error::Error;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -58,13 +60,13 @@ impl HostApp {
 
     /// Runs until Quit, Ctrl+C or the end of `events`, then shuts down in order and says which it
     /// was. An internal error in one action or check does not end it.
-    /// `tray` receives the tooltip text and, for a finished save, a message to pop up.
+    /// `tray` receives what the tray shows, changed or not, and, for a finished save, a message to pop up.
     /// `register` replaces the system hotkeys and returns the indexes another program holds.
     /// `sound` plays the confirmation after a save, when the settings ask for it.
     pub async fn run(
         self,
         mut events: Receiver<ShellEvent>,
-        tray: impl Fn(&str, Option<&str>),
+        tray: impl Fn(TrayView, Option<&str>),
         register: impl Fn(&[Chord]) -> Vec<usize>,
         sound: impl Fn(),
     ) -> Result<&'static str, Box<dyn Error>> {
@@ -92,15 +94,16 @@ impl HostApp {
                             actions.spawn(dispatch(service.clone(), Some(action.clone())));
                         }
                     }
-                    Some(ShellEvent::Tray(TrayAction::SaveReplay)) => {
-                        // The same save as the first default hotkey.
-                        let action = HotkeyAction::SaveReplay { seconds: 30 };
+                    Some(ShellEvent::Tray(TrayAction::Run(action))) => {
                         actions.spawn(dispatch(service.clone(), Some(action)));
                     }
-                    Some(ShellEvent::Tray(TrayAction::PauseResume)) => {
-                        actions.spawn(dispatch(service.clone(), Some(HotkeyAction::PauseResume)));
+                    Some(ShellEvent::Tray(TrayAction::OpenClips)) => {
+                        let root = service.lifecycle().clip_root().to_path_buf();
+                        actions.spawn(open("The clips folder", move || open_clips(&root)));
                     }
-                    Some(ShellEvent::Tray(TrayAction::OpenStudio)) => open_studio(),
+                    Some(ShellEvent::Tray(TrayAction::OpenStudio)) => {
+                        actions.spawn(open("Naddle", open_studio));
+                    }
                 },
                 Some(done) = actions.join_next() => {
                     let result = done.and_then(|result| result).unwrap_or_else(|_| {
@@ -110,7 +113,7 @@ impl HostApp {
                         if saved && service.lifecycle().save_sound() {
                             sound();
                         }
-                        tray(&tooltip(&service.status_now()), Some(&message));
+                        tray(view_now(&service), Some(&message));
                     }
                 }
                 _ = tick.tick() => {
@@ -124,24 +127,24 @@ impl HostApp {
                         let mut host = service.lifecycle();
                         let finished = host.take_finished_session().then(|| host.save_sound());
                         drop(host);
-                        (service.status_now(), finished)
+                        (service.status_now(), view_now(&service), finished)
                     })
                     .await;
-                    let Ok((status, finished)) = checked else { continue };
+                    let Ok((status, view, finished)) = checked else { continue };
                     // A session that ended by itself (the reserve, a closed game) is saved too.
                     if let Some(with_sound) = finished {
                         if with_sound {
                             sound();
                         }
-                        tray(&tooltip(&status), Some("Recording saved."));
+                        tray(view.clone(), Some("Recording saved."));
                     }
                     if let Some(message) = trouble_message(last_phase, &status) {
-                        tray(&tooltip(&status), Some(&message));
+                        tray(view.clone(), Some(&message));
                     }
+                    tray(view, None);
                     last_phase = Some(status.phase);
                     if reported.as_ref() != Some(&(status.phase, status.detail.clone())) {
                         println!("{:?} {}", status.phase, status.detail.as_deref().unwrap_or(""));
-                        tray(&tooltip(&status), None);
                         reported = Some((status.phase, status.detail));
                     }
                 }
@@ -194,18 +197,9 @@ fn check_health(service: &HostService) {
     service.lifecycle().tick(free);
 }
 
-fn tooltip(status: &HostStatus) -> String {
-    let state = match status.phase {
-        RecorderPhase::Idle => "idle",
-        RecorderPhase::WaitingForGame => "waiting for a game",
-        RecorderPhase::Buffering => "replay ready",
-        RecorderPhase::Paused => "paused",
-        RecorderPhase::Saving => "saving",
-        RecorderPhase::PrivacyMasking => "privacy on",
-        RecorderPhase::StoragePaused => "paused, disk space is low",
-        RecorderPhase::Faulted => "needs attention",
-    };
-    format!("Naddle: {state}")
+fn view_now(service: &HostService) -> TrayView {
+    let host = service.lifecycle();
+    tray_view(&host.status(), host.source_name(), &host.hotkeys())
 }
 
 /// The pop-up for recording that stopped by itself or cannot go on, once each time it happens: on
@@ -273,22 +267,40 @@ async fn dispatch(
     .await
 }
 
+/// Opens something from the tray. Like `dispatch`, it returns a message if that did not work.
+async fn open(
+    what: &str,
+    open: impl FnOnce() -> std::io::Result<()> + Send + 'static,
+) -> Result<Option<(String, bool)>, tokio::task::JoinError> {
+    let outcome = tokio::task::spawn_blocking(open).await?;
+    Ok(outcome
+        .err()
+        .map(|error| (format!("{what} could not be opened: {error}"), false)))
+}
+
 /// Studio is a separate process; the Host neither waits for it nor depends on it.
-fn open_studio() {
-    let studio = std::env::current_exe()
-        .map(|host| host.with_file_name("naddle-studio.exe"))
-        .unwrap_or_default();
-    if let Err(error) = Command::new(&studio).spawn() {
-        eprintln!("Studio could not be opened ({}): {error}", studio.display());
-    }
+/// If it is already open, the new copy shows that window and ends.
+fn open_studio() -> std::io::Result<()> {
+    let studio = std::env::current_exe()?.with_file_name("naddle-studio.exe");
+    Command::new(studio).spawn().map(drop)
+}
+
+/// The folder is made with the first clip, which may not have been saved yet.
+fn open_clips(root: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    Command::new(naddle_windows::windows_dir().join("explorer.exe"))
+        // Quoted always: Explorer also splits its arguments at commas.
+        .raw_arg(format!("\"{}\"", root.display()))
+        .spawn()
+        .map(drop)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use naddle_core::{CaptureKind, StorageHealth};
 
-    fn status(phase: RecorderPhase, detail: Option<&str>) -> HostStatus {
+    pub(crate) fn status(phase: RecorderPhase, detail: Option<&str>) -> HostStatus {
         HostStatus {
             phase,
             paused: false,

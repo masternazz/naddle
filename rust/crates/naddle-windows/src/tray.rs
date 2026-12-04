@@ -1,23 +1,29 @@
 //! The Host's tray icon and hotkeys, on a thread that does nothing but pump their messages.
 
 use crate::hotkeys;
-use naddle_core::Chord;
+use crate::tray_icon::TrayIcon;
+use naddle_core::{Chord, HotkeyAction};
 use std::cell::RefCell;
 use std::io;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
+    SetThreadDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, KillTimer, LoadIconW, MF_STRING,
-    MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW,
-    SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, KillTimer,
+    MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SM_CXSMICON, SendMessageW, SetForegroundWindow, SetMenuDefaultItem,
+    SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CLOSE,
+    WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
     WM_TIMER, WNDCLASSW,
 };
 
@@ -32,23 +38,35 @@ const NOTICE_MESSAGE: u32 = WM_APP + 2;
 const HOTKEYS_MESSAGE: u32 = WM_APP + 3;
 const CLASS: &str = "NaddleV3HostWindow";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayAction {
-    SaveReplay,
-    PauseResume,
+    Run(HotkeyAction),
+    OpenClips,
     OpenStudio,
     Quit,
 }
 
-/// Menu order. A command ID is the position plus one, because zero means "dismissed".
-const MENU: [(&str, TrayAction); 4] = [
-    ("Save replay", TrayAction::SaveReplay),
-    ("Pause / resume", TrayAction::PauseResume),
-    ("Open Studio", TrayAction::OpenStudio),
-    ("Quit recorder", TrayAction::Quit),
-];
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuLine {
+    Separator,
+    Item {
+        /// Text after a tab is aligned to the right.
+        label: String,
+        /// `None` greys the line out.
+        action: Option<TrayAction>,
+    },
+}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the tray shows. [`TrayAction::OpenStudio`] is also what a click on the icon does, so its
+/// menu line is bold.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayView {
+    pub icon: TrayIcon,
+    pub tip: String,
+    pub menu: Vec<MenuLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellEvent {
     Tray(TrayAction),
     /// Index into the chords last given to [`Notifier::set_hotkeys`].
@@ -59,7 +77,10 @@ type Sink = Box<dyn Fn(ShellEvent)>;
 
 thread_local! {
     static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
-    static TIP: RefCell<String> = RefCell::new("Naddle".into());
+    static VIEW: RefCell<TrayView> = RefCell::new(TrayView {
+        tip: "Naddle".into(),
+        ..TrayView::default()
+    });
     /// The message Explorer broadcasts when it has made a new taskbar.
     static TASKBAR_CREATED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// How many hotkeys are registered on the shell thread.
@@ -72,7 +93,7 @@ struct HotkeyRequest {
 }
 
 struct Notice {
-    tip: String,
+    view: TrayView,
     balloon: Option<String>,
 }
 
@@ -102,10 +123,10 @@ impl Notifier {
         request.unavailable
     }
 
-    /// Sets the tooltip, and pops up `balloon` if given.
-    pub fn show(&self, tip: &str, balloon: Option<&str>) {
+    /// Sets the icon, tooltip and menu, and pops up `balloon` if given.
+    pub fn show(&self, view: TrayView, balloon: Option<&str>) {
         let notice = Box::into_raw(Box::new(Notice {
-            tip: tip.into(),
+            view,
             balloon: balloon.map(Into::into),
         }));
         // SAFETY: ownership of the box passes to the window procedure; it is taken back here if
@@ -136,7 +157,7 @@ fn emit(event: ShellEvent) {
     });
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
@@ -153,6 +174,9 @@ impl Shell {
         let (ready, started) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             SINK.set(Some(Box::new(on_event)));
+            // SAFETY: changes this thread only. Without it Windows would stretch the icon and the
+            // menu on a scaled display.
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
             let window = match create_window() {
                 Ok(window) => window,
                 Err(error) => {
@@ -160,7 +184,7 @@ impl Shell {
                     return;
                 }
             };
-            show_icon(window);
+            show_icon(window, None);
             let _ = ready.send(Ok(window as isize));
             // SAFETY: a standard message loop over a zero-initialised, writable MSG.
             unsafe {
@@ -168,9 +192,7 @@ impl Shell {
                 while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
                     DispatchMessageW(&message);
                 }
-                let mut icon = icon_data(window);
-                icon.uFlags = 0;
-                Shell_NotifyIconW(NIM_DELETE, &icon);
+                Shell_NotifyIconW(NIM_DELETE, &icon_data(window));
             }
         });
         let window = started
@@ -235,25 +257,58 @@ fn create_window() -> io::Result<HWND> {
     }
 }
 
+/// Names the icon, and nothing more.
 fn icon_data(window: HWND) -> NOTIFYICONDATAW {
-    // SAFETY: an all-zero NOTIFYICONDATAW is valid; LoadIconW with a system ID needs no module.
+    // SAFETY: an all-zero NOTIFYICONDATAW is valid.
     let mut icon: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     icon.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
     icon.hWnd = window;
     icon.uID = ICON_ID;
-    icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-    icon.uCallbackMessage = TRAY_MESSAGE;
-    icon.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
-    TIP.with_borrow(|tip| copy_into(&mut icon.szTip, tip));
     icon
+}
+
+/// Draws `icon` for the scale of the main display, where the hidden window is. The caller destroys
+/// it.
+fn draw(window: HWND, icon: TrayIcon) -> HICON {
+    // SAFETY: both calls take plain values; `window` belongs to this thread.
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(window)) }.max(16);
+    let pixels = icon.pixels(size as usize);
+    // One bit per pixel in rows of whole words. All zero: the opacity in `pixels` decides.
+    let mask = vec![0u8; (size as usize).div_ceil(16) * 2 * size as usize];
+    // SAFETY: both buffers have the length that the size and the 32 bits per pixel call for, and
+    // Windows copies them.
+    unsafe {
+        CreateIcon(
+            std::ptr::null_mut(),
+            size,
+            size,
+            1,
+            32,
+            mask.as_ptr(),
+            pixels.as_ptr(),
+        )
+    }
 }
 
 /// Puts the icon in the taskbar, and tries again later if that did not work: at sign-in Explorer
 /// can be too busy to answer, and the recorder would run without any sign of it. Hotkeys work
 /// meanwhile.
-fn show_icon(window: HWND) {
-    let icon = icon_data(window);
-    // SAFETY: `icon` is fully initialised; the window and the timer belong to this thread.
+fn show_icon(window: HWND, balloon: Option<&str>) {
+    let mut icon = icon_data(window);
+    icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    icon.uCallbackMessage = TRAY_MESSAGE;
+    VIEW.with_borrow(|view| {
+        copy_into(&mut icon.szTip, &view.tip);
+        icon.hIcon = draw(window, view.icon);
+    });
+    if let Some(balloon) = balloon {
+        icon.uFlags |= NIF_INFO;
+        icon.dwInfoFlags = NIIF_INFO;
+        copy_into(&mut icon.szInfoTitle, "Naddle");
+        copy_into(&mut icon.szInfo, balloon);
+    }
+    // SAFETY: `icon` is fully initialised; the window and the timer belong to this thread. The
+    // taskbar keeps its own copy of the drawn icon.
     unsafe {
         // Changing it comes first: an add that Explorer answered too late has still worked, and
         // adding it again would fail for good.
@@ -262,18 +317,42 @@ fn show_icon(window: HWND) {
         } else {
             SetTimer(window, ICON_TIMER, ICON_RETRY_MS, None);
         }
+        DestroyIcon(icon.hIcon);
     }
 }
 
+fn open_studio(window: HWND) {
+    // SAFETY: takes a handle of this thread. Windows lets only a program started by the one in
+    // front come to the front itself, so this one goes there first.
+    unsafe { SetForegroundWindow(window) };
+    emit(ShellEvent::Tray(TrayAction::OpenStudio));
+}
+
 fn show_menu(window: HWND) {
+    // A copy: the view can change while the menu is open.
+    let lines = VIEW.with_borrow(|view| view.menu.clone());
     // SAFETY: the menu is created, used and destroyed here; every label outlives its call.
     let chosen = unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return;
         }
-        for (position, (label, _)) in MENU.iter().enumerate() {
-            AppendMenuW(menu, MF_STRING, position + 1, wide(label).as_ptr());
+        // A command ID is the position plus one, because zero means "dismissed".
+        for (id, line) in (1..).zip(&lines) {
+            match line {
+                MenuLine::Separator => {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                }
+                MenuLine::Item { label, action } => {
+                    let grey = if action.is_none() { MF_GRAYED } else { 0 };
+                    // A single "&" would underline the next letter.
+                    let label = wide(&label.replace('&', "&&"));
+                    AppendMenuW(menu, MF_STRING | grey, id, label.as_ptr());
+                    if *action == Some(TrayAction::OpenStudio) {
+                        SetMenuDefaultItem(menu, id as u32, 0);
+                    }
+                }
+            }
         }
         let mut cursor = POINT { x: 0, y: 0 };
         GetCursorPos(&mut cursor);
@@ -292,8 +371,13 @@ fn show_menu(window: HWND) {
         PostMessageW(window, WM_NULL, 0, 0);
         chosen
     };
-    if let Some((_, action)) = usize::try_from(chosen - 1).ok().and_then(|i| MENU.get(i)) {
-        emit(ShellEvent::Tray(*action));
+    let line = usize::try_from(chosen - 1).ok().and_then(|i| lines.get(i));
+    if let Some(MenuLine::Item {
+        action: Some(action),
+        ..
+    }) = line
+    {
+        emit(ShellEvent::Tray(action.clone()));
     }
 }
 
@@ -304,27 +388,21 @@ unsafe extern "system" fn window_procedure(
     lparam: LPARAM,
 ) -> LRESULT {
     if message != 0 && message == TASKBAR_CREATED.get() {
-        show_icon(window);
+        show_icon(window, None);
         return 0;
     }
     match message {
         NOTICE_MESSAGE => {
             // SAFETY: the pointer is the box sent by `Notifier::show`, received once.
             let notice = unsafe { Box::from_raw(lparam as *mut Notice) };
-            TIP.set(notice.tip);
-            let mut icon = icon_data(window);
-            if let Some(balloon) = &notice.balloon {
-                icon.uFlags |= NIF_INFO;
-                icon.dwInfoFlags = NIIF_INFO;
-                copy_into(&mut icon.szInfoTitle, "Naddle");
-                copy_into(&mut icon.szInfo, balloon);
-            }
-            // SAFETY: modifying this thread's own icon.
-            if unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) } == 0 {
-                show_icon(window);
+            let before = VIEW.replace(notice.view);
+            // While a session is recorded only the menu changes, every second.
+            let same = VIEW.with_borrow(|now| now.icon == before.icon && now.tip == before.tip);
+            if !same || notice.balloon.is_some() {
+                show_icon(window, notice.balloon.as_deref());
             }
         }
-        WM_TIMER => show_icon(window),
+        WM_TIMER | WM_DPICHANGED => show_icon(window, None),
         WM_HOTKEY => emit(ShellEvent::Hotkey(wparam)),
         HOTKEYS_MESSAGE => {
             // SAFETY: the pointer is the request that `Notifier::set_hotkeys` is blocked on.
@@ -333,11 +411,11 @@ unsafe extern "system" fn window_procedure(
             request.unavailable = hotkeys::replace(window, previous, &request.chords);
             REGISTERED.set(request.chords.len());
         }
-        TRAY_MESSAGE => {
-            if matches!(lparam as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
-                show_menu(window);
-            }
-        }
+        TRAY_MESSAGE => match lparam as u32 {
+            WM_LBUTTONUP | NIN_BALLOONUSERCLICK => open_studio(window),
+            WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(window),
+            _ => {}
+        },
         // SAFETY: called by Windows on the thread that owns `window`.
         WM_CLOSE => unsafe {
             DestroyWindow(window);
