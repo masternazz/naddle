@@ -66,7 +66,11 @@ recording; V2 settings import and undo. All on the desktop.
 - HDR switch, or unplugging a device, while recording.
 - A full or slow disk, and the 2-hour soak.
 - Weak PCs.
-- RTX 5000, GTX 970 and Intel Quick Sync.
+- RTX 5000 and GTX 970: `bench --nvidia` takes the first NVIDIA card, and Smart App Control blocked the
+  second build that could choose. Intel Quick Sync: no Intel graphics to test on.
+- HEVC on cards other than the RTX 3090, the P400 and the AMD integrated graphics.
+- A crash during a save, replugging a display, an Explorer restart, exclusive full screen.
+- Pasting a clip into Discord itself, and the recommended-settings button judged on real PCs.
 
 ## Known limits
 
