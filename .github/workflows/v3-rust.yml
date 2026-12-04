@@ -2,9 +2,9 @@ name: V3 Rust
 
 on:
   push:
-    paths: ["rust/**", ".github/workflows/v3-rust.yml"]
+    paths: ["rust/**", "studio/**", ".github/workflows/v3-rust.yml"]
   pull_request:
-    paths: ["rust/**", ".github/workflows/v3-rust.yml"]
+    paths: ["rust/**", "studio/**", ".github/workflows/v3-rust.yml"]
 
 permissions:
   contents: read
@@ -22,3 +22,20 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
+
+  studio:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
+      - run: npm audit --omit=dev

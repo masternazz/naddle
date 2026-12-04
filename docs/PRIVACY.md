@@ -74,4 +74,4 @@ not inject code into the target application or read its memory.
 - The recorder (`rust/`) links no HTTP or socket libraries. It talks to Studio only over a local named pipe
   that other accounts cannot open. There are no accounts, telemetry or update checks.
 - Studio is a Tauri app. Its content security policy allows only its own files, local clip files and local IPC,
-  and it can read clips only from the current clip folder.
+  and it is allowed to read clips only from the clip folder it was started with or has been switched to.
