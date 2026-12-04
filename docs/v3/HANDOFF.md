@@ -36,8 +36,8 @@ All under `H:\vscode\_archive\`. Nothing since `6b52e1e` is pushed.
 
 GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 (V3).
 
-**Installed on the owner's PC on 2026-12-03** (still 0.3.0, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
-default settings). Updating to 0.4.0 needs the owner's OK. V2's start entry is still there, but the owner had already disabled it in Windows, so
+**Installed on the owner's PC on 2026-12-03** (updated to 0.4.0 the same evening with their yes, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
+default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
 `-ReplaceV2` was not used. The installer warns about V2 anyway because it does not look at that switch.
 
 ## Next steps
