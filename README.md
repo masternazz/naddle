@@ -29,9 +29,9 @@ Naddle in 100 seconds (voice: elevenlabs.io) · [1080p file](https://github.com/
 
 ## Install
 
-1. Download the newest zip from [Releases](https://github.com/masternazz/naddle/releases) and unzip it.
-2. Run `install.cmd`. It installs for your account only and needs no administrator rights.
-3. Start a game. Naddle is already recording, and it starts again when you sign in.
+1. Download `Naddle-Setup-<version>.exe` from [Releases](https://github.com/masternazz/naddle/releases) and run it.
+   It installs for your account only and needs no administrator rights. Running it again updates Naddle.
+2. Start a game. Naddle is already recording, and it starts again when you sign in.
 
 Open **Naddle V3** from the Start menu for your clips and settings. Uninstalling keeps your clips.
 
@@ -160,7 +160,8 @@ cd ..
 ./scripts/package-v3.ps1
 ```
 
-The zip lands in `out\package`.
+`package-v3.ps1` also needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (6.5 or newer). It finds `ISCC.exe` by itself,
+or pass `-Iscc <path>`. `Naddle-Setup-<version>.exe` lands in `out\package`.
 
 <details>
 <summary><b>Tests, folders and docs</b></summary>

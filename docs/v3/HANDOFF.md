@@ -48,9 +48,9 @@ write to the registry and to new folders in AppData. The program files and the S
 Explorer never saw the Run value, and a check from an agent's shell says all is well. A recorder started from such
 a shell belongs to the app too and was gone after the app updated itself.
 
-- `install.ps1` now refuses to run there. Install by double-clicking `install.cmd` in File Explorer, or from an
-  agent's shell through WMI, which is outside the app:
-  `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='powershell -NoProfile -ExecutionPolicy Bypass -File "<package>\install.ps1"'}`
+- The setup refuses to run there (it checks for a package identity). Run `Naddle-Setup-<version>.exe` by double-clicking
+  it in File Explorer, or from an agent's shell through WMI, which is outside the app:
+  `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='"<path>\Naddle-Setup-<version>.exe"'}`
 - Check from outside as well: `Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName EnumValues
   -Arguments @{hDefKey=[uint32]2147483651; sSubKeyName="<user SID>\Software\Microsoft\Windows\CurrentVersion\Run"}`,
   and event 9707 in `Microsoft-Windows-Shell-Core/Operational`, which lists what Explorer started at sign-in.
@@ -86,8 +86,8 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 ## Build, package, test
 
 - Studio must be built with `npx tauri build --no-bundle` (plain cargo loads the dev URL).
-- Installer: `scripts\package-v3.ps1` writes `out\package\Naddle-V3-<version>.zip` (0.4.0 now). Both builds
-  link the C runtime statically.
+- Installer: `scripts\package-v3.ps1` writes `out\package\Naddle-Setup-<version>.exe` (Inno Setup, see `DEVELOPMENT.md`).
+  Both builds link the C runtime statically. It replaced the zip with `install.ps1`, and is not yet proven in the VM.
 - VM: a Windows test VM without a GPU. `scripts/vm/` has the capture and install tests; they need `NADDLE_VM` and
   `NADDLE_VM_KEY`. The address and the key are in the owner's private notes. It is stopped.
 - AI box (RTX 5000): the one approved Windows boot was used on 2026-12-03. Ask before another; its other services
