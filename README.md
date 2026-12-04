@@ -7,7 +7,12 @@ Naddle keeps the last couple of minutes of your game and saves them as a clip wh
 It runs on Windows, and your clips stay on your PC.
 
 ![The clip editor: a game clip with its middle cut out, and separate game, voice chat and microphone tracks](docs/images/editor.png)
-<!-- video -->
+
+**Video: Naddle in 100 seconds (voice: elevenlabs.io)**
+
+[![Video: a last-second win in a made-up game, and nobody was recording](docs/images/video.png)](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4)
+
+[Download the video](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4) (MP4, 24 MB, with sound). The game in it, PVP SLOP, is not real.
 
 **Status: alpha, and not code-signed.** It works on the PCs it was tested on, but expect bugs.
 See [what has not been tested](#not-tested-yet) before you rely on it.

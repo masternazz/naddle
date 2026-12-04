@@ -1,4 +1,4 @@
-# Naddle handoff (2026-12-03)
+# Naddle handoff (2026-12-04)
 
 Read this first, then `VALIDATION.md` (what is tested) and `RESEARCH-FEATURES.md` (gaps, risks,
 build order, open questions).
@@ -16,16 +16,16 @@ agents per task, reviews every diff, merges and verifies. Measured numbers: `doc
 
 **Status: every task A1-A7 and B1-B6 is built, merged and tested as far as that goes without the owner.**
 
-**0.4.0 (local commit, not pushed or released)** adds own sound channels (each its own track; record and
+**0.4.0 (released 2026-12-04 as the pre-release `v0.4.0-alpha.1`)** adds own sound channels (each its own track; record and
 in-mix switches live in the mixer), microphone clean-up (noise suppression, gate, gain), an Advanced tab,
 a clip editor (trim, cut out the middle, per-channel volume, mute and in-mix), a full-quality copy, and a
 sharing export (size limit, 1080/720/480, vertical or square crop, exact cuts). The old Trim is gone; it
-wrote the sound tracks in reverse order. Tests: Rust workspace 236 passed, 7 ignored; src-tauri 1; Studio 74;
+wrote the sound tracks in reverse order. Tests: Rust workspace 248 passed; src-tauri 1; Studio 74;
 clippy, tsc and `scripts/check-anticheat.ps1` clean. Proven on the test VM: see `VALIDATION.md`.
 
-## Where things are (2026-12-03)
+## Where things are (2026-12-04)
 
-All under `H:\vscode\_archive\`. Nothing since `6b52e1e` is pushed.
+All under `H:\vscode\_archive\`. `main` and `feat/naddle-v3` are pushed and the same.
 
 | Folder | Branch | State |
 |---|---|---|
@@ -34,7 +34,8 @@ All under `H:\vscode\_archive\`. Nothing since `6b52e1e` is pushed.
 | `naddle-v2-recorder-core` | V2, C++, PR 28 open | `6c2e1f0` |
 | `naddle` | base checkout | has an uncommitted `apps/recorder-host/main.cpp`; leave it alone |
 
-GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 (V3).
+GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 and
+v0.4.0-alpha.1 (V3).
 
 **Installed on the owner's PC on 2026-12-03** (updated to 0.4.0 the same evening with their yes, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
 default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
@@ -55,12 +56,18 @@ a shell belongs to the app too and was gone after the app updated itself.
   and event 9707 in `Microsoft-Windows-Shell-Core/Operational`, which lists what Explorer started at sign-in.
 - The owner's PC still needs that real installation.
 
+**Video:** `naddle-0.4.0-alpha.1.mp4` is attached to the 0.4.0 release and linked from the README. Its project is
+`H:\vscode\_archive\naddle-video` (not a git repo; read the end of `STATUS.md`). The voice was made on the free
+ElevenLabs plan, so the video stays non-commercial and its title must keep "elevenlabs.io" wherever it is posted.
+
 ## Next steps
 
 1. With the owner, optional: one Discord call while recording, and one evening of normal play. Everything else in
    their list was checked with stand-ins (`VALIDATION.md`).
-2. Fix what that finds. Then ask before pushing and releasing 0.4.0.
-3. After that: the 2-hour soak, weak PCs with a real game, and code signing, without which Smart App Control can
+2. Fix what that finds. Ask before the next release.
+3. The README pictures `editor`, `library`, `share` and `replay` still show Half-Life 2 or its name. PVP SLOP, the
+   made-up game from the video, can replace it.
+4. After that: the 2-hour soak, weak PCs with a real game, and code signing, without which Smart App Control can
    block Naddle.
 
 How the real-game test ran: Half-Life 2 started as `hl2.exe -game <temporary folder>` with a copied `gameinfo.txt`
