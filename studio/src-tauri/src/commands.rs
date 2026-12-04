@@ -390,11 +390,19 @@ pub fn copy_clip(path: PathBuf) -> Outcome<()> {
     naddle_windows::copy_files(&[clip]).map_err(text)
 }
 
+/// The Windows folder, so a program is started from there and not found through the search path.
+fn windows_dir() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+}
+
 #[tauri::command]
 pub fn reveal_clip(path: PathBuf) -> Outcome<()> {
     let (_, clip) = checked(&path)?;
     // Explorer wants the switch and the quoted path as one raw argument.
-    Command::new("explorer.exe")
+    Command::new(windows_dir().join("explorer.exe"))
         .raw_arg(format!("/select,\"{}\"", clip.display()))
         .spawn()
         .map(|_| ())

@@ -29,7 +29,7 @@ Copy-Item "$PSScriptRoot\v3\*" $stage
 Set-Content "$stage\VERSION" $version -Encoding ascii
 Set-Content "$stage\install.cmd" -Encoding ascii -Value @(
   '@echo off'
-  'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %*'
+  '"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %*'
   'pause')
 
 $zip = "$stage.zip"
