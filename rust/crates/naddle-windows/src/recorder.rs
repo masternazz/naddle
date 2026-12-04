@@ -831,6 +831,11 @@ fn run(
     // Dropped last-but-before-return, which finishes its file.
     let mut session: Option<Session> = None;
     loop {
+        // The PC slept since the last pass: the clip goes on as if it had not.
+        let woke = now();
+        if clock.awake(woke) {
+            next = woke;
+        }
         loop {
             match inbox.try_recv() {
                 Ok(Command::StartSession(path, reply)) => {
@@ -856,8 +861,7 @@ fn run(
                             // Begins with the newest keyframe the replay holds, so that nothing
                             // after the key press is missed.
                             if let Ok((job, markers)) = replay.save_last(Duration::ZERO) {
-                                job.video.iter().for_each(|f| started.push_video(f));
-                                job.audio.iter().for_each(|p| started.push_audio(p));
+                                started.push_held(&job);
                                 markers
                                     .iter()
                                     .for_each(|&at| started.push_marker(job.zero + at));

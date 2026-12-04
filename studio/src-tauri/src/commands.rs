@@ -28,7 +28,7 @@ fn default_clip_root() -> Outcome<PathBuf> {
     Ok(PathBuf::from(profile).join(r"Videos\Naddle\clips"))
 }
 
-fn load_config() -> Outcome<V3Config> {
+pub(crate) fn load_config() -> Outcome<V3Config> {
     match LocalStore::load(&data_dir().map_err(text)?.join("config.json")) {
         Ok(config) => Ok(config),
         Err(StoreError::Io(error)) if error.kind() == ErrorKind::NotFound => {
@@ -43,13 +43,15 @@ fn favorites_path() -> Outcome<PathBuf> {
 }
 
 fn load_favorites() -> Outcome<Favorites> {
-    match LocalStore::load(&favorites_path()?) {
+    let path = favorites_path()?;
+    match Favorites::load(&path) {
         Ok(favorites) => Ok(favorites),
-        Err(StoreError::Io(error)) if error.kind() == ErrorKind::NotFound => {
-            Ok(Favorites::default())
+        // A damaged list has been set aside; the clips themselves are unaffected. The list before
+        // the last change is the best there is to show and to go on from.
+        Err(StoreError::Io(error)) if error.kind() != ErrorKind::NotFound => Err(text(error)),
+        Err(StoreError::Io(_) | StoreError::Corrupt { .. }) => {
+            Ok(LocalStore::load(&path.with_file_name("favorites.json.bak")).unwrap_or_default())
         }
-        // A damaged list has been set aside; the clips themselves are unaffected.
-        Err(StoreError::Corrupt { .. }) => Ok(Favorites::default()),
         Err(error) => Err(text(error)),
     }
 }
@@ -342,7 +344,7 @@ pub fn set_favorite(path: PathBuf, favorite: bool) -> Outcome<()> {
     } else {
         favorites.clips.remove(&clip_key(&clip));
     }
-    LocalStore::save_atomic(&favorites_path()?, &favorites).map_err(text)
+    favorites.save(&favorites_path()?).map_err(text)
 }
 
 #[tauri::command]

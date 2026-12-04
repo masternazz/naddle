@@ -94,11 +94,16 @@ impl PrivacyTimeline {
     }
 }
 
+/// A recorder that was not heard from for this long was asleep with the PC, not just busy.
+const ASLEEP: Duration = Duration::from_secs(5);
+
 /// Converts capture time to clip time, leaving paused intervals out.
 pub struct ReplayClock {
     epoch: Duration,
     pauses: Vec<(Duration, Duration)>,
     paused_at: Option<Duration>,
+    /// When `awake` was last called.
+    seen: Duration,
 }
 
 impl ReplayClock {
@@ -107,7 +112,21 @@ impl ReplayClock {
             epoch,
             pauses: Vec::new(),
             paused_at: None,
+            seen: epoch,
         }
+    }
+
+    /// Called on every pass of the recorder. The performance counter goes on while the PC sleeps;
+    /// that time becomes a finished pause, so it is not in the clip. True when there was one.
+    pub fn awake(&mut self, now: Duration) -> bool {
+        let before = std::mem::replace(&mut self.seen, now);
+        if self.paused_at.is_some() || now.saturating_sub(before) < ASLEEP {
+            return false;
+        }
+        // A pause may have ended after the last pass began.
+        let from = self.pauses.last().map_or(before, |p| before.max(p.1));
+        self.pauses.push((from, now));
+        true
     }
 
     pub fn pause(&mut self, at: Duration) {

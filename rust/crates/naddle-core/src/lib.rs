@@ -24,7 +24,9 @@ mod storage_policy;
 mod v2_import;
 mod voice;
 
-pub use assembler::{Assembler, AudioFrame, ChannelMix, FRAME_SAMPLES, SAMPLE_RATE, Track};
+pub use assembler::{
+    Assembler, AudioFrame, ChannelMix, FRAME_SAMPLES, SAMPLE_RATE, Track, time_of,
+};
 pub use audio_plan::{
     AudioPlan, AudioSource, PlannedChannel, ProcessEntry, plan_audio, stamp_is_sane, voice_root,
 };
@@ -42,7 +44,7 @@ pub use config::{
 };
 pub use edit::{
     EditOutput, EditRequest, KeepRange, MIN_PART, Shape, TrackEdit, align_to_keyframes,
-    edited_tracks, join_touching, keeps_sound, move_markers, track_layout,
+    check_preview, edited_tracks, join_touching, keeps_sound, move_markers, track_layout,
 };
 pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, default_hotkeys};

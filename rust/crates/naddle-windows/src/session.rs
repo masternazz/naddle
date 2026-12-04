@@ -5,7 +5,7 @@ use crate::CapabilityError;
 use crate::encoder::VideoFormat;
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::{SETTLE_EVERY, bytes, open_writer, sample, settle};
-use naddle_core::{AudioPacket, ClipTrack, Payload, Track, VideoCodec, VideoFrame};
+use naddle_core::{AudioPacket, ClipJob, ClipTrack, Payload, Track, VideoCodec, VideoFrame};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -168,6 +168,21 @@ impl Session {
             Ordering::Relaxed,
         );
         self.send(Item::Video(frame.clone()), frame.data.len());
+    }
+
+    /// What the replay already holds, picture and sound in time order. The writer waits [`HOLD`]
+    /// at most for a stream, so seconds of picture first would fill fragments with no sound.
+    pub fn push_held(&mut self, job: &ClipJob) {
+        let mut sound: Vec<_> = job.audio.iter().collect();
+        sound.sort_by_key(|packet| packet.start);
+        let mut sound = sound.into_iter().peekable();
+        for frame in &job.video {
+            while let Some(packet) = sound.next_if(|p| p.start < frame.start) {
+                self.push_audio(packet);
+            }
+            self.push_video(frame);
+        }
+        sound.for_each(|packet| self.push_audio(packet));
     }
 
     /// Marks `at` on the replay clock.
@@ -355,11 +370,16 @@ fn write(
 
 #[cfg(test)]
 mod tests {
+    use super::{Item, Session};
     use crate::media_foundation::MediaFoundation;
     use crate::recorder::{Recorder, RecorderOptions};
     use crate::screen::SourceHandle;
-    use naddle_core::{AudioPlan, AudioSource, VideoCodec};
+    use naddle_core::{
+        AudioPacket, AudioPlan, AudioSource, ChannelId, ClipJob, Track, VideoCodec, VideoFrame,
+    };
     use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::mpsc::channel;
     use std::time::Duration;
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -372,10 +392,11 @@ mod tests {
                 ("System", AudioSource::Output(None)),
                 ("Microphone", AudioSource::Input(None)),
             ]),
+            2,
         )
     }
 
-    fn start_with(codec: VideoCodec, audio: AudioPlan) -> Option<Recorder> {
+    fn start_with(codec: VideoCodec, audio: AudioPlan, keyframe_seconds: u32) -> Option<Recorder> {
         Recorder::start(RecorderOptions {
             source: SourceHandle::Synthetic(640, 360),
             frames_per_second: 30,
@@ -387,7 +408,7 @@ mod tests {
             voice: Default::default(),
             show_cursor: true,
             rate_control: Default::default(),
-            keyframe_seconds: 2,
+            keyframe_seconds,
             adapter_vendor: None,
             force_cpu: true,
             output_height: None,
@@ -545,6 +566,133 @@ mod tests {
     }
 
     #[test]
+    fn what_the_replay_holds_goes_to_the_writer_in_time_order() {
+        let at = Duration::from_millis;
+        let video = |ms| {
+            Arc::new(VideoFrame {
+                start: at(ms),
+                duration: at(1_000),
+                keyframe: ms == 0,
+                data: vec![0].into(),
+            })
+        };
+        let sound = |index, ms| {
+            Arc::new(AudioPacket {
+                track: Track::Channel(ChannelId(index)),
+                start: at(ms),
+                duration: at(500),
+                data: vec![0].into(),
+                live: true,
+            })
+        };
+        let job = ClipJob {
+            id: 0,
+            zero: at(0),
+            video: vec![video(0), video(1_000), video(2_000)],
+            // One channel after the other, as it may come.
+            audio: [0, 1]
+                .into_iter()
+                .flat_map(|c| [0, 900, 1_500, 2_400].map(|ms| sound(c, ms)))
+                .collect(),
+        };
+        let (sender, inbox) = channel();
+        let mut session = Session {
+            sender: Some(sender),
+            queued: Arc::default(),
+            shared: Arc::default(),
+            tracks: vec![Track::Channel(ChannelId(0)), Track::Channel(ChannelId(1))],
+            zero: None,
+            thread: None,
+        };
+        session.push_held(&job);
+        drop(session);
+        let order: Vec<_> = inbox
+            .iter()
+            .map(|item| match item {
+                Item::Video(frame) => frame.start.as_millis(),
+                Item::Audio(_, packet) => packet.start.as_millis(),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [0, 0, 0, 900, 900, 1_000, 1_500, 1_500, 2_000, 2_400, 2_400]
+        );
+    }
+
+    /// For each stream the end of the last thing it holds and how much it holds, in seconds.
+    fn lengths(path: &Path) -> Vec<(f64, f64)> {
+        // SAFETY: a reader on this thread; every output pointer is a valid local.
+        unsafe {
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).unwrap();
+            let count = (0..)
+                .take_while(|&i| reader.GetNativeMediaType(i, 0).is_ok())
+                .count();
+            let mut lengths = vec![(0.0, 0.0); count];
+            let all = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
+            reader.SetStreamSelection(all, true).unwrap();
+            let mut open = count;
+            while open > 0 {
+                let (mut stream, mut flags, mut time, mut sample) = (0, 0, 0i64, None);
+                reader
+                    .ReadSample(
+                        MF_SOURCE_READER_ANY_STREAM.0 as u32,
+                        0,
+                        Some(&mut stream),
+                        Some(&mut flags),
+                        Some(&mut time),
+                        Some(&mut sample),
+                    )
+                    .unwrap();
+                if let Some(sample) = sample {
+                    let length = sample.GetSampleDuration().unwrap_or(0);
+                    let (end, held) = &mut lengths[stream as usize];
+                    *end = (time + length) as f64 / 1e7;
+                    *held += length as f64 / 1e7;
+                }
+                open -= usize::from(flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0);
+            }
+            lengths
+        }
+    }
+
+    #[test]
+    fn a_session_that_begins_late_in_a_long_keyframe_group_is_read_to_its_end() {
+        let _media = MediaFoundation::start().unwrap();
+        let audio = AudioPlan::of(&[
+            ("System", AudioSource::Output(None)),
+            ("Microphone", AudioSource::Input(None)),
+        ]);
+        let Some(recorder) = start_with(VideoCodec::H264, audio, 4) else {
+            return;
+        };
+        let path = std::env::temp_dir().join(format!("naddle-late-{}.mp4", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        std::thread::sleep(Duration::from_millis(3_600));
+        recorder.start_session(&path).unwrap();
+        recorder.add_marker().unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+        recorder.add_marker().unwrap();
+        let end = recorder.stop_session().unwrap().wait();
+        drop(recorder);
+        let lengths = lengths(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(end.error, None);
+        let [first, last] = end.markers[..] else {
+            panic!("{:?}", end.markers);
+        };
+        assert!(first.as_secs_f64() > 2.5, "began {first:?} into the group");
+        assert_eq!(lengths.len(), 4);
+        // The picture, the mix and both channels.
+        assert!(
+            lengths
+                .iter()
+                .flat_map(|&(end, held)| [end, held])
+                .all(|seconds| (seconds - last.as_secs_f64()).abs() < 0.5),
+            "{lengths:?}, stopped at {last:?}"
+        );
+    }
+
+    #[test]
     fn a_file_whose_writer_was_killed_still_plays_up_to_its_last_fragment() {
         let _media = MediaFoundation::start().unwrap();
         let Some(recorder) = start(VideoCodec::H264) else {
@@ -593,7 +741,7 @@ mod tests {
     #[test]
     fn eight_channels_make_nine_sound_tracks_in_a_clip_and_in_a_session() {
         let _media = MediaFoundation::start().unwrap();
-        let Some(recorder) = start_with(VideoCodec::H264, eight()) else {
+        let Some(recorder) = start_with(VideoCodec::H264, eight(), 2) else {
             return;
         };
         let session =
@@ -626,7 +774,7 @@ mod tests {
             ("C", AudioSource::Output(None)),
         ]);
         plan.channels[1].record = false;
-        let Some(recorder) = start_with(VideoCodec::H264, plan.clone()) else {
+        let Some(recorder) = start_with(VideoCodec::H264, plan.clone(), 2) else {
             return;
         };
         let save = |name: &str| {

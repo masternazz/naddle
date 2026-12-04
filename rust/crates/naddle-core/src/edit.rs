@@ -124,6 +124,26 @@ pub fn align_to_keyframes(keep: &[KeepRange], keyframes: &[f64]) -> Vec<KeepRang
     )
 }
 
+/// Bytes in a second of a preview file: 48 kHz, 16 bits, two sides.
+const PREVIEW_BYTES_PER_SECOND: f64 = 192_000.0;
+
+/// Whether a preview of `seconds` of sound can be made: it must leave `reserve_bytes` of the disk
+/// free, so that it never stops a recording, and a WAV file cannot pass 4 GB.
+pub fn check_preview(
+    seconds: f64,
+    free_bytes: Option<u64>,
+    reserve_bytes: u64,
+) -> Result<(), String> {
+    let bytes = (seconds.max(0.0) * PREVIEW_BYTES_PER_SECOND) as u64 + 44;
+    if bytes > u64::from(u32::MAX) {
+        return Err("The clip is too long for a preview.".into());
+    }
+    if free_bytes.is_some_and(|free| free < bytes.saturating_add(reserve_bytes)) {
+        return Err("There is not enough free space on the disk for a preview.".into());
+    }
+    Ok(())
+}
+
 /// Where the sound tracks of a clip come from. `sound_tracks` is how many the file has and
 /// `names` the channels its info file lists. The first track is the mix when there are more
 /// tracks than names, or, with no names at all, when there are two or more. Returns whether
@@ -223,6 +243,17 @@ mod tests {
             tracks: vec![edit(); 2],
             output: EditOutput::Copy,
         }
+    }
+
+    #[test]
+    fn a_preview_needs_its_size_above_the_reserve_and_stays_under_four_gigabytes() {
+        let two_hours = 7_200.0 * 192_000.0;
+        let (free, reserve) = (two_hours as u64 + 1_000_044, 1_000_000);
+        assert!(check_preview(7_200.0, Some(free), reserve).is_ok());
+        assert!(check_preview(7_200.0, Some(free), reserve + 1_000_000).is_err());
+        assert!(check_preview(7_200.0, None, reserve).is_ok(), "not known");
+        assert!(check_preview(22_000.0, None, 0).is_ok());
+        assert!(check_preview(22_400.0, None, 0).is_err(), "over 4 GB");
     }
 
     #[test]

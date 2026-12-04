@@ -3,7 +3,7 @@
 
 use crate::CapabilityError;
 use crate::mp4::{BLOCK_BYTES, CHANNELS, SAMPLE_RATE};
-use naddle_core::{Assembler, AudioPacket, ChannelId, ChannelMix, FRAME_SAMPLES, Track};
+use naddle_core::{Assembler, AudioPacket, ChannelId, ChannelMix, FRAME_SAMPLES, Track, time_of};
 use std::mem::ManuallyDrop;
 use std::time::Duration;
 use windows::Win32::Media::MediaFoundation::*;
@@ -112,7 +112,7 @@ impl AacEncoder {
             buffer.SetCurrentLength(bytes.len() as u32)?;
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
-            let time = Duration::from_nanos(self.given * 1_000_000_000 / u64::from(SAMPLE_RATE));
+            let time = time_of(self.given);
             sample.SetSampleTime((time.as_nanos() / 100) as i64)?;
             sample.SetSampleDuration(213_333)?;
             self.transform.ProcessInput(0, &sample, 0)?;
@@ -237,10 +237,8 @@ impl AudioPipeline {
                 out.push(AudioPacket {
                     track: frame.track,
                     live: frame.track == Track::Mix || encoder.recent != 0,
-                    start: Duration::from_nanos(first * 1_000_000_000 / u64::from(SAMPLE_RATE)),
-                    duration: Duration::from_nanos(
-                        FRAME_SAMPLES as u64 * 1_000_000_000 / u64::from(SAMPLE_RATE),
-                    ),
+                    start: time_of(first),
+                    duration: time_of(FRAME_SAMPLES as u64),
                     data: data.into(),
                 });
             }

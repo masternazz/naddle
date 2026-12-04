@@ -34,7 +34,7 @@ fn parse<T: Document>(bytes: &[u8]) -> Result<T, Rejected> {
     Ok(document)
 }
 
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path.as_os_str());
     name.push(suffix);
     PathBuf::from(name)

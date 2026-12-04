@@ -113,3 +113,32 @@ fn an_old_marker_file_with_only_markers_still_loads() {
     assert_eq!(info.markers, [Duration::from_millis(1_500)]);
     assert!(info.tracks.is_empty());
 }
+
+#[test]
+fn a_damaged_favorites_list_is_restored_with_its_newest_favorite_or_is_an_error() {
+    let root = scratch("favorites");
+    let path = root.join("favorites.json");
+    assert!(Favorites::load(&path).unwrap().clips.is_empty());
+    let mut list = Favorites::default();
+    for name in ["Game/old.mp4", "Game/just set.mp4"] {
+        list.clips.insert(name.into());
+        list.save(&path).unwrap();
+    }
+    fs::write(&path, b"{ torn").unwrap();
+    assert_eq!(Favorites::load(&path).unwrap().clips, list.clips);
+    // The damaged file is now set aside, so the list itself is missing.
+    assert!(!path.exists());
+    assert_eq!(Favorites::load(&path).unwrap().clips, list.clips);
+    // Nothing left to trust: never an empty list, however often it is asked.
+    fs::write(root.join("favorites.json.copy"), b"").unwrap();
+    for _ in 0..2 {
+        assert!(Favorites::load(&path).is_err());
+    }
+    // A list from before there were copies.
+    let older = root.join("older.json");
+    fs::write(&older, b"").unwrap();
+    for _ in 0..2 {
+        assert!(Favorites::load(&older).is_err());
+    }
+    let _ = fs::remove_dir_all(&root);
+}

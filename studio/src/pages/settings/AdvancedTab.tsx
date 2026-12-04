@@ -4,6 +4,20 @@ import { START_LIMIT_GB, changeAutostart, micChoice, overLimit, probablyCleaned 
 import type { AudioDevice, Config, Settings, VoiceSettings } from "../../lib/contracts";
 import { size } from "../../lib/format";
 
+/** Keeps what is typed as it is until the field is left, so a minus sign can come before its number. */
+export function DelayInput({ value, onChange }: { value: number; onChange: (ms: number) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <input type="number" min={-500} max={500} step={10} value={typed ?? value}
+      onChange={(e) => {
+        setTyped(e.target.value);
+        // Empty while there is only a minus sign.
+        if (e.target.value !== "") onChange(Math.max(-500, Math.min(500, Math.round(Number(e.target.value)))));
+      }}
+      onBlur={() => setTyped(null)} />
+  );
+}
+
 export function AdvancedTab({ draft, setDraft, devices }: {
   draft: Config;
   setDraft: (next: Config) => void;
@@ -111,8 +125,7 @@ export function AdvancedTab({ draft, setDraft, devices }: {
             {settings.channels.map((c, index) => (
               <label key={index}>
                 {c.name} (ms)
-                <input type="number" min={-500} max={500} step={10} value={c.delay_ms}
-                  onChange={(e) => setDelay(index, Math.max(-500, Math.min(500, Math.round(Number(e.target.value)))))} />
+                <DelayInput value={c.delay_ms} onChange={(ms) => setDelay(index, ms)} />
               </label>
             ))}
             <p className="note">A positive number moves that sound later. A negative one moves it earlier.</p>

@@ -26,15 +26,9 @@ impl SettingsSource for FileSettings {
         }
     }
 
-    /// Studio keeps the list beside the settings. Without a list there are no favorites; a list
-    /// that cannot be read protects nothing, so the caller must not go on without it.
+    /// Studio keeps the list beside the settings. A list that cannot be read protects nothing, so
+    /// the caller must not go on without it.
     fn favorites(&self) -> Option<Favorites> {
-        match LocalStore::load(&self.path.with_file_name("favorites.json")) {
-            Ok(list) => Some(list),
-            Err(StoreError::Io(error)) if error.kind() == ErrorKind::NotFound => {
-                Some(Favorites::default())
-            }
-            Err(_) => None,
-        }
+        Favorites::load(&self.path.with_file_name("favorites.json")).ok()
     }
 }

@@ -50,6 +50,19 @@ export function suggestChannels(devices: AudioDevice[], voicePrograms: string[] 
   return { found, channels: channels.slice(0, MAX_CHANNELS) };
 }
 
+export type SoundSwitches = Pick<Settings, "microphone" | "system_audio">;
+
+/**
+ * Settings with this channel list. The two switches of Automatic also silence a person's own channels, and are
+ * not shown beside them, so they are on there. `before` is what they were, for the way back; without it the
+ * microphone stays on only if the list recorded one.
+ */
+export function withChannels(settings: Settings, channels: AudioChannel[], before: SoundSwitches | null): Settings {
+  if (channels.length > 0) return { ...settings, channels, microphone: true, system_audio: true };
+  const microphone = settings.channels.some((c) => c.record && typeof c.source === "object" && "Input" in c.source);
+  return { ...settings, channels, ...(before ?? { microphone, system_audio: true }) };
+}
+
 /** The source in a few words for under a channel's name; `full` keeps the whole device name. */
 export function describeSource(source: ChannelSource, devices: AudioDevice[], full = false): string {
   if (source === "Game") return "The game";

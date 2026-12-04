@@ -1,21 +1,25 @@
 import type { MutableRefObject } from "react";
 import type { AudioChannel, AudioDevice, Config, Settings } from "../../lib/contracts";
-import { suggestChannels } from "../../lib/channels";
+import { suggestChannels, withChannels, type SoundSwitches } from "../../lib/channels";
 import { ChannelList } from "./ChannelList";
 import { DeviceSelect } from "../DeviceSelect";
 
-export function SoundTab({ draft, setDraft, devices, kept }: {
+export function SoundTab({ draft, setDraft, devices, kept, switches }: {
   draft: Config;
   setDraft: (next: Config) => void;
   devices: AudioDevice[] | null;
   kept: MutableRefObject<AudioChannel[] | null>;
+  switches: MutableRefObject<SoundSwitches | null>;
 }) {
   const settings = draft.defaults;
   const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...settings, ...edit } });
   const own = settings.channels.length > 0;
   // What the owner's mixer program offers, or a plain start.
   const suggestion = suggestChannels(devices ?? [], settings.voice_programs.filter(Boolean));
-  const setChannels = (channels: AudioChannel[]) => set({ channels });
+  const setChannels = (channels: AudioChannel[]) => {
+    if (!own) switches.current = { microphone: settings.microphone, system_audio: settings.system_audio };
+    set(withChannels(settings, channels, switches.current));
+  };
 
   return (
     <>

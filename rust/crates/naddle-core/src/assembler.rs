@@ -23,6 +23,9 @@ const JITTER: u64 = 480;
 const DRIFT: f64 = 24.0;
 /// Packets stamped further ahead than this are ignored, so a bad timestamp cannot grow memory.
 const MAX_AHEAD: u64 = SAMPLE_RATE as u64 * 10;
+/// The most one `advance` completes for a channel, so a jump of hours cannot fill the memory. What
+/// is left comes out of the next calls.
+const MAX_STEP: u64 = SAMPLE_RATE as u64 * 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Track {
@@ -95,7 +98,14 @@ pub struct Assembler {
 }
 
 fn samples_at(time: Duration) -> u64 {
-    (time.as_nanos() * u128::from(SAMPLE_RATE) + 500_000_000) as u64 / 1_000_000_000
+    // Divided before it is cut to 64 bits, which the product passes after four days.
+    ((time.as_nanos() * u128::from(SAMPLE_RATE) + 500_000_000) / 1_000_000_000) as u64
+}
+
+/// How long `samples` last, right however many there are.
+pub fn time_of(samples: u64) -> Duration {
+    let nanos = u128::from(samples) * 1_000_000_000 / u128::from(SAMPLE_RATE);
+    Duration::from_nanos(nanos as u64)
 }
 
 impl Assembler {
@@ -191,13 +201,14 @@ impl Assembler {
 
     /// Every frame that is complete as of `now` on the replay clock. A channel's frames are
     /// complete up to its last sample, or up to the lateness limit before `now` if that is later:
-    /// silence fills what never arrived. A channel that is made earlier waits that long more.
+    /// silence fills what never arrived. A channel that is made earlier waits that long more. One
+    /// call completes at most [`MAX_STEP`].
     pub fn advance(&mut self, now: Duration) -> Vec<AudioFrame> {
         let mut frames = Vec::new();
         for (index, lane) in self.lanes.iter_mut().enumerate() {
             let early = Duration::from_millis(lane.settings.delay_ms.min(0).unsigned_abs().into());
             let horizon = samples_at(now.saturating_sub(LATE_LIMIT + early));
-            let limit = lane.end.unwrap_or(0).max(horizon);
+            let limit = lane.end.unwrap_or(0).max(horizon).min(lane.base + MAX_STEP);
             while lane.base + FRAME_SAMPLES as u64 <= limit {
                 lane.pending.resize(lane.pending.len().max(FRAME_VALUES), 0);
                 let pcm: Vec<i16> = lane.pending.drain(..FRAME_VALUES).collect();
@@ -506,6 +517,33 @@ mod tests {
                 .iter()
                 .all(|&s| s == 0)
         );
+    }
+
+    #[test]
+    fn a_jump_of_hours_comes_out_in_small_steps() {
+        let mut assembler = Assembler::new(&lanes(8));
+        let day = Duration::from_secs(86_400);
+        for step in 1..=3u64 {
+            let frames = assembler.advance(day);
+            // Eight channels and the mix, two seconds each at most.
+            assert!(!frames.is_empty() && frames.len() <= 9 * 94);
+            assert!(assembler.lanes.iter().all(|l| l.unmixed.is_empty()));
+            assert!(assembler.lanes[0].base <= step * MAX_STEP);
+        }
+    }
+
+    #[test]
+    fn sound_goes_on_after_weeks() {
+        let start = Duration::from_secs(30 * 86_400);
+        assert_eq!(samples_at(start), 30 * 86_400 * 48_000);
+        assert_eq!(time_of(samples_at(start)), start);
+        let mut assembler = Assembler::new(&lanes(1));
+        // As if it had run all that time.
+        assembler.lanes[0].base = samples_at(start);
+        assembler.lanes[0].end = Some(samples_at(start));
+        assembler.push(ONE, start, &tone(5_000, 4_800));
+        let pcm = of(&assembler.advance(start + ms(100)), Track::Channel(ONE));
+        assert!(pcm.len() >= 4 * 2_048 && pcm.iter().all(|&s| s == 5_000));
     }
 
     #[test]

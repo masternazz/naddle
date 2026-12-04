@@ -163,6 +163,12 @@ describe("editor", () => {
     expect(row("Game").getByRole("button", { name: "Mute" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("says why there is no preview", async () => {
+    vi.spyOn(api, "trackPreview").mockRejectedValue("There is not enough free space on the disk for a preview.");
+    await open();
+    expect((await screen.findAllByText(/still saved. There is not enough free space/)).length).toBeGreaterThan(0);
+  });
+
   it("shows progress and cancels", async () => {
     let finish: (e: Error) => void = () => undefined;
     vi.spyOn(api, "exportEdit").mockImplementation((_p, _r, onProgress) => {

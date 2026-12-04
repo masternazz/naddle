@@ -158,6 +158,15 @@ impl Source {
         }
     }
 
+    /// Says in a picture that is copied whether it stands alone. What the reader said is wrong for
+    /// a recorded session, and players would then seek to pictures they cannot show.
+    pub fn mark_keyframe(&self, sample: &IMFSample) -> Result<(), CapabilityError> {
+        let alone = self.stands_alone(sample)?;
+        // SAFETY: the sample is live on this thread.
+        unsafe { sample.SetUINT32(&MFSampleExtension_CleanPoint, u32::from(alone))? };
+        Ok(())
+    }
+
     /// Whether a stored picture can be shown without earlier ones, read from the packet itself:
     /// Windows also marks the first picture of every fragment as one.
     pub fn stands_alone(&self, sample: &IMFSample) -> Result<bool, CapabilityError> {

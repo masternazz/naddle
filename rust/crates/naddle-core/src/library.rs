@@ -2,7 +2,8 @@
 //!
 //! Layout: `<root>/<game>/<clip>.mp4`, with trashed clips under `<root>/.trash/<game>/`.
 
-use crate::Document;
+use crate::storage::sibling;
+use crate::{Document, LocalStore, StoreError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -49,6 +50,36 @@ impl Document for Favorites {
 
     fn validate(&self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+impl Favorites {
+    /// The list at `path`, or its copy when the list is damaged or gone. A list that never was is
+    /// empty; one that was and cannot be read is an error, since an empty list protects nothing.
+    /// `.bak` is not used: it is one change behind, so the newest favorite may not be in it.
+    pub fn load(path: &Path) -> Result<Self, StoreError> {
+        let error = match LocalStore::load(path) {
+            Err(StoreError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                StoreError::Io(error)
+            }
+            Err(error @ StoreError::Corrupt { .. }) => error,
+            other => return other,
+        };
+        let copy = sibling(path, ".copy");
+        if let Ok(list) = LocalStore::load(&copy) {
+            return Ok(list);
+        }
+        let traces = [".bak", ".corrupt-1", ".copy", ".copy.corrupt-1"];
+        if traces.iter().any(|end| sibling(path, end).exists()) {
+            return Err(error);
+        }
+        Ok(Self::default())
+    }
+
+    /// The copy is written first, so it is never behind the list.
+    pub fn save(&self, path: &Path) -> Result<(), StoreError> {
+        LocalStore::save_atomic(&sibling(path, ".copy"), self)?;
+        LocalStore::save_atomic(path, self)
     }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeSource, estimateMb, suggestChannels, trackNote } from "./channels";
+import { describeSource, estimateMb, suggestChannels, trackNote, withChannels } from "./channels";
 import type { AudioChannel, AudioDevice, Settings } from "./contracts";
 import { demoApi } from "./demo";
 
@@ -68,6 +68,20 @@ describe("channel words", () => {
     const [a, b] = suggestChannels(sonar).channels;
     expect(trackNote([a, b])).toBe("Tracks in the clip: 1 Mix, 2 Game, 3 Voice chat.");
     expect(trackNote([a])).toBe("Tracks in the clip: 1 Game.");
+  });
+});
+
+describe("own channels", () => {
+  it("are not silenced by the switches of Automatic, which come back with it", async () => {
+    const off = { microphone: false, system_audio: false };
+    const automatic: Settings = { ...(await demoApi().settings()).defaults, channels: [], ...off };
+    const own = withChannels(automatic, suggestChannels(sonar).channels, off);
+    expect(own).toMatchObject({ microphone: true, system_audio: true });
+    expect(withChannels(own, [], off)).toMatchObject({ channels: [], ...off });
+    // After a restart the switches are not known: no microphone unless the list recorded one.
+    expect(withChannels(own, [], null).microphone).toBe(true);
+    const game = own.channels.filter((c) => c.name === "Game");
+    expect(withChannels({ ...own, channels: game }, [], null).microphone).toBe(false);
   });
 });
 

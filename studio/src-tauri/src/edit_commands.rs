@@ -1,10 +1,10 @@
 //! The clip editor's commands. The engine is in `naddle-windows`; this runs it off the window's
 //! thread, keeps preview files in one folder and lets the page stop what it started.
 
-use crate::commands::{Outcome, checked, text};
+use crate::commands::{Outcome, checked, load_config, text};
 use naddle_core::{
-    ClipInfo, ClipTrack, EditOutput, EditRequest, edited_tracks, marker_path, move_markers, read_info,
-    thumbnail_path, unused_path, write_info,
+    ClipInfo, ClipTrack, EditOutput, EditRequest, edited_tracks, marker_path, move_markers,
+    read_info, thumbnail_path, unused_path, write_info,
 };
 use naddle_ipc::data_dir;
 use serde::Serialize;
@@ -16,26 +16,43 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 
+#[derive(Clone, Copy, PartialEq)]
+enum Making {
+    Export,
+    Preview,
+}
+
 /// The stop switches of what is running now.
-static ACTIVE: Mutex<Vec<Arc<AtomicBool>>> = Mutex::new(Vec::new());
+static ACTIVE: Mutex<Vec<(Making, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
 static EXPORTING: AtomicBool = AtomicBool::new(false);
 /// The page needs no more than this many progress messages a second.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
-/// Registered while a job runs, so `cancel_edit` can reach it.
+/// Registered while a job runs, so `stop` can reach it.
 struct Job(Arc<AtomicBool>);
 
 impl Job {
-    fn start() -> Self {
+    fn start(what: Making) -> Self {
         let flag = Arc::new(AtomicBool::new(false));
-        ACTIVE.lock().unwrap().push(flag.clone());
+        ACTIVE.lock().unwrap().push((what, flag.clone()));
         Self(flag)
     }
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
-        ACTIVE.lock().unwrap().retain(|f| !Arc::ptr_eq(f, &self.0));
+        ACTIVE
+            .lock()
+            .unwrap()
+            .retain(|(_, f)| !Arc::ptr_eq(f, &self.0));
+    }
+}
+
+fn stop(what: Making) {
+    for (kind, flag) in ACTIVE.lock().unwrap().iter() {
+        if *kind == what {
+            flag.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -98,8 +115,9 @@ pub async fn track_preview(path: PathBuf, track: usize, clean_voice: bool) -> Ou
     let (_, clip) = checked(&path)?;
     let folder = preview_folder()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let job = Job::start();
-        naddle_windows::track_preview(&clip, track, clean_voice, &folder, &job.0)
+        let job = Job::start(Making::Preview);
+        let reserve = load_config()?.defaults.reserve_bytes;
+        naddle_windows::track_preview(&clip, track, clean_voice, &folder, reserve, &job.0)
             .map(|p| Preview {
                 file: p.file,
                 peaks: p.peaks,
@@ -132,7 +150,7 @@ pub async fn export_edit(
     }
     let _exporting = Exporting;
     tauri::async_runtime::spawn_blocking(move || {
-        let job = Job::start();
+        let job = Job::start(Making::Export);
         let info = read_info(&clip);
         let (has_mix, tracks) = naddle_windows::sound_layout(&clip).map_err(text)?;
         let folder = clip.parent().ok_or("the clip has no folder")?;
@@ -180,19 +198,36 @@ pub async fn export_edit(
     .map_err(text)?
 }
 
-/// Stops what the editor is making: an export or a preview. Nothing is left behind.
+/// Stops the new clip that is being made; nothing is left behind. The previews go on, since the
+/// editor is still open.
 #[tauri::command]
 pub fn cancel_edit() {
-    for flag in ACTIVE.lock().unwrap().iter() {
-        flag.store(true, Ordering::Relaxed);
-    }
+    stop(Making::Export);
 }
 
 /// The editor is closed: its preview files are not needed, and one still being made removes its
 /// own file when it stops.
 #[tauri::command]
 pub fn close_editor() -> Outcome<()> {
-    cancel_edit();
+    stop(Making::Export);
+    stop(Making::Preview);
     empty(&preview_folder()?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_the_new_clip_leaves_the_previews_alone() {
+        let (export, preview) = (Job::start(Making::Export), Job::start(Making::Preview));
+        let stopped = |job: &Job| job.0.load(Ordering::Relaxed);
+        cancel_edit();
+        assert!(stopped(&export) && !stopped(&preview));
+        stop(Making::Preview);
+        assert!(stopped(&preview));
+        drop((export, preview));
+        assert!(ACTIVE.lock().unwrap().is_empty());
+    }
 }

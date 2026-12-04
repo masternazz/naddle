@@ -4,6 +4,7 @@ import { api } from "../lib/host";
 import type { AudioChannel, AudioDevice, Display } from "../lib/contracts";
 import { GeneralTab } from "./settings/GeneralTab";
 import { AdvancedTab } from "./settings/AdvancedTab";
+import type { SoundSwitches } from "../lib/channels";
 import { SoundTab } from "./settings/SoundTab";
 import { useConfig } from "./useConfig";
 
@@ -16,6 +17,8 @@ export function SettingsPage({ run }: { run: Run }) {
   const [devices, setDevices] = useState<AudioDevice[] | null>(null);
   // The channel list last edited, so Automatic and back does not lose it.
   const keptChannels = useRef<AudioChannel[] | null>(null);
+  // The switches of Automatic, for the way back from own channels.
+  const keptSwitches = useRef<SoundSwitches | null>(null);
   const [taken, setTaken] = useState<string[]>([]);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
@@ -40,7 +43,7 @@ export function SettingsPage({ run }: { run: Run }) {
       {tab === "General" && (
         <GeneralTab draft={draft} setDraft={setDraft} displays={displays} taken={taken} run={run} reload={reload} />
       )}
-      {tab === "Sound" && <SoundTab draft={draft} setDraft={setDraft} devices={devices} kept={keptChannels} />}
+      {tab === "Sound" && <SoundTab draft={draft} setDraft={setDraft} devices={devices} kept={keptChannels} switches={keptSwitches} />}
       {tab === "Advanced" && <AdvancedTab draft={draft} setDraft={setDraft} devices={devices} />}
 
       <div className="savebar">

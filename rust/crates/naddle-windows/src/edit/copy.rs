@@ -166,6 +166,9 @@ fn copy_packets(
         if time < cut {
             continue;
         }
+        if streams[stream] == source.video {
+            source.mark_keyframe(&sample)?;
+        }
         // SAFETY: the sample and writer are live on this thread for the duration of the call.
         unsafe {
             sample.SetSampleTime(time - cut)?;
@@ -408,6 +411,7 @@ fn write_pictures(
         if *time >= end || *time + shift >= limit {
             break;
         }
+        source.mark_keyframe(picture)?;
         // SAFETY: the sample and writer are live on this thread for the duration of the call.
         unsafe {
             picture.SetSampleTime(time + shift)?;

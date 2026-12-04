@@ -360,7 +360,10 @@ fn a_preview_is_a_playable_wav_with_peaks_and_can_be_stopped() {
     };
     let out = folder.join("edit");
     let stop = AtomicBool::new(false);
-    let preview = track_preview(&clip, 1, false, &out, &stop).unwrap();
+    let full = track_preview(&clip, 1, false, &out, u64::MAX, &stop).unwrap_err();
+    assert!(full.0.contains("not enough free space"), "{}", full.0);
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    let preview = track_preview(&clip, 1, false, &out, 0, &stop).unwrap();
     let wav = std::fs::read(&preview.file).unwrap();
     assert_eq!(&wav[..4], b"RIFF");
     let data = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
@@ -387,12 +390,12 @@ fn a_preview_is_a_playable_wav_with_peaks_and_can_be_stopped() {
         preview.peaks[100]
     );
     assert!(
-        track_preview(&clip, 3, false, &out, &stop).is_err(),
+        track_preview(&clip, 3, false, &out, 0, &stop).is_err(),
         "no fourth channel"
     );
     stop.store(true, Ordering::Relaxed);
     let before = std::fs::read_dir(&out).unwrap().count();
-    assert!(track_preview(&clip, 0, false, &out, &stop).is_err());
+    assert!(track_preview(&clip, 0, false, &out, 0, &stop).is_err());
     assert_eq!(
         std::fs::read_dir(&out).unwrap().count(),
         before,
@@ -552,6 +555,17 @@ fn finding_keyframes_by_seeking_gives_what_reading_everything_gives() {
             assert!((found as f64 / 1e7 - real).abs() < 0.01, "{real} + {after}");
         }
     }
+    // Whatever the reader says of a picture, only the six are marked in a copy.
+    source.seek(0).unwrap();
+    let mut marked = 0;
+    while let Some((_, sample)) = source.read(source.video).unwrap() {
+        // SAFETY: the sample was just returned by the reader.
+        unsafe { sample.SetUINT32(&MFSampleExtension_CleanPoint, 1) }.unwrap();
+        source.mark_keyframe(&sample).unwrap();
+        // SAFETY: as above.
+        marked += unsafe { sample.GetUINT32(&MFSampleExtension_CleanPoint) }.unwrap();
+    }
+    assert_eq!(marked, 6);
     for muted in [false, true] {
         // Copied as stored, then with the sound made again: both begin on a keyframe.
         let mut asked = request(&[(3.3, 9.0)], vec![edit(100, true); 3]);
@@ -561,6 +575,17 @@ fn finding_keyframes_by_seeking_gives_what_reading_everything_gives() {
         assert!((kept[0].start - 2.0).abs() < 0.01, "{kept:?}");
         let keys = clip_details(&cut).unwrap().keyframes;
         assert!(keys.len() == 4 && keys[0] < 0.01, "{keys:?}");
+        // The file says the same, since players seek by what it says.
+        let copy = Source::open(&cut).unwrap();
+        copy.select(&[copy.video], true).unwrap();
+        let mut said = Vec::new();
+        while let Some((time, sample)) = copy.read(copy.video).unwrap() {
+            // SAFETY: the sample was just returned by the reader.
+            if unsafe { sample.GetUINT32(&MFSampleExtension_CleanPoint) }.unwrap_or(0) == 1 {
+                said.push(time as f64 / 1e7);
+            }
+        }
+        assert_eq!(said, keys);
     }
     let _ = std::fs::remove_dir_all(&folder);
 }
@@ -724,7 +749,7 @@ fn ten_minute_preview() {
     for clean in [false, true] {
         let started = std::time::Instant::now();
         let preview =
-            track_preview(&ten_minutes(), 1, clean, &out, &AtomicBool::new(false)).unwrap();
+            track_preview(&ten_minutes(), 1, clean, &out, 0, &AtomicBool::new(false)).unwrap();
         let mut counters = PROCESS_MEMORY_COUNTERS::default();
         // SAFETY: the counters are a valid local of the size passed.
         unsafe {

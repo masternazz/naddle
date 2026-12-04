@@ -69,6 +69,32 @@ fn clip_time_leaves_out_pauses() {
 }
 
 #[test]
+fn the_time_a_pc_sleeps_is_not_in_the_clip() {
+    let hour = 3_600_000;
+    let mut clock = ReplayClock::new(ms(1_000));
+    assert!(!clock.awake(ms(1_016)));
+    assert!(!clock.awake(ms(3_000)), "a busy moment is not a sleep");
+    assert!(clock.awake(ms(3_000 + 8 * hour)));
+    assert_eq!(clock.map(ms(hour)), None, "asleep");
+    assert_eq!(
+        clock.map(ms(2_900)),
+        Some(ms(1_900)),
+        "late sound from before"
+    );
+    assert_eq!(clock.map(ms(3_100 + 8 * hour)), Some(ms(2_100)));
+    assert!(!clock.awake(ms(3_116 + 8 * hour)));
+
+    // A sleep during the user's own pause is part of that pause, and one right after it is not
+    // counted twice.
+    let mut clock = ReplayClock::new(ms(0));
+    clock.pause(ms(1_000));
+    assert!(!clock.awake(ms(hour)));
+    clock.resume(ms(hour + 10));
+    assert!(clock.awake(ms(2 * hour)));
+    assert_eq!(clock.map(ms(2 * hour + 500)), Some(ms(1_500)));
+}
+
+#[test]
 fn a_clock_paused_from_the_start_begins_at_zero_when_resumed() {
     let mut clock = ReplayClock::new(ms(1_000));
     clock.pause(ms(1_000));

@@ -10,7 +10,7 @@ import {
 } from "../lib/timeline";
 import { Timeline, type Row } from "./editor/Timeline";
 
-type Made = { url: string; peaks: Uint8Array } | "failed";
+type Made = { url: string; peaks: Uint8Array } | { failed: string };
 type Doc = { parts: Part[]; tracks: TrackEdit[] };
 type Kind = "Original" | "Vertical" | "Square";
 
@@ -91,8 +91,8 @@ export function Editor({ clip, run, onBack, onDirty }: {
         try {
           const r = await api.trackPreview(clip.path, track, clean);
           result = { url: asset(r.file), peaks: Uint8Array.from(r.peaks) };
-        } catch {
-          result = "failed";
+        } catch (error) {
+          result = { failed: String(error) };
         }
         if (!gone.current) setMade((m) => ({ ...m, [id]: result }));
       });
@@ -110,15 +110,15 @@ export function Editor({ clip, run, onBack, onDirty }: {
     const clean = tracks[i]?.clean_voice ?? false;
     const base = made[key(i, false)];
     const cleaned = clean ? made[key(i, true)] : undefined;
-    const use = cleaned && cleaned !== "failed" ? cleaned : base && base !== "failed" ? base : null;
+    const use = cleaned && "url" in cleaned ? cleaned : base && "url" in base ? base : null;
     let status: string | null = null;
     if (base === undefined) status = "Preparing the preview…";
-    else if (base === "failed") status = "No preview for this channel. It is still saved.";
+    else if ("failed" in base) status = `No preview for this channel. It is still saved. ${base.failed}`;
     else if (clean && cleaned === undefined) status = "Cleaning up the voice…";
-    else if (clean && cleaned === "failed") status = "No cleaned preview. The saved clip is still cleaned.";
+    else if (cleaned && "failed" in cleaned) status = `No cleaned preview. The saved clip is still cleaned. ${cleaned.failed}`;
     return { use, status };
   };
-  const everyPreviewFailed = details !== null && details.tracks.length > 0 && details.tracks.every((_, i) => made[key(i, false)] === "failed");
+  const everyPreviewFailed = details !== null && details.tracks.length > 0 && details.tracks.every((_, i) => "failed" in (made[key(i, false)] ?? {}));
 
   // --- Playing ---
   useEffect(() => {
