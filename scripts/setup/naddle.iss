@@ -33,9 +33,9 @@ RestartApplications=no
 ; The sign-in choice is read from the Run value, because the Settings page of the app can change it.
 UsePreviousTasks=no
 WizardStyle=modern dark
-WizardBackColorDynamicDark=#131824
-WizardImageBackColorDynamicDark=#131824
-WizardSmallImageBackColorDynamicDark=#131824
+WizardBackColor=#131824
+WizardImageBackColor=#131824
+WizardSmallImageBackColor=#131824
 WizardImageFile=wizard-side.png,wizard-side-2x.png
 WizardSmallImageFile=wizard-small.png,wizard-small-2x.png
 VersionInfoVersion={#VersionNumber}
@@ -53,8 +53,9 @@ WelcomeLabel2=Naddle keeps the last minutes of your game and saves them when you
 WizardSelectTasks=Ready to install
 SelectTasksDesc=Naddle V3 is ready to be installed.
 SelectTasksLabel2=Choose what you want, then click Install.
-FinishedLabel=Naddle V3 is installed and recording.
-FinishedLabelNoIcons=Naddle V3 is installed and recording.
+FinishedHeadingLabel=Naddle V3 is installed
+FinishedLabel=It is running. Start a game and it keeps the last minutes for you. Its ring next to the clock, or behind the small arrow there, opens it and shows what it is doing.
+FinishedLabelNoIcons=It is running. Start a game and it keeps the last minutes for you. Its ring next to the clock, or behind the small arrow there, opens it and shows what it is doing.
 
 [Tasks]
 Name: "autostart"; Description: "Start Naddle when I sign in"
@@ -321,6 +322,8 @@ end;
   A silent setup comes through here too; there WantAutostart decides. }
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if CurPageID = wpSelectTasks then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
   if (CurPageID = wpSelectTasks) and Upgrading and not WizardSilent and not TasksSet then
   begin
     TasksSet := True;
