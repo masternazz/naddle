@@ -7,7 +7,7 @@ GPU), AI box (Quadro P400; it also has an RTX 5000 and a GTX 970 that were not r
 
 ## Automated
 
-`clippy -D warnings`, `tsc`, `scripts/check-anticheat.ps1`. Rust workspace 240 passed, 7 ignored; src-tauri 1;
+`clippy -D warnings`, `tsc`, `scripts/check-anticheat.ps1`. Rust workspace 248 passed, 7 ignored; src-tauri 1;
 Studio 74.
 
 ## 0.4.0 on the test VM (159), 2026-12-03
@@ -87,3 +87,10 @@ recording; V2 settings import and undo. All on the desktop.
 - MP4 sound tracks have no names, so players show them by number; each channel is its own track.
 - Store apps are recorded with the whole output's sound.
 - No update screen.
+
+## Release package 0.4.0-alpha.1, 2026-12-04
+
+- Merged lead/fixes and fix/security. Recordings on slow PCs now keep their end and stay in sync with the sound.
+- Package built without a user name or build path in the programs; same nine files as before.
+- On VM 159 with this package: all 17 installer checks pass; after a reboot and sign-in the recorder starts
+  from the Run entry and `recorder.log` shows the start; uninstall removes everything and keeps settings.
