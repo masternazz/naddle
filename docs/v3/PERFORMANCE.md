@@ -91,6 +91,22 @@ Read them with care:
   the AMD integrated graphics; H.264 at 2160p60 is fine on the P400 and not on the AMD.
 - Generated pictures compress too well to show what the disk buffer saves; the next section does.
 
+## 0.4.0 speed check (2026-12-03)
+
+`naddle-doctor bench 20 --size 1920x1080 --fps 60`, RTX 3090, nothing else running, one run each. Earlier
+numbers were automatic 1.1-1.6 CPU s and 173 MB; 3 channels 1.30 s and 185 MB; 8 channels 2.58 s and 242 MB;
+2 channels `--voice` 2.05 s and 173 MB.
+
+| Run | CPU s | Peak private MB | Frames / dropped |
+|---|---|---|---|
+| automatic (2 channels) | 1.97 | 169 | 1161 / 0 |
+| `--channels 3` | 1.53 | 185 | 1163 / 0 |
+| `--channels 8` | 2.38 | 242 | 1163 / 0 |
+| `--voice --channels 2` | 1.42 | 173 | 1163 / 0 |
+
+No result is more than 30% worse than the earlier numbers. The automatic run is at the top of its earlier
+range (1.97 against 1.6, a 23% rise); one run, so treat it as noise until repeated.
+
 ## A real game (2026-12-03)
 
 Half-Life 2 at 3840x2160 on the RTX 3090 with Windows HDR on (so the tone mapping runs), recording 4K60 H.264 at

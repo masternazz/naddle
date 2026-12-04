@@ -42,4 +42,12 @@ microphone, then deletes the file. `--keep <new file.mp4>` keeps it.
 
 `bench <seconds>` runs the real pipeline on a generated picture and tone. It captures nothing, plays nothing and
 needs no display, so it works over SSH. Options: `--size WxH`, `--fps N`, `--height N`, `--no-audio`, `--disk`,
-`--hevc`, `--hdr`, `--session`, and `--cpu`, `--amd` or `--nvidia`. Results: `PERFORMANCE.md`.
+`--hevc`, `--hdr`, `--session`, `--channels N` (up to 8), `--voice`, and `--cpu`, `--amd` or `--nvidia`.
+Results: `PERFORMANCE.md`.
+
+## Versions and packaging
+
+The Naddle version is in `rust/Cargo.toml` (the packaging script reads it), the `naddle-*` path dependencies in
+`rust/`, `studio/package.json` and its lock, `studio/src-tauri/Cargo.toml` and `tauri.conf.json`. Change all of
+them together, then refresh both `Cargo.lock` files with an offline build. `scripts\package-v3.ps1` builds with
+`--locked` and writes `out\package\Naddle-V3-<version>.zip`.

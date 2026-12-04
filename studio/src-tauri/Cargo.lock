@@ -1992,7 +1992,7 @@ dependencies = [
 
 [[package]]
 name = "naddle-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "nnnoiseless",
  "serde",
@@ -2001,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "naddle-ipc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "getrandom 0.4.3",
  "naddle-core",
@@ -2013,7 +2013,7 @@ dependencies = [
 
 [[package]]
 name = "naddle-studio"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "naddle-core",
  "naddle-ipc",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "naddle-windows"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "naddle-core",
  "windows",

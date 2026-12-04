@@ -16,28 +16,35 @@ agents per task, reviews every diff, merges and verifies. Measured numbers: `doc
 
 **Status: every task A1-A7 and B1-B6 is built, merged and tested as far as that goes without the owner.**
 
+**0.4.0 (local commit, not pushed or released)** adds own sound channels (each its own track; record and
+in-mix switches live in the mixer), microphone clean-up (noise suppression, gate, gain), an Advanced tab,
+a clip editor (trim, cut out the middle, per-channel volume, mute and in-mix), a full-quality copy, and a
+sharing export (size limit, 1080/720/480, vertical or square crop, exact cuts). The old Trim is gone; it
+wrote the sound tracks in reverse order. Tests: Rust workspace 236 passed, 7 ignored; src-tauri 1; Studio 74;
+clippy, tsc and `scripts/check-anticheat.ps1` clean. Proven on the test VM: see `VALIDATION.md`.
+
 ## Where things are (2026-12-03)
 
 All under `H:\vscode\_archive\`. Nothing since `6b52e1e` is pushed.
 
 | Folder | Branch | State |
 |---|---|---|
-| `naddle-v3-rust-rewrite` | `feat/naddle-v3` | Everything is merged here. `out/package/Naddle-V3-0.3.0.zip` is built from it. |
+| `naddle-v3-rust-rewrite` | `feat/naddle-v3` | Everything is merged here. `out/package/Naddle-V3-0.4.0.zip` is built from it. |
 | `naddle-v3-app`, `naddle-v3-lead` | `feat/naddle-v3-app`, `lead/fixes` | Merged and behind. Fast-forward before reuse, or remove. |
 | `naddle-v2-recorder-core` | V2, C++, PR 28 open | `6c2e1f0` |
 | `naddle` | base checkout | has an uncommitted `apps/recorder-host/main.cpp`; leave it alone |
 
 GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 (V3).
 
-**Installed on the owner's PC on 2026-12-03** (0.3.0, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
-default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
+**Installed on the owner's PC on 2026-12-03** (still 0.3.0, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
+default settings). Updating to 0.4.0 needs the owner's OK. V2's start entry is still there, but the owner had already disabled it in Windows, so
 `-ReplaceV2` was not used. The installer warns about V2 anyway because it does not look at that switch.
 
 ## Next steps
 
 1. With the owner, optional: one Discord call while recording, and one evening of normal play. Everything else in
    their list was checked with stand-ins (`VALIDATION.md`).
-2. Fix what that finds. Then ask before pushing and releasing 0.3.0.
+2. Fix what that finds. Then ask before pushing and releasing 0.4.0.
 3. After that: the 2-hour soak, weak PCs with a real game, and code signing, without which Smart App Control can
    block Naddle.
 
@@ -57,8 +64,8 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 ## Build, package, test
 
 - Studio must be built with `npx tauri build --no-bundle` (plain cargo loads the dev URL).
-- Installer: `scripts\package-v3.ps1` writes `out\package\Naddle-V3-0.3.0.zip`. Both builds link the
-  C runtime statically.
+- Installer: `scripts\package-v3.ps1` writes `out\package\Naddle-V3-<version>.zip` (0.4.0 now). Both builds
+  link the C runtime statically.
 - VM: Proxmox 159 `naddle-test` on the host (`qm start 159`, user `naddle`, last at test-machine,
   key `~/.ssh/test_key`). No GPU. `scripts/vm/` has the capture and install tests.
   It is stopped.

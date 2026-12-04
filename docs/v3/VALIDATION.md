@@ -7,7 +7,27 @@ GPU), AI box (Quadro P400; it also has an RTX 5000 and a GTX 970 that were not r
 
 ## Automated
 
-`cargo fmt`, `clippy -D warnings`, 149 Rust tests, `naddle-host --self-test`, `tsc`, 12 Studio tests.
+`clippy -D warnings`, `tsc`, `scripts/check-anticheat.ps1`. Rust workspace 236 passed, 7 ignored; src-tauri 1;
+Studio 74.
+
+## 0.4.0 on the test VM (159), 2026-12-03
+
+Run with `scripts/vm/editor-test.ps1` and `mixer-test.ps1` (with `studio-common.ps1`), on the VM only.
+
+- Live record and in-mix switches; noise suppression saved without losing the replay.
+- Start with Windows adds and removes its registry value.
+- Storage limit kept the favorite and moved two old clips (the VM's bin holds just under 6 GB, so Windows
+  dropped the older of the two).
+- Editor playback, mute and in-mix while playing, cut, full-quality copy.
+- Vertical sharing export: a 20 s clip cut to 6.3 s, 406x720, 2.2 MB, one sound track with only the channel
+  left in the mix.
+- Sharing speed, 60 s clip, RTX 3090: 1080p60 to 1080p 10.5 s; 1080p60 to 720p with 20 MB 7.7 s; 4K60 to
+  1080p 16.7 s. Processor only: 64 s, 58.6 s, 197 s.
+- Fixed in the final review and checked: PC sleep no longer fills memory or adds silence (rule tested, real
+  sleep not run); sound stopped after 4.45 days of capture (fixed); a damaged favorites list no longer
+  unprotects favorites; recorded sessions are written evenly so Windows reads them to the end; cuts in sessions
+  start on real keyframes; previews are refused when the disk is too full or a track would pass 4 GB; cancelling
+  an export keeps the previews.
 
 ## Passed with this engine
 
@@ -29,34 +49,34 @@ GPU), AI box (Quadro P400; it also has an RTX 5000 and a GTX 970 that were not r
 | A voice program built like Discord (Chromium, sound from a child process) on the voice track and the mix only | desktop, a Chromium window |
 | The save sound plays | desktop, measured from the Host's own output |
 | Studio: save, Library, Copy; the clip pastes as a complete MP4 file into a Chromium page | desktop |
-| Clips, recordings, recovered and trimmed files play and seek with the right length | Chromium |
+| Clips, recordings, recovered and edited files play and seek with the right length | Chromium |
 
 ## Passed with the engine before it (2026-11-26), not repeated
 
 4K60 for 10 minutes; Balatro and Portal 2 with Auto Game; saving after the game closes; a window resized while
 recording; V2 settings import and undo. All on the desktop.
 
-## Not run
+## Not tested
 
-- Switching HDR while recording.
-- Playing a modern game (only Cyberpunk 2077's menu was recorded), and games with anti-cheat.
-- Discord itself, in a call and as the place to paste. A Chromium window stood in for it. A clip over Discord's
-  upload limit is refused by Discord.
-- A device unplugged while recording.
-- The recommended-settings button judged on real PCs.
-- A slow or full disk, low disk space, a long recording, the 2-hour soak.
-- Sleep and resume, a crash during a save, replugging a display, an Explorer restart, exclusive full screen.
-- HEVC on cards other than the RTX 3090, the P400 and the AMD integrated graphics.
-- RTX 5000 and GTX 970: `bench --nvidia` takes the first NVIDIA card, and Smart App Control blocked the
-  second build that could choose.
-- Intel Quick Sync: no Intel graphics to test on.
+- Real Sonar, Focusrite and microphone (only stand-ins).
+- Real sleep and resume.
+- Importing into DaVinci Resolve.
+- A real Discord call (a Chromium window stood in for it).
+- Games with anti-cheat, and long play of a modern game.
+- HDR switch, or unplugging a device, while recording.
+- A full or slow disk, and the 2-hour soak.
+- Weak PCs.
+- RTX 5000, GTX 970 and Intel Quick Sync.
 
 ## Known limits
 
 - **Smart App Control can block Naddle, because it is not signed.** On the AI box it let one build of the doctor
   run and blocked the next. Only code signing fixes this.
+- Copies of the same program in one sign-in: the channel follows the one with the lowest process number.
+- Opening a long session reads the whole file once (slow on a hard disk).
+- Own channels silenced by old 0.3.0 switches are repaired the next time the channel list is edited.
 - Windows cannot write HEVC in fragments, so a crash loses an HEVC recording (H.264 ones are recovered).
   Settings says so.
-- MP4 sound tracks have no names; the order is mix, game, voice, microphone.
+- MP4 sound tracks have no names, so players show them by number; each channel is its own track.
 - Store apps are recorded with the whole output's sound.
 - No update screen.
