@@ -49,4 +49,11 @@ Results: `PERFORMANCE.md`.
 The Naddle version is in `rust/Cargo.toml` (the packaging script reads it), the `naddle-*` path dependencies in
 `rust/`, `studio/package.json` and its lock, `studio/src-tauri/Cargo.toml` and `tauri.conf.json`. Change all of
 them together, then refresh both `Cargo.lock` files with an offline build. `scripts\package-v3.ps1` builds with
-`--locked` and writes `out\package\Naddle-V3-<version>.zip`.
+`--locked` and writes `out\package\Naddle-Setup-<version>.exe`: an Inno Setup 6.5+ installer (`scripts/setup/naddle.iss`, per user,
+no administrator rights). The script finds `ISCC.exe` itself (parameter `-Iscc`, `$env:ISCC`, registry, usual folders).
+It fails on an Inno warning, and on a user name or build path in the programs or in the setup.
+
+The setup closes the running Naddle in the install folder (WM_CLOSE, then a forced end after 15 seconds), keeps the
+Run value `Naddle V3` as the person left it, can turn off V2's sign-in entry (restored on uninstall), and refuses to
+run when started from a packaged (Store) app, whose registry writes stay private. Silent: `/VERYSILENT
+/SUPPRESSMSGBOXES /NORESTART /TASKS=autostart,desktopicon,v2off`. Test it in the VM with `scripts/vm/install-test.ps1`.
