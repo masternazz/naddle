@@ -15,11 +15,11 @@ Free, no account, and nothing leaves your PC.
 
 </div>
 
-[![A last-second win, nobody was recording, then Naddle saves the last minute with one key press](docs/images/preview.webp)](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4)
+https://github.com/user-attachments/assets/8c82f9ab-c515-4180-8dcf-02384087abbe
 
 <div align="center">
 
-[Download the whole video with sound: Naddle in 100 seconds (voice: elevenlabs.io)](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4)
+Naddle in 100 seconds (voice: elevenlabs.io) · [1080p file](https://github.com/masternazz/naddle/releases/download/v0.4.0-alpha.1/naddle-0.4.0-alpha.1.mp4)
 
 </div>
 
