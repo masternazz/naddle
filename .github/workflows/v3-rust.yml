@@ -2,12 +2,17 @@ name: V3 Rust
 
 on:
   push:
-    paths: ["rust/**", "studio/**", ".github/workflows/v3-rust.yml"]
+    branches: [main]
+    paths: ["rust/**", "studio/**", "scripts/check-anticheat.ps1", ".github/workflows/v3-rust.yml"]
   pull_request:
-    paths: ["rust/**", "studio/**", ".github/workflows/v3-rust.yml"]
+    paths: ["rust/**", "studio/**", "scripts/check-anticheat.ps1", ".github/workflows/v3-rust.yml"]
 
 permissions:
   contents: read
+
+concurrency:
+  group: v3-rust-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   rust:
@@ -16,12 +21,28 @@ jobs:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup show
+      # Pinned to a commit; caches ~/.cargo and both target dirs (rust/ and the Studio backend).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            rust
+            studio/src-tauri
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
+      # The Studio backend has its own lock file. tauri embeds studio/dist at build time, so a stub is enough here.
+      - name: Studio backend tests
+        working-directory: studio/src-tauri
+        run: |
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          Set-Content ../dist/index.html '<!doctype html>'
+          cargo +1.95.0 test --locked
+      - name: Anti-cheat check
+        working-directory: .
+        run: ./scripts/check-anticheat.ps1
 
   studio:
     runs-on: windows-latest
@@ -29,8 +50,8 @@ jobs:
       run:
         working-directory: studio
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

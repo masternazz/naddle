@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip, ClipDetails, EditOutput, Shape, TrackEdit } from "../lib/contracts";
@@ -234,7 +234,8 @@ export function Editor({ clip, run, onBack, onDirty }: {
   const output: EditOutput = kind === "copy" ? "Copy" : { Share: { height, shape, max_megabytes: limit } };
   const current = JSON.stringify({ parts, tracks });
   const dirty = details !== null && current !== baseline;
-  useEffect(() => {
+  // Layout effect: App reads this through a ref on the next click, so it must be set in the same commit as "Show clip".
+  useLayoutEffect(() => {
     onDirty(dirty);
     return () => onDirty(false);
   }, [dirty, onDirty]);

@@ -11,6 +11,11 @@ updates:
     directory: /rust
     schedule:
       interval: weekly
+    # windows-rs 0.x: every minor is breaking and it also rewrites the shared rust/crates manifests
+    # (from the studio entry) without rust/Cargo.lock. Bump by hand, patches still arrive.
+    ignore:
+      - dependency-name: "windows*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       cargo-rust:
         patterns: ["*"]
@@ -20,6 +25,11 @@ updates:
     directory: /studio/src-tauri
     schedule:
       interval: weekly
+    # windows-rs 0.x: every minor is breaking and it also rewrites the shared rust/crates manifests
+    # (from the studio entry) without rust/Cargo.lock. Bump by hand, patches still arrive.
+    ignore:
+      - dependency-name: "windows*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       cargo-studio:
         patterns: ["*"]

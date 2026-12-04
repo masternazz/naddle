@@ -3,8 +3,24 @@ name: Windows build
 on:
   push:
     branches: [main]
+    paths:
+      - "engine/**"
+      - "apps/**"
+      - "tests/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - ".github/workflows/windows-build.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "engine/**"
+      - "apps/**"
+      - "tests/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - ".github/workflows/windows-build.yml"
   workflow_dispatch:
 
 permissions:
