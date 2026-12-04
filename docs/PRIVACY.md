@@ -1,5 +1,8 @@
 # Privacy and diagnostics
 
+> **This page describes V2 (the C++ recorder).** For V3 see the last section.
+
+
 Naddle records your screen, your microphone, and the audio your applications play.
 That is inherently sensitive material, so this document states plainly what happens
 to it.
@@ -62,3 +65,16 @@ Configuring a voice-chat application causes Naddle to capture that application's
 audio on its own track and exclude it from the system track. This uses the Windows
 Application Loopback API, which is an operating-system capture boundary. Naddle does
 not inject code into the target application or read its memory.
+
+## V3 (Rust recorder and Studio)
+
+- Settings, the Host token, the recovery journal and the replay buffer live in `%LOCALAPPDATA%\Naddle\v3\`.
+  Clips and thumbnails go to the clip folder, by default `Videos\Naddle\clips`. The folder can be changed in
+  Studio, including to a network share.
+- The recorder (`rust/`) links no HTTP or socket libraries. It talks to Studio only over a local named pipe
+  that other accounts cannot open. There are no accounts, telemetry or update checks.
+- Studio is a Tauri app. Its content security policy allows only its own files, local clip files and local IPC,
+  and it is allowed to read clips only from the clip folder it was started with or has been switched to.
+- The recorder keeps one small log, `%LOCALAPPDATA%\Naddle\v3\recorder.log` (about 16 KB at most). It holds the
+  times the recorder started and ended and the reason it ended. It never holds window titles, clip names,
+  tokens or anything recorded.

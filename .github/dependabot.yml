@@ -7,3 +7,30 @@ updates:
     labels:
       - dependencies
       - automation
+  - package-ecosystem: cargo
+    directory: /rust
+    schedule:
+      interval: weekly
+    groups:
+      cargo-rust:
+        patterns: ["*"]
+    labels:
+      - dependencies
+  - package-ecosystem: cargo
+    directory: /studio/src-tauri
+    schedule:
+      interval: weekly
+    groups:
+      cargo-studio:
+        patterns: ["*"]
+    labels:
+      - dependencies
+  - package-ecosystem: npm
+    directory: /studio
+    schedule:
+      interval: weekly
+    groups:
+      npm-studio:
+        patterns: ["*"]
+    labels:
+      - dependencies

@@ -34,3 +34,37 @@ fn anything_else_is_refused() {
     assert!(import_v2("NADDLE-CONFIG\t9\n", root()).is_err());
     assert!(import_v2("NADDLE-CONFIG\t3\n", root()).is_err());
 }
+
+#[test]
+fn a_network_or_drive_root_clip_folder_in_the_file_is_not_taken_over() {
+    // The V2 file writes every backslash doubled.
+    let with = |folder: &str| {
+        V2.replace(
+            r#"settings.replay.storage_directory="D:\\Clips""#,
+            &format!(
+                "settings.replay.storage_directory=\"{}\"",
+                folder.replace('\\', r"\\")
+            ),
+        )
+    };
+    let default = || PathBuf::from(r"C:\default");
+    for folder in [
+        r"\\evil\share\clips",
+        r"\\?\UNC\evil\share",
+        r"D:\",
+        "D:",
+        "clips",
+    ] {
+        let imported = import_v2(&with(folder), default()).unwrap();
+        assert_eq!(imported.config.clip_root, default(), "{folder}");
+        assert!(
+            imported
+                .notes
+                .iter()
+                .any(|note| note.contains("default clip folder")),
+            "{folder}"
+        );
+    }
+    let ok = import_v2(&with(r"E:\Games\Clips"), default()).unwrap();
+    assert_eq!(ok.config.clip_root, PathBuf::from(r"E:\Games\Clips"));
+}

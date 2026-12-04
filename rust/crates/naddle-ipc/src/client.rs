@@ -1,8 +1,10 @@
+use crate::auth::{current_user_sid, owner_sid_of};
 use crate::frame::{read_frame, write_frame};
 use crate::protocol::Request;
 use crate::{HostCommand, PROTOCOL_VERSION, Reply};
 use std::fmt;
 use std::io;
+use std::os::windows::io::AsRawHandle;
 use std::time::Duration;
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
@@ -29,6 +31,20 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
+/// The token goes only to a pipe owned by this same account: a process of another user that
+/// squatted the name first cannot receive it.
+fn check_server_owner(pipe: NamedPipeClient) -> Result<NamedPipeClient, ClientError> {
+    let owner = owner_sid_of(pipe.as_raw_handle()).map_err(ClientError::Io)?;
+    if owner == current_user_sid().map_err(ClientError::Io)? {
+        Ok(pipe)
+    } else {
+        Err(ClientError::Io(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the pipe belongs to another account",
+        )))
+    }
+}
+
 pub struct PipeClient {
     name: String,
     token: String,
@@ -54,7 +70,7 @@ impl PipeClient {
         loop {
             // The default security level lets the server identify, not impersonate, this client.
             match ClientOptions::new().open(&self.name) {
-                Ok(pipe) => return Ok(pipe),
+                Ok(pipe) => return check_server_owner(pipe),
                 Err(error) if error.raw_os_error() == Some(PIPE_BUSY) => {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }

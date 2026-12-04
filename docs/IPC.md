@@ -1,5 +1,8 @@
 # Recorder IPC
 
+> **This page describes V2 (the C++ recorder) only.** The V3 recorder is described in the last section.
+
+
 Naddle's UI and recorder are ordinary processes in the signed-in user's Windows session. The IPC
 layer does not install a Windows service, use an administrator account, or request elevation.
 
@@ -68,3 +71,15 @@ closes the pipe. A second server cannot take over the same name while the first 
 reads status, applies revision 42, starts buffering, retries the same Save Clip request, verifies that
 the clip count increased once, rejects a changed command reusing that request ID, and stops cleanly.
 `--server` and `--client` provide a manual two-process test using the standard pipe name.
+
+## V3 (Rust recorder)
+
+- Pipe name: `\\.\pipe\naddle-v3-host-<USERNAME>`, one per account, created with `reject_remote_clients`.
+- Access: the pipe is created with an owner and a protected access list naming only the signed-in user's SID
+  and SYSTEM. The SID is read from the process token rather than using "owner rights", because an elevated Host's
+  default owner is Administrators, which a non-elevated Studio of the same user is not a member of.
+- Login: every request carries a random 64-character token from `%LOCALAPPDATA%\Naddle\v3\host.token`
+  (readable by its owner and SYSTEM only). The token is compared in constant time before the command is looked at.
+  A connection that sends nothing for one second is dropped.
+- The client opens the pipe only if its owner is the client's own user SID, and sends the token only then.
+- Frames are length-prefixed JSON with a size limit. Like V2, this separates accounts, not programs of one user.

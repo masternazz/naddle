@@ -48,7 +48,8 @@ if ($NoAutostart) {
 }
 
 New-Item $uninstallKey -Force | Out-Null
-$remove = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $target 'uninstall.ps1')`""
+$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$remove = "`"$powershell`" -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $target 'uninstall.ps1')`""
 foreach ($entry in @{
     DisplayName     = 'Naddle V3'
     DisplayVersion  = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()

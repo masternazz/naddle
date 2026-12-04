@@ -6,6 +6,7 @@ use super::copy::{Output, frames_to_ticks, scaled};
 use super::sound::{RATE, Stage};
 use super::{Source, cancelled, seconds_to_ticks};
 use crate::CapabilityError;
+use crate::capability::frame_size;
 use crate::encoder::{EncodedFrame, Tuning, VideoFormat};
 use crate::media_foundation::MediaFoundation;
 use crate::mp4::{open_writer, sample};
@@ -159,7 +160,7 @@ fn picture_facts(source: &Source) -> Result<((u32, u32), f64), CapabilityError> 
         let size = kind.GetUINT64(&MF_MT_FRAME_SIZE)?;
         let rate = kind.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(30 << 32 | 1);
         let (num, den) = ((rate >> 32) as f64, (rate & 0xFFFF_FFFF).max(1) as f64);
-        let (mut width, mut height) = ((size >> 32) as u32, size as u32);
+        let (mut width, mut height) = frame_size(size)?;
         // An `MFVideoArea`: two offsets, then the shown width and height as 32-bit numbers.
         let mut area = [0u8; 16];
         if kind

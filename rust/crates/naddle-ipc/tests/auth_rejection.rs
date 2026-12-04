@@ -55,3 +55,78 @@ fn token_is_stable_random_and_private_to_its_owner() {
     std::fs::write(&path, "short").unwrap();
     assert!(load_or_create_token(&path).is_err());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pipe_is_open_to_its_user_and_system_only() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+        SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    };
+
+    let host = start("acl", Fake::default());
+    let pipe = host.raw_pipe().await;
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let sddl = unsafe {
+        let status = GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        );
+        assert_eq!(status, 0);
+        let mut text: *mut u16 = std::ptr::null_mut();
+        assert_ne!(
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut text,
+                std::ptr::null_mut(),
+            ),
+            0
+        );
+        let mut length = 0;
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+        let sddl = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+        LocalFree(text.cast());
+        LocalFree(descriptor);
+        sddl
+    };
+    // Owner, then a protected list of exactly two entries: the user's SID and SYSTEM.
+    assert!(sddl.starts_with("O:S-1-5-"), "{sddl}");
+    let acl = sddl.split("D:").nth(1).unwrap();
+    assert!(acl.starts_with('P'), "protected: {sddl}");
+    assert_eq!(acl.matches("(A;;FA;;;").count(), 2, "{sddl}");
+    assert!(acl.ends_with(";;;SY)"), "{sddl}");
+    assert!(
+        !acl.contains("WD") && !acl.contains("BU") && !acl.contains("AN"),
+        "{sddl}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_connection_is_dropped_within_a_second_or_so() {
+    use tokio::io::AsyncReadExt;
+    let host = start("silent", Fake::default());
+    let mut pipe = host.raw_pipe().await;
+    let began = std::time::Instant::now();
+    let mut byte = [0u8; 1];
+    // The server closes the pipe without a reply; the read ends with 0 bytes or an error.
+    let _ = tokio::time::timeout(Duration::from_secs(4), pipe.read(&mut byte)).await;
+    assert!(
+        began.elapsed() < Duration::from_millis(2500),
+        "{:?}",
+        began.elapsed()
+    );
+}

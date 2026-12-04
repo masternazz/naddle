@@ -236,6 +236,16 @@ impl V3Config {
     }
 }
 
+/// `C:\` and the like. A network share (`\\server\share`) is not one: clips may live on a NAS.
+pub(crate) fn is_drive_root(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    matches!(
+        parts.next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    ) && parts.all(|part| matches!(part, Component::RootDir | Component::CurDir))
+}
+
 impl Document for V3Config {
     const SCHEMA_VERSION: u64 = 1;
 
@@ -245,6 +255,9 @@ impl Document for V3Config {
         }
         if !self.clip_root.is_absolute() {
             return Err("clip folder must be an absolute path".into());
+        }
+        if is_drive_root(&self.clip_root) {
+            return Err("pick a folder, not a whole drive".into());
         }
         self.defaults.validate()?;
         if let Some(gb) = self.storage_limit_gb
