@@ -4,7 +4,14 @@
 mod commands;
 mod edit_commands;
 
+/// The same name as in tauri.conf.json.
+const WINDOW_CLASS: &str = "NaddleStudio";
+
 fn main() {
+    // One window, however Naddle is opened.
+    if naddle_windows::show_running_copy(WINDOW_CLASS) {
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             // Unreadable settings are reported by the window, so they must not stop it opening.
@@ -47,4 +54,11 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Naddle Studio could not start");
+}
+
+#[cfg(test)]
+#[test]
+fn the_window_has_the_class_a_second_copy_looks_for() {
+    let window = format!("\"windowClassname\": \"{WINDOW_CLASS}\"");
+    assert!(include_str!("../tauri.conf.json").contains(&window));
 }
