@@ -14,7 +14,7 @@
       { "title": "Naddle Studio", "width": 1200, "height": 800, "minWidth": 420, "minHeight": 560, "theme": "Dark", "center": true }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' asset: http://asset.localhost; img-src 'self' asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' asset: http://asset.localhost; img-src 'self' asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; object-src 'none'",
       "assetProtocol": { "enable": true, "scope": [] }
     }
   },
