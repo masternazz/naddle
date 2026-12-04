@@ -112,6 +112,8 @@ fn keep_session(partial: &Path) -> Result<Option<PathBuf>, ()> {
         target.set_extension("recovered.mp4");
     }
     fs::rename(partial, &target).map_err(|_| ())?;
+    // Windows may otherwise read only its beginning. A failure leaves the file as it was.
+    let _ = naddle_windows::index_recording(&target);
     // Kept whether or not a picture can be made of it: this PC may lack the decoder.
     let _ = naddle_windows::write_thumbnail(&target);
     Ok(Some(target))

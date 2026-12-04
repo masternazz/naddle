@@ -618,7 +618,7 @@ impl HostLifecycle {
     }
 
     /// Finishes the session file and names it. `why` is told to the user when the session was
-    /// not stopped by them. Waits for the file, which is short: only the last fragment is left.
+    /// not stopped by them. Waits for the file, which is short: its last pictures and its index.
     fn end_recording(&mut self, why: Option<&str>) {
         let Some(Recording { partial, finished }) = self.recording.take() else {
             return;

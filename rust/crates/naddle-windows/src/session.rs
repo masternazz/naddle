@@ -124,6 +124,8 @@ impl Session {
             if let Some(error) = &error {
                 writing.fail(error.clone());
             }
+            // Before the end is announced. A failure leaves the file in fragments, as it was.
+            let _ = crate::index::index_recording(&path);
             // Dropped before the end is announced, so a sender sees the disconnect first.
             drop(inbox);
             *writing.end.lock().unwrap_or_else(|p| p.into_inner()) = Some(SessionEnd {
@@ -380,7 +382,7 @@ fn write(
 
 #[cfg(test)]
 mod tests {
-    use super::{Item, Session, SessionEnding};
+    use super::{Item, Session, SessionEnd, SessionEnding};
     use crate::encoder::VideoFormat;
     use crate::media_foundation::MediaFoundation;
     use crate::recorder::{Recorder, RecorderOptions};
@@ -669,12 +671,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pictures_keep_their_times_where_others_were_left_out() {
-        let _media = MediaFoundation::start().unwrap();
-        let Ok((device, context)) = create_device() else {
-            return;
-        };
+    /// Black pictures at `times`, encoded for real.
+    fn black_pictures(
+        times: impl Iterator<Item = Duration>,
+    ) -> Option<(VideoFormat, Vec<Arc<VideoFrame>>)> {
+        let (device, context) = create_device().ok()?;
         let interval = Duration::from_micros(33_333);
         let format = VideoFormat {
             width: 320,
@@ -685,65 +686,139 @@ mod tests {
             tuning: Default::default(),
             sequence_header: Vec::new(),
         };
-        let Ok(mut encoder) = SoftwareEncoder::new(&device, &context, (320, 240), format) else {
-            return;
-        };
+        let mut encoder = SoftwareEncoder::new(&device, &context, (320, 240), format).ok()?;
+        for time in times {
+            encoder.submit(None, time, interval).unwrap();
+        }
+        let mut encoded = Vec::new();
+        encoder.poll(&mut encoded);
+        let frames = encoded.into_iter().map(|frame| {
+            Arc::new(VideoFrame {
+                start: frame.time,
+                duration: interval,
+                keyframe: frame.keyframe,
+                data: frame.data.into(),
+            })
+        });
+        Some((encoder.format().unwrap(), frames.collect()))
+    }
+
+    /// A whole session of `video` alone.
+    fn record(path: &Path, format: &VideoFormat, video: &[Arc<VideoFrame>]) -> SessionEnd {
+        let mut session = Session::start(path.into(), format.clone(), vec![], vec![], vec![]);
+        video.iter().for_each(|frame| session.push_video(frame));
+        let end = SessionEnding(session.shared());
+        session.close();
+        end.wait()
+    }
+
+    #[test]
+    fn pictures_keep_their_times_where_others_were_left_out() {
+        let _media = MediaFoundation::start().unwrap();
         // As from a PC that leaves out none to six pictures at a time.
         let mut at = 0;
         let times: Vec<_> = (0..90u32)
             .map(|n| {
                 at += 1 + n * n % 7;
-                interval * at
+                Duration::from_micros(33_333) * at
             })
             .collect();
-        for &time in &times {
-            encoder.submit(None, time, interval).unwrap();
-        }
-        let mut encoded = Vec::new();
-        encoder.poll(&mut encoded);
-        let video: Vec<_> = encoded
-            .into_iter()
-            .map(|frame| {
-                Arc::new(VideoFrame {
-                    start: frame.time,
-                    duration: interval,
-                    keyframe: frame.keyframe,
-                    data: frame.data.into(),
-                })
-            })
-            .collect();
-        let format = encoder.format().unwrap();
+        let Some((format, video)) = black_pictures(times.iter().copied()) else {
+            return;
+        };
         let path = std::env::temp_dir().join(format!("naddle-gaps-{}.mp4", std::process::id()));
-
-        let mut session = Session::start(path.clone(), format.clone(), vec![], vec![], vec![]);
-        video.iter().for_each(|frame| session.push_video(frame));
-        let end = SessionEnding(session.shared());
-        session.close();
-        assert_eq!(end.wait().error, None);
+        assert_eq!(record(&path, &format, &video).error, None);
         let recorded = picture_times(&path);
-
         let job = ClipJob {
             id: 0,
-            zero: Duration::ZERO,
+            zero: video[0].start,
             video,
             audio: vec![],
         };
         crate::mp4::write_mp4(&path, &format, &[], &job, &[]).unwrap();
         let saved = picture_times(&path);
         let _ = std::fs::remove_file(&path);
-
         for (name, shown) in [("recording", recorded), ("clip", saved)] {
             assert_eq!(shown.len(), times.len(), "{name}");
-            let late = shown
-                .iter()
-                .zip(&times)
-                .map(|(s, t)| s - (*t - times[0]).as_secs_f64());
-            let worst = late.fold(
-                0.0,
-                |worst: f64, off| if off.abs() > worst.abs() { off } else { worst },
-            );
-            assert!(worst.abs() < 0.005, "{name}: a picture is {worst} s off");
+            for (shown, time) in shown.iter().zip(&times) {
+                let off = shown - (*time - times[0]).as_secs_f64();
+                assert!(off.abs() < 0.005, "{name}: {time:?} is {off} s off");
+            }
         }
+    }
+
+    /// Left in fragments, this file is read by Windows only up to one of the fragment headers that
+    /// lie across a multiple of 256 KiB (see `index.rs`).
+    #[test]
+    fn a_long_recording_is_read_to_its_end_by_windows() {
+        let _media = MediaFoundation::start().unwrap();
+        let interval = Duration::from_secs(1) / 30;
+        let Some((format, group)) = black_pictures((0..60).map(|n| interval * n)) else {
+            return;
+        };
+        // As large as real pictures, and of uneven sizes, so that headers lie anywhere.
+        let data = |frame: &VideoFrame, n: u32| {
+            let mut data = frame.data.read().unwrap().into_owned();
+            data.resize(2_500 + (n * n % 1_000) as usize, 0);
+            data
+        };
+        let Ok(sound) = crate::aac::AudioPipeline::new(&[Default::default(); 2]) else {
+            return;
+        };
+        let tracks = [
+            Track::Mix,
+            Track::Channel(ChannelId(0)),
+            Track::Channel(ChannelId(1)),
+        ];
+        let path = std::env::temp_dir().join(format!("naddle-long-{}.mp4", std::process::id()));
+        let config = sound.user_data.clone();
+        let mut session = Session::start(path.clone(), format, config, tracks.into(), vec![]);
+        // Ten minutes from a PC that leaves out none to six pictures at a time. Nobody decodes the
+        // sound, so any bytes will do.
+        let packet = |n: u64| naddle_core::time_of(n * 1024);
+        let (mut packets, mut at) = (0, 0);
+        for (n, frame) in (0..6_000).zip(group.iter().cycle()) {
+            let start = interval * at;
+            at += 1 + n * n % 7;
+            session.push_video(&Arc::new(VideoFrame {
+                start,
+                duration: interval,
+                keyframe: frame.keyframe,
+                data: data(frame, n).into(),
+            }));
+            while packet(packets) < interval * at {
+                for track in tracks {
+                    session.push_audio(&Arc::new(AudioPacket {
+                        track,
+                        start: packet(packets),
+                        duration: packet(packets + 1) - packet(packets),
+                        data: vec![0; 30].into(),
+                        live: true,
+                    }));
+                }
+                packets += 1;
+            }
+        }
+        let end = SessionEnding(session.shared());
+        session.close();
+        let end = end.wait();
+        let (shown, lengths) = (picture_times(&path).len(), lengths(&path));
+        let size = path.metadata().unwrap().len();
+        // Once more changes nothing.
+        crate::index_recording(&path).unwrap();
+        let again = path.metadata().unwrap().len();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((end.error, end.frames), (None, 6_000));
+        assert_eq!(shown, 6_000);
+        assert_eq!(lengths.len(), 4);
+        assert!(
+            lengths
+                .iter()
+                .flat_map(|&(end, held)| [end, held])
+                .all(|seconds| (seconds - (interval * at).as_secs_f64()).abs() < 0.25),
+            "{lengths:?}"
+        );
+        assert_eq!(size, again);
     }
 
     /// For each stream the end of the last thing it holds and how much it holds, in seconds.
