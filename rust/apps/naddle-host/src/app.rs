@@ -5,6 +5,7 @@ use naddle_core::{Chord, GameWindow, HostStatus, HotkeyAction, RecorderPhase, Se
 use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
 use naddle_windows::{ShellEvent, TrayAction};
 use std::error::Error;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -24,7 +25,8 @@ pub struct HostApp {
 }
 
 impl HostApp {
-    /// Claims the pipe before touching the journal, so a second Host cannot disturb the first.
+    /// Claims the pipe before touching the journal, so a second Host cannot disturb the first. The
+    /// second one gets an `AddrInUse` error.
     pub fn new(
         paths: HostPaths,
         pipe: &str,
@@ -38,8 +40,15 @@ impl HostApp {
         let journal = RecoveryJournal::open(&paths.data.join("journal.json"))?;
         let lifecycle = HostLifecycle::new(capture, Box::new(settings), journal)?;
         let service = Arc::new(HostService::new(lifecycle));
-        let server = AuthenticatedPipeServer::bind(pipe, &token, service.clone())
-            .map_err(|error| format!("is the recorder already running? {error}"))?;
+        let server =
+            AuthenticatedPipeServer::bind(pipe, &token, service.clone()).map_err(|error| {
+                match error.kind() {
+                    ErrorKind::PermissionDenied => {
+                        std::io::Error::new(ErrorKind::AddrInUse, "the recorder is already running")
+                    }
+                    _ => error,
+                }
+            })?;
         Ok(Self { service, server })
     }
 
@@ -47,7 +56,8 @@ impl HostApp {
         self.service.clone()
     }
 
-    /// Runs until Quit, Ctrl+C or the end of `events`, then shuts down in order.
+    /// Runs until Quit, Ctrl+C or the end of `events`, then shuts down in order and says which it
+    /// was. An internal error in one action or check does not end it.
     /// `tray` receives the tooltip text and, for a finished save, a message to pop up.
     /// `register` replaces the system hotkeys and returns the indexes another program holds.
     /// `sound` plays the confirmation after a save, when the settings ask for it.
@@ -57,7 +67,7 @@ impl HostApp {
         tray: impl Fn(&str, Option<&str>),
         register: impl Fn(&[Chord]) -> Vec<usize>,
         sound: impl Fn(),
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<&'static str, Box<dyn Error>> {
         let Self { service, server } = self;
         check_health(&service);
         service.lifecycle().start();
@@ -75,7 +85,8 @@ impl HostApp {
         let outcome = loop {
             tokio::select! {
                 event = events.recv() => match event {
-                    None | Some(ShellEvent::Tray(TrayAction::Quit)) => break Ok(()),
+                    None => break Ok("closed by Windows, the installer or another program"),
+                    Some(ShellEvent::Tray(TrayAction::Quit)) => break Ok("Quit in the tray menu"),
                     Some(ShellEvent::Hotkey(index)) => {
                         if let Some((_, action)) = applied.get(index) {
                             actions.spawn(dispatch(service.clone(), Some(action.clone())));
@@ -92,7 +103,10 @@ impl HostApp {
                     Some(ShellEvent::Tray(TrayAction::OpenStudio)) => open_studio(),
                 },
                 Some(done) = actions.join_next() => {
-                    if let Some((message, saved)) = done?? {
+                    let result = done.and_then(|result| result).unwrap_or_else(|_| {
+                        Some(("That did not work because of an internal error.".into(), false))
+                    });
+                    if let Some((message, saved)) = result {
                         if saved && service.lifecycle().save_sound() {
                             sound();
                         }
@@ -104,7 +118,7 @@ impl HostApp {
                     let service = service.clone();
                     // A window must stay in front for a moment before Auto Game takes it.
                     let game = front.observe(naddle_windows::foreground(), started.elapsed());
-                    let (status, finished) = tokio::task::spawn_blocking(move || {
+                    let checked = tokio::task::spawn_blocking(move || {
                         check_health(&service);
                         observe(&service, game.as_ref());
                         let mut host = service.lifecycle();
@@ -112,7 +126,8 @@ impl HostApp {
                         drop(host);
                         (service.status_now(), finished)
                     })
-                    .await?;
+                    .await;
+                    let Ok((status, finished)) = checked else { continue };
                     // A session that ended by itself (the reserve, a closed game) is saved too.
                     if let Some(with_sound) = finished {
                         if with_sound {
@@ -131,7 +146,7 @@ impl HostApp {
                     }
                 }
                 result = &mut serving => break Err(format!("the pipe server stopped: {result:?}").into()),
-                result = tokio::signal::ctrl_c() => break result.map_err(Into::into),
+                result = tokio::signal::ctrl_c() => break result.map(|()| "Ctrl+C").map_err(Into::into),
             }
         };
         serving.abort();

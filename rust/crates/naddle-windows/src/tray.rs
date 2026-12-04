@@ -14,15 +14,18 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_STRING, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW,
-    SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
-    WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-    WNDCLASSW,
+    DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, KillTimer, LoadIconW, MF_STRING,
+    MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW,
+    SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WM_TIMER, WNDCLASSW,
 };
 
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 const ICON_ID: u32 = 1;
+/// Runs while the icon still has to get into the taskbar.
+const ICON_TIMER: usize = 1;
+const ICON_RETRY_MS: u32 = 5_000;
 /// Carries a boxed [`Notice`] to the shell thread.
 const NOTICE_MESSAGE: u32 = WM_APP + 2;
 /// Carries a [`HotkeyRequest`]; sent, so the answer is ready when the call returns.
@@ -157,10 +160,7 @@ impl Shell {
                     return;
                 }
             };
-            let mut icon = icon_data(window);
-            // SAFETY: `icon` is fully initialised and names a window owned by this thread. A
-            // failure (no taskbar yet) leaves hotkeys working.
-            unsafe { Shell_NotifyIconW(NIM_ADD, &icon) };
+            show_icon(window);
             let _ = ready.send(Ok(window as isize));
             // SAFETY: a standard message loop over a zero-initialised, writable MSG.
             unsafe {
@@ -168,6 +168,7 @@ impl Shell {
                 while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
                     DispatchMessageW(&message);
                 }
+                let mut icon = icon_data(window);
                 icon.uFlags = 0;
                 Shell_NotifyIconW(NIM_DELETE, &icon);
             }
@@ -247,6 +248,23 @@ fn icon_data(window: HWND) -> NOTIFYICONDATAW {
     icon
 }
 
+/// Puts the icon in the taskbar, and tries again later if that did not work: at sign-in Explorer
+/// can be too busy to answer, and the recorder would run without any sign of it. Hotkeys work
+/// meanwhile.
+fn show_icon(window: HWND) {
+    let icon = icon_data(window);
+    // SAFETY: `icon` is fully initialised; the window and the timer belong to this thread.
+    unsafe {
+        // Changing it comes first: an add that Explorer answered too late has still worked, and
+        // adding it again would fail for good.
+        if Shell_NotifyIconW(NIM_MODIFY, &icon) != 0 || Shell_NotifyIconW(NIM_ADD, &icon) != 0 {
+            KillTimer(window, ICON_TIMER);
+        } else {
+            SetTimer(window, ICON_TIMER, ICON_RETRY_MS, None);
+        }
+    }
+}
+
 fn show_menu(window: HWND) {
     // SAFETY: the menu is created, used and destroyed here; every label outlives its call.
     let chosen = unsafe {
@@ -286,8 +304,7 @@ unsafe extern "system" fn window_procedure(
     lparam: LPARAM,
 ) -> LRESULT {
     if message != 0 && message == TASKBAR_CREATED.get() {
-        // SAFETY: re-adding the icon described by a fully initialised structure.
-        unsafe { Shell_NotifyIconW(NIM_ADD, &icon_data(window)) };
+        show_icon(window);
         return 0;
     }
     match message {
@@ -303,8 +320,11 @@ unsafe extern "system" fn window_procedure(
                 copy_into(&mut icon.szInfo, balloon);
             }
             // SAFETY: modifying this thread's own icon.
-            unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) };
+            if unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) } == 0 {
+                show_icon(window);
+            }
         }
+        WM_TIMER => show_icon(window),
         WM_HOTKEY => emit(ShellEvent::Hotkey(wparam)),
         HOTKEYS_MESSAGE => {
             // SAFETY: the pointer is the request that `Notifier::set_hotkeys` is blocked on.

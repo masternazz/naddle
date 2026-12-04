@@ -10,6 +10,7 @@ use tokio::sync::Semaphore;
 
 /// A client that has not finished sending within this is dropped.
 const CLIENT_DEADLINE: Duration = Duration::from_secs(5);
+const INSTANCE_RETRY: Duration = Duration::from_millis(500);
 const MAX_CLIENTS: usize = 16;
 const MAX_REPLAY_SECONDS: u32 = 1_200;
 
@@ -56,7 +57,7 @@ impl AuthenticatedPipeServer {
         })
     }
 
-    /// Serves one request per connection until the pipe can no longer be created.
+    /// Serves one request per connection.
     pub async fn run(self) -> io::Result<()> {
         let clients = Arc::new(Semaphore::new(MAX_CLIENTS));
         let mut waiting = self.first;
@@ -68,7 +69,13 @@ impl AuthenticatedPipeServer {
                 .map_err(io::Error::other)?;
             let connected = waiting.connect().await;
             // The next instance exists before this one is handled, so the name never lapses.
-            let next = instance(&self.name, false)?;
+            // Windows may refuse one for a moment; that must not end the recorder.
+            let next = loop {
+                match instance(&self.name, false) {
+                    Ok(next) => break next,
+                    Err(_) => tokio::time::sleep(INSTANCE_RETRY).await,
+                }
+            };
             let pipe = std::mem::replace(&mut waiting, next);
             if connected.is_ok() {
                 let shared = self.shared.clone();
