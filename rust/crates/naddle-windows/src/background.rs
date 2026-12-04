@@ -1,5 +1,6 @@
 //! What a program without a window needs when something goes wrong around it.
 
+use std::path::PathBuf;
 use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
 use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
@@ -33,4 +34,12 @@ pub fn show_warning(text: &str) {
             MB_OK | MB_ICONWARNING,
         )
     };
+}
+
+/// The Windows folder, so a program is started from there and not found through the search path.
+pub fn windows_dir() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
 }

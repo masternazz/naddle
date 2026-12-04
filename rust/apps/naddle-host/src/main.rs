@@ -44,7 +44,7 @@ async fn run(data: PathBuf, history: &RunHistory) -> Result<&'static str, Box<dy
     let outcome = app
         .run(
             events,
-            move |tip, balloon| notifier.show(tip, balloon),
+            move |view, balloon| notifier.show(view, balloon),
             move |chords| notifier.set_hotkeys(chords),
             naddle_windows::play_save_sound,
         )

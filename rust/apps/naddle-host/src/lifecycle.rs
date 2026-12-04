@@ -334,6 +334,11 @@ impl HostLifecycle {
         &self.config.clip_root
     }
 
+    /// The name of what is or was last captured, which is also the folder its clips go to.
+    pub fn source_name(&self) -> &str {
+        &self.group
+    }
+
     /// Whether a finished save plays the confirmation sound.
     pub fn save_sound(&self) -> bool {
         self.config.save_sound

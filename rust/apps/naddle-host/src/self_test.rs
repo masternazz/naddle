@@ -1,6 +1,6 @@
 //! Exercises the pipe, hotkey dispatch and shutdown against a capture that records nothing.
 
-use naddle_core::{CaptureMode, FocusPrivacy, LocalStore, RecorderPhase, V3Config};
+use naddle_core::{CaptureMode, FocusPrivacy, HotkeyAction, LocalStore, RecorderPhase, V3Config};
 use naddle_host::{CapturePort, CaptureStart, ClipWriter, HostApp, HostPaths};
 use naddle_ipc::{HostCommand, PipeClient, ReplyCode, load_or_create_token};
 use naddle_windows::{ShellEvent, TrayAction};
@@ -87,7 +87,7 @@ pub async fn run() -> Result<(), Box<dyn Error>> {
         expect(reply.code == ReplyCode::Ok, "save through the pipe")?;
         events.send(ShellEvent::Hotkey(0)).await?;
         events
-            .send(ShellEvent::Tray(TrayAction::PauseResume))
+            .send(ShellEvent::Tray(TrayAction::Run(HotkeyAction::PauseResume)))
             .await?;
         events.send(ShellEvent::Tray(TrayAction::Quit)).await?;
         Ok::<_, Box<dyn Error>>(())
