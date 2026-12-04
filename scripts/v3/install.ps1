@@ -19,6 +19,7 @@ foreach ($name in $files) {
   if (-not (Test-Path (Join-Path $PSScriptRoot $name))) { throw "$name is missing from this folder." }
 }
 
+Assert-WindowsSeesUs
 Stop-Naddle
 New-Item -ItemType Directory -Force $target | Out-Null
 foreach ($name in $files) { Copy-Item (Join-Path $PSScriptRoot $name) $target -Force }

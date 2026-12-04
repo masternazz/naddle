@@ -4,6 +4,7 @@ mod aac;
 pub mod audio;
 mod audio_streams;
 mod autostart;
+mod background;
 mod capability;
 pub mod capture;
 mod clipboard;
@@ -40,6 +41,7 @@ mod wait;
 pub mod wasapi;
 
 pub use autostart::{set_starts_with_windows, starts_with_windows};
+pub use background::{detach_piped_output, show_warning};
 pub use capability::CapabilityError;
 pub use clipboard::copy_files;
 pub use edit::{ClipDetails, TrackPreview, clip_details, export_edit, sound_layout, track_preview};

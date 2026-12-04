@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 const RETRY_TICKS: u32 = 10;
 
 const GAME_CLOSED: &str = "The game closed. Its replay can still be saved.";
+const SETTINGS_DAMAGED: &str = "The settings file was damaged and has been set aside. Earlier \
+    settings are in use; please check them.";
 
 /// Writes one frozen clip.
 pub type ClipWriter = Box<dyn FnOnce() -> Result<(), String> + Send>;
@@ -252,7 +254,11 @@ impl HostLifecycle {
         source: Box<dyn SettingsSource>,
         journal: RecoveryJournal,
     ) -> Result<Self, StoreError> {
-        let config = source.load()?;
+        // The recorder starts at sign-in, where nobody would see it give up over this.
+        let (config, notice) = match source.load() {
+            Err(StoreError::Corrupt { .. }) => (source.restore()?, Some(SETTINGS_DAMAGED.into())),
+            result => (result?, None),
+        };
         config.validate().map_err(StoreError::Invalid)?;
         Ok(Self {
             capture,
@@ -270,7 +276,7 @@ impl HostLifecycle {
             recovered: false,
             waited: 0,
             broke: false,
-            notice: None,
+            notice,
             unavailable_hotkeys: Vec::new(),
             recording: None,
             finished_sessions: 0,

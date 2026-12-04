@@ -9,6 +9,28 @@ $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Naddl
 $files = 'naddle-studio.exe', 'naddle-host.exe', 'naddle-doctor.exe', 'common.ps1', 'uninstall.ps1',
   'VERSION', 'README.txt'
 
+# Some desktop apps (the Claude app is one) keep what they, and every window opened from them, write
+# to the registry and to AppData to themselves. Naddle installed from there looks complete from
+# inside that app, but Windows never starts it at sign-in. Asks WMI, which is outside any app.
+function Assert-WindowsSeesUs {
+  $name = "NaddleInstallCheck-$PID"
+  New-Item "HKCU:\Software\$name" -Force | Out-Null
+  try {
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $answer = Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName EnumKey -Arguments @{
+      hDefKey = [uint32]2147483651; sSubKeyName = "$sid\Software\$name" }
+  } catch {
+    return  # WMI does not work here, which says nothing about the registry.
+  } finally {
+    Remove-Item "HKCU:\Software\$name" -ErrorAction SilentlyContinue
+  }
+  if ($answer.ReturnValue -eq 2) {  # not found
+    throw ('This window was opened by an app that keeps its changes to itself, so Windows would not ' +
+      'start Naddle at sign-in. Nothing was installed. Open the folder in File Explorer and ' +
+      'double-click install.cmd there.')
+  }
+}
+
 # Asks the installed copy to close, and forces it only if it will not. Other copies are left alone.
 function Stop-Naddle {
   $ours = { Get-Process naddle-host, naddle-studio -ErrorAction SilentlyContinue |

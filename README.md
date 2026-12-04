@@ -129,6 +129,8 @@ It has **not been tested with games that use anti-cheat**, so there is no promis
 ## Privacy
 
 There is no account, no cloud and no upload. Recordings, settings and the replay stay on your PC.
+The recorder keeps one small local file, `%LOCALAPPDATA%\Naddle\v3\recorder.log`, with the times it started
+and why it ended. It never holds window titles, clip names or anything recorded.
 
 ## Not tested yet
 
