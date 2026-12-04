@@ -40,6 +40,21 @@ GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3
 default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
 `-ReplaceV2` was not used. The installer warns about V2 anyway because it does not look at that switch.
 
+**That installation does not start at sign-in (found 2026-12-04).** It was run from a shell of the Claude desktop
+app. That app is an MSIX package, and Windows gives it and everything started from it a private copy of what they
+write to the registry and to new folders in AppData. The program files and the Start menu entry are real; the
+`Naddle V3` Run value, the entry in Installed apps, and `%LOCALAPPDATA%\Naddle` exist only inside the app, so
+Explorer never saw the Run value, and a check from an agent's shell says all is well. A recorder started from such
+a shell belongs to the app too and was gone after the app updated itself.
+
+- `install.ps1` now refuses to run there. Install by double-clicking `install.cmd` in File Explorer, or from an
+  agent's shell through WMI, which is outside the app:
+  `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='powershell -NoProfile -ExecutionPolicy Bypass -File "<package>\install.ps1"'}`
+- Check from outside as well: `Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName EnumValues
+  -Arguments @{hDefKey=[uint32]2147483651; sSubKeyName="<user SID>\Software\Microsoft\Windows\CurrentVersion\Run"}`,
+  and event 9707 in `Microsoft-Windows-Shell-Core/Operational`, which lists what Explorer started at sign-in.
+- The owner's PC still needs that real installation.
+
 ## Next steps
 
 1. With the owner, optional: one Discord call while recording, and one evening of normal play. Everything else in
@@ -59,6 +74,8 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
   `quality.rs` (presets and size estimates).
 - `naddle-windows`: `recorder.rs` (the loop), `video.rs` and `tonemap.rs` (GPU conversion), `hdr.rs`,
   `process_audio.rs`, `session.rs`, `trim.rs`, `mp4.rs`.
+- `run_history.rs` (Host) writes `recorder.log` beside the settings: each start, and why it ended. An end the user
+  did not ask for also shows a Windows message.
 - Replay chunks are delete-on-close files in `%LOCALAPPDATA%\Naddle\v3\replay`.
 
 ## Build, package, test

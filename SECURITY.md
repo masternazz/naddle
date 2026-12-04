@@ -19,7 +19,9 @@ sensitive production systems.
 
 - Local recording works without an account or network service.
 - Recording state is visible and can be stopped immediately.
-- Logs never contain captured frames, audio samples, or authentication tokens.
+- Logs never contain captured frames, audio samples, or authentication tokens. The only log V3 keeps is
+  `%LOCALAPPDATA%\Naddle\v3\recorder.log` (at most about 16 KB): when the recorder started and why it ended.
+  It holds no window titles and no clip names.
 - Updates will be signed and verified before the updater is released.
 - Administrator rights are not required for normal capture.
 - Capture techniques that may interact with anti-cheat systems require an
