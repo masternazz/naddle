@@ -317,10 +317,11 @@ begin
     Result := False;
 end;
 
-{ On an upgrade the sign-in box starts as the person left it (the app's Settings page can change it). }
+{ On an upgrade the sign-in box starts as the person left it (the app's Settings page can change it).
+  A silent setup comes through here too; there WantAutostart decides. }
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if (CurPageID = wpSelectTasks) and Upgrading and not TasksSet then
+  if (CurPageID = wpSelectTasks) and Upgrading and not WizardSilent and not TasksSet then
   begin
     TasksSet := True;
     WizardForm.TasksList.Checked[0] := HadRun;
