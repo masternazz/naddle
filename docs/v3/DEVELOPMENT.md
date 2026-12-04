@@ -1,7 +1,6 @@
 # V3 development
 
-V3 is the Rust successor in `rust/`. It is experimental; V2 (CMake, repository root) is still
-the recorder to use.
+V3 is the Rust version in `rust/` with its desktop app in `studio/`, and it is the current version (alpha); V2 (CMake, repository root) is the older one.
 
 Run from `rust/`. The toolchain is pinned by `rust-toolchain.toml`.
 
