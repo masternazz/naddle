@@ -1,132 +1,190 @@
 # Naddle
 
-[![Windows build](https://github.com/masternazz/naddle/actions/workflows/windows-build.yml/badge.svg)](https://github.com/masternazz/naddle/actions/workflows/windows-build.yml)
+[![V3 Rust](https://github.com/masternazz/naddle/actions/workflows/v3-rust.yml/badge.svg)](https://github.com/masternazz/naddle/actions/workflows/v3-rust.yml)
+[![Windows build (V2)](https://github.com/masternazz/naddle/actions/workflows/windows-build.yml/badge.svg)](https://github.com/masternazz/naddle/actions/workflows/windows-build.yml)
 
-Naddle is a Windows-first instant replay and game-clipping application. Its
-goal is to combine a simple Medal-style workflow with configurable capture,
-GPU-vendor independence, and editable multi-track audio.
+Naddle keeps the last couple of minutes of your game and saves them as a clip when you press a hotkey.
+It runs on Windows, and your clips stay on your PC.
 
-> Status: pre-alpha engine development, not yet a usable recorder. The native
-> foundation, desktop/tray controller, secure IPC, settings/profiles/hotkeys,
-> replay lifecycle, and durable clip catalog build and test. Live diagnostics
-> acquire Windows Graphics Capture frames, measure WASAPI timing, and produce a
-> validated hardware-only H.264 elementary stream on supported GPUs.
+![The clip editor: a game clip with its middle cut out, and separate game, voice chat and microphone tracks](docs/images/editor.png)
+<!-- video -->
 
-A Rust successor is being built in `rust/`; see [V3 development](docs/v3/DEVELOPMENT.md).
-It is experimental and does not replace V2 yet.
+**Status: alpha, and not code-signed.** It works on the PCs it was tested on, but expect bugs.
+See [what has not been tested](#not-tested-yet) before you rely on it.
 
-## Product goals
+## Install
 
-- Capture games, windows, or displays in the background.
-- Save the previous 15 seconds to several minutes with a global hotkey.
-- Support NVIDIA NVENC, AMD AMF, Intel Quick Sync, and a CPU fallback.
-- Allow custom resolution, frame rate, bitrate, codec, and clip duration.
-- Keep game, microphone, voice chat, music, and system audio isolated.
-- Store clips locally and work without an account or internet connection.
-- Continue recording while a saved clip is finalized in the background.
+You need 64-bit Windows. Testing was done on Windows 11.
 
-"Any GPU, resolution, or FPS" means Naddle will expose custom settings,
-detect the machine's capabilities, and fall back safely. Physical encoder,
-memory, disk, and game-performance limits still apply.
+1. Download the newest zip from the [Releases page](https://github.com/masternazz/naddle/releases).
+   Releases marked `0.3` and up are this version.
+2. Unzip it and run `install.cmd`.
+3. Start a game. Naddle is already running and starts again when you sign in.
 
-## Implemented foundation
+It installs for your account only and does not ask for administrator rights. Open **Naddle V3** from the Start
+menu to see your clips and settings.
 
-The repository now includes:
+Windows does not know these files because they are not signed. SmartScreen may warn you before they run.
+If Smart App Control is on, it can block Naddle completely, and Windows has no way to allow a single app.
 
-- Windows project and build pipeline
-- GPU and encoder capability detection
-- Display/window capture proof of concept
-- Real GPU-backed H.264 sample encoding when supported, with no silent software fallback
-- Rolling replay-buffer experiment
-- Persistent configurable global replay hotkeys
-- Basic system-audio and microphone plumbing
-- Secure per-user named-pipe commands and a native desktop/tray controller
-- Atomic settings and clip-catalog recovery
-- Sanitized diagnostic logging
+To remove it, go to Settings > Apps > Installed apps > Naddle V3. Your clips and settings are kept.
 
-It will not yet be a production-ready Medal replacement. The polished clip
-library, editor, game-event auto-clipping, cloud sharing, installer, updater,
-and broad hardware testing are later milestones.
+## Save a clip
 
-## Build the current foundation
+| Keys | What it saves |
+|---|---|
+| Ctrl+Shift+F8 | the last 30 seconds |
+| Ctrl+Shift+F9 | the last 60 seconds |
+| Ctrl+Shift+F10 | the last 2 minutes |
 
-Prerequisites are 64-bit Windows 10/11 and Visual Studio 2022 with the
-**Desktop development with C++** and CMake components.
+Clips go to `Videos\Naddle\clips`, in a folder for each game. You can change the keys, the lengths (5 seconds to
+20 minutes) and the folder in Settings. You can also add keys for pausing, for markers, and for starting and
+stopping a full recording.
+
+## What it does
+
+**Finds your game.** Naddle records full-screen and borderless games by itself. Add a profile for a windowed game,
+or to give one game its own quality settings. When you switch to another window, the picture goes black and only
+your microphone is kept, so your desktop does not end up in a clip. You can change that.
+
+**Keeps clips in one place.** The library sorts them by game, with search, favorites and a trash you can restore
+from. Set a storage limit and the oldest clips that are not favorites go to the Windows Recycle Bin.
+
+![The clip library with eight clips](docs/images/library.png)
+
+**Edits clips.** Trim the ends, cut out the middle, and set the volume of each sound track. A full-quality copy does
+not re-encode the picture. The original file is never changed.
+
+**Makes a smaller file to share.** Choose a size limit, 1080p, 720p or 480p, and a normal, vertical or square
+picture. The sound becomes one mixed track. Then press Copy and paste the file where you want it.
+
+![The sharing export with a vertical crop and a 20 MB limit](docs/images/share.png)
+
+**Also:** recording whole sessions, H.264 or HEVC, HDR games saved as normal SDR video, and quality presets up to
+your screen's own resolution. It uses the encoder on your graphics card and falls back to the processor.
+
+*The screenshots show the real app with sample data. The game picture is Half-Life 2, recorded with Naddle.*
+
+## Separate sound tracks
+
+By default a clip has the mix on track 1, then your game, your voice chat and your microphone on tracks of their
+own. You can turn down a loud friend later without touching the game. Other programs, such as a music player, are
+left out.
+
+You can also make your own channels, up to eight, and add music that way. Each one takes its sound from the game, from programs you choose,
+from an output device or from a microphone. Track 1 stays the mix, and your channels follow in the order you set.
+While you play, the mixer lets you change the volume, stop recording a channel, or keep it out of the mix.
+
+![The replay page with a mixer for game, voice chat, music and microphone](docs/images/replay.png)
+
+![Settings for your own sound channels, with the list of tracks in the clip](docs/images/channels.png)
+
+Clips are ordinary MP4 files with several audio tracks, meant for editors such as DaVinci Resolve where each track
+can be edited alone. Importing into Resolve itself has not been tested yet. MP4 tracks have no names here, so
+players and editors show them by number.
+
+Sound from single programs needs Windows 11, or Windows 10 build 20348 or newer.
+
+The microphone can be cleaned up with noise suppression, a noise gate and extra volume. These are off until you turn
+them on, and you should leave them off if another program already cleans your microphone.
+
+![The Advanced tab with microphone clean-up and sync settings](docs/images/advanced.png)
+
+## How light it is
+
+Measured on a Ryzen 9 7950X3D with an RTX 3090. Your numbers will differ, and weak PCs have not been measured with
+a game running.
+
+Recording a generated 1080p60 picture for 20 seconds, with no dropped frames:
+
+| Sound | Processor time for the 20 s | Memory |
+|---|---|---|
+| Automatic | 1.84 to 1.97 s (about a tenth of one core) | about 170 MB |
+| 3 channels | 1.53 s | 185 MB |
+| 8 channels | 2.38 s | 242 MB |
+| 2 channels with voice clean-up | 1.42 s | 173 MB |
+
+These are short runs, so small differences between rows are noise. Memory grows with the replay length and quality.
+In a real game, Half-Life 2 at 4K60 with a 60-second replay in memory, it levelled off at 543 MB. The game's frame
+rate dropped by 0.8% at default quality and 2.4% with the graphics card near its limit.
+
+Making a smaller file from a 60-second clip:
+
+| From | To | RTX 3090 | Processor only |
+|---|---|---|---|
+| 1080p60 | 1080p | 10.5 s | 64 s |
+| 1080p60 | 720p, 20 MB limit | 7.7 s | 58.6 s |
+| 4K60 | 1080p | 16.7 s | 197 s |
+
+More numbers, including an entry-level card and integrated graphics: [PERFORMANCE.md](docs/v3/PERFORMANCE.md).
+
+## Anti-cheat
+
+Naddle does not inject anything into games, install hooks, read another program's memory, or draw an overlay in the
+game. It records through the normal Windows capture and audio interfaces and uses normal Windows hotkeys.
+[A script](scripts/check-anticheat.ps1) checks the source for forbidden calls each time a release is packaged.
+
+It has **not been tested with games that use anti-cheat**, so there is no promise about any of them.
+
+## Privacy
+
+There is no account, no cloud and no upload. Recordings, settings and the replay stay on your PC.
+
+## Not tested yet
+
+- Real SteelSeries Sonar, Focusrite and microphone setups (only stand-ins were used)
+- A real Discord call
+- Importing clips into DaVinci Resolve
+- Games with anti-cheat, and long play of a modern game
+- PC sleep and resume
+- Switching HDR on or off, or unplugging a device, while recording
+- A full or slow disk, and a 2-hour soak test
+- Weak PCs, the RTX 5000, the GTX 970 and Intel Quick Sync
+
+What has been tested, and the known limits: [VALIDATION.md](docs/v3/VALIDATION.md). If something breaks, please
+[open an issue](https://github.com/masternazz/naddle/issues).
+
+## Build from source
+
+You need 64-bit Windows, [Rust](https://rustup.rs) (the version is pinned in `rust/`), Node.js, and the Visual Studio
+2022 Build Tools with **Desktop development with C++**.
 
 ```powershell
 git clone https://github.com/masternazz/naddle.git
-cd naddle
-./scripts/build.ps1
-./scripts/doctor.ps1
+cd naddle/studio
+npm ci
+cd ..
+./scripts/package-v3.ps1
 ```
 
-Run focused hardware diagnostics with:
+That builds the recorder and Studio and writes `out\package\Naddle-V3-<version>.zip`.
+
+To run the tests:
 
 ```powershell
-./scripts/doctor.ps1 -Configuration Release
-./out/build/windows-release/apps/capture-doctor/Release/naddle-capture-doctor.exe --probe-first-display
-./out/build/windows-release/apps/audio-doctor/Release/naddle-audio-doctor.exe --capture loopback --seconds 2
-./out/build/windows-release/apps/encode-sample-doctor/Release/naddle-encode-sample-doctor.exe
-./out/build/windows-release/apps/desktop/Release/naddle-desktop.exe --diagnostic
+cd rust
+cargo test --workspace --locked
+cd ../studio
+npm test
 ```
 
-The diagnostics enumerate DXGI adapters and capture targets, Media Foundation
-H.264/HEVC/AV1 encoders, and Windows audio endpoints. The H.264 sample diagnostic
-generates synthetic GPU frames, validates the temporary elementary stream, and
-removes it. Captured private frames currently produce metadata only, and the
-audio diagnostic always discards raw samples.
+`npm run dev` in `studio/` shows the interface in a browser with sample data, without the recorder.
 
-## Planned architecture
+## Where things are
 
-```text
-Game/window/display -> Direct3D capture -> video encoder --+
-                                                           |
-Game/app audio -------> WASAPI per-process capture --------+--> segment ring
-Microphone -----------> WASAPI input capture --------------+       |
-                                                                   | hotkey
-                                                                   v
-                                                         clip finalizer
-                                                                   |
-                                                       local clip library
-```
+| Folder | What is in it |
+|---|---|
+| `rust/` | V3 recorder: `naddle-host` (background recorder), `naddle-doctor` (diagnostics) and their libraries |
+| `studio/` | V3 desktop app, Tauri and React |
+| `scripts/` | Build, packaging, install and VM test scripts |
+| `docs/v3/` | V3 documentation |
+| `engine/`, `apps/`, `tests/` | V2, the older C++ version, built with CMake |
 
-The recording engine will run separately from the desktop interface so closing
-or restarting the interface does not destroy the active replay buffer.
-
-## Repository layout
-
-```text
-apps/doctor/         Hardware capability diagnostic
-apps/audio-doctor/   WASAPI endpoint and timing diagnostic
-apps/capture-doctor/ Display/window and frame diagnostic
-apps/desktop/        Native desktop/tray recorder controller
-engine/              Native capture and recording engine
-docs/                Product and engineering documentation
-scripts/             Repeatable developer build and diagnostic commands
-tests/               Automated engine tests
-```
-
-See the [full execution plan](docs/EXECUTION_PLAN.md),
-[architecture](docs/ARCHITECTURE.md), [replay invariants](docs/REPLAY_BUFFER.md),
-[dependency policy](docs/DEPENDENCIES.md), [roadmap](docs/ROADMAP.md), and
-[v1 specification](docs/V1_SPEC.md) for the implementation sequence.
-
-## Contributing
-
-Development happens on short feature branches through pull requests. Run
-`./scripts/build.ps1 -Configuration Release` before requesting review. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and privacy requirements.
-
-Current work is tracked in [GitHub Issues](https://github.com/masternazz/naddle/issues)
-and grouped by the M0-M7 milestones.
-
-## Supported platform
-
-The first release targets 64-bit Windows 10 and Windows 11. Other operating
-systems are not part of v1 because their capture and audio APIs require
-separate implementations.
+Docs: [development](docs/v3/DEVELOPMENT.md), [performance](docs/v3/PERFORMANCE.md),
+[validation](docs/v3/VALIDATION.md), [V3 design](docs/superpowers/specs/2026-11-11-v3-rust-tauri-successor-design.md),
+[audio channels and editor design](docs/superpowers/specs/2026-12-03-audio-channels-and-editor-design.md),
+[V2 architecture](docs/ARCHITECTURE.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md).
 
 ## License
 
-No license has been selected yet. The repository is currently private while
-the dependency and distribution strategy is evaluated.
+No license has been chosen yet.
