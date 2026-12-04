@@ -1,6 +1,7 @@
 //! Makes the still image Studio shows for a clip: one frame about a third of the way in.
 
 use crate::CapabilityError;
+use crate::capability::frame_size;
 use crate::media_foundation::MediaFoundation;
 use naddle_core::thumbnail_path;
 use std::path::{Path, PathBuf};
@@ -69,7 +70,7 @@ fn frame_about_a_third_in(clip: &Path) -> Result<(Vec<u8>, u32, u32), Capability
         let current = reader.GetCurrentMediaType(video)?;
         // The frame size is packed as width in the high 32 bits and height in the low 32 bits.
         let size = current.GetUINT64(&MF_MT_FRAME_SIZE)?;
-        let (coded_width, coded_height) = ((size >> 32) as u32, size as u32);
+        let (coded_width, coded_height) = frame_size(size)?;
         // Decoders pad to blocks of 16; the aperture is the part that holds the picture.
         let mut aperture = MFVideoArea::default();
         let bytes = std::slice::from_raw_parts_mut(
