@@ -693,6 +693,30 @@ impl Drop for Recorder {
     }
 }
 
+/// How long a stopped session may wait for its last pictures.
+const LAST_PICTURES: Duration = Duration::from_secs(2);
+
+/// A session that has been stopped, but whose last pictures are still in the encoder or, where
+/// encoding is slow, not made yet.
+struct Ending {
+    session: Session,
+    /// The clip time it was stopped at.
+    until: Duration,
+    give_up: Duration,
+}
+
+/// Lets `session` go on until its file has the picture of `until`.
+fn end_session(ending: &mut Option<Ending>, session: Session, until: Option<Duration>) {
+    let new = Ending {
+        session,
+        until: until.unwrap_or_default(),
+        give_up: now() + LAST_PICTURES,
+    };
+    if let Some(earlier) = ending.replace(new) {
+        earlier.session.close();
+    }
+}
+
 fn place(store: &mut Option<DiskStore>, payload: Payload) -> Payload {
     match store {
         Some(store) => store.place(payload),
@@ -827,14 +851,46 @@ fn run(
     let mut ended = false;
     // Clip time of the last picture handed to the encoder.
     let mut last_time: Option<Duration> = None;
+    // Clip time of the last picture that came out of it.
+    let mut last_out: Option<Duration> = None;
     let mut encoded = Vec::new();
     // Dropped last-but-before-return, which finishes its file.
     let mut session: Option<Session> = None;
+    let mut ending: Option<Ending> = None;
     loop {
         // The PC slept since the last pass: the clip goes on as if it had not.
         let woke = now();
         if clock.awake(woke) {
             next = woke;
+        }
+        // Before the commands, so that a save or the end of a session has every finished picture.
+        encoder.poll(&mut encoded)?;
+        for frame in encoded.drain(..) {
+            last_out = Some(frame.time);
+            // An out-of-order frame would corrupt the file; it is left out.
+            if let Ok(Some(frame)) = replay.push_video(VideoFrame {
+                start: frame.time,
+                duration: interval,
+                keyframe: frame.keyframe,
+                data: place(&mut store, frame.data.into()),
+            }) {
+                let stopping = ending.iter_mut().map(|ending| &mut ending.session);
+                for session in session.iter_mut().chain(stopping) {
+                    session.push_video(&frame);
+                }
+            }
+        }
+        if let Some(done) = ending.take_if(|ending| {
+            // With no new pictures on their way, those already given are all there will be.
+            let last = if ended || holding || !have_picture {
+                last_time
+            } else {
+                Some(ending.until)
+            };
+            let complete = last.is_none_or(|t| last_out.is_some_and(|out| out + interval / 2 >= t));
+            complete || woke >= ending.give_up
+        }) {
+            done.session.close();
         }
         loop {
             match inbox.try_recv() {
@@ -876,7 +932,7 @@ fn run(
                 }
                 Ok(Command::StopSession) => {
                     if let Some(session) = session.take() {
-                        session.close();
+                        end_session(&mut ending, session, clock.map(now()).or(last_time));
                     }
                 }
                 Ok(Command::Pause(pause)) => paused = pause,
@@ -950,7 +1006,7 @@ fn run(
             alive.store(false, Ordering::SeqCst);
             streams.clear();
             if let Some(session) = session.take() {
-                session.close();
+                end_session(&mut ending, session, last_time);
             }
         }
         if ended {
@@ -991,19 +1047,6 @@ fn run(
         {
             captured = create_texture(&device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM)?;
             have_picture = false;
-        }
-        encoder.poll(&mut encoded)?;
-        for frame in encoded.drain(..) {
-            // An out-of-order frame would corrupt the file; it is left out.
-            if let Ok(Some(frame)) = replay.push_video(VideoFrame {
-                start: frame.time,
-                duration: interval,
-                keyframe: frame.keyframe,
-                data: place(&mut store, frame.data.into()),
-            }) && let Some(session) = session.as_mut()
-            {
-                session.push_video(&frame);
-            }
         }
         if !disk_failed && store.as_ref().is_some_and(|s| s.failure().is_some()) {
             disk_failed = true;
@@ -1099,6 +1142,9 @@ fn run(
                     });
                     if let Some(session) = session.as_mut() {
                         session.push_audio(&packet);
+                    }
+                    if let Some(ending) = ending.as_mut().filter(|e| packet.start < e.until) {
+                        ending.session.push_audio(&packet);
                     }
                 }),
                 // The picture is what matters: keep recording it, and say the sound is gone.

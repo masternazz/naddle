@@ -278,9 +278,12 @@ fn write(
          -> Result<u64, CapabilityError> {
             let mut pictures = 0;
             loop {
+                // A picture waits for the next one, which says how long it lasts.
+                let has = |i: usize, q: &VecDeque<Waiting>| q.len() > usize::from(i == 0 && !flush);
                 let Some((index, time)) = pending
                     .iter()
                     .enumerate()
+                    .filter(|&(i, q)| has(i, q))
                     .filter_map(|(i, q)| Some((i, q.front()?.time)))
                     .min_by_key(|&(_, time)| time)
                 else {
@@ -288,7 +291,7 @@ fn write(
                 };
                 // A stream with nothing to say must not hold the others back for long.
                 let ready = flush
-                    || pending.iter().all(|q| !q.is_empty())
+                    || pending.iter().enumerate().all(|(i, q)| has(i, q))
                     || newest.saturating_sub(time) >= HOLD;
                 if !ready {
                     return Ok(pictures);
@@ -296,9 +299,16 @@ fn write(
                 let Some(packet) = pending[index].pop_front() else {
                     return Ok(pictures);
                 };
+                // Windows gives the last picture of a fragment the length stated here and begins the
+                // next fragment where that ends. Stated too short, as where pictures were left out,
+                // everything after it would be shown too early, more so with every fragment.
+                let lasts = match pending[index].front() {
+                    Some(next) if index == 0 => next.time - packet.time,
+                    _ => packet.duration,
+                };
                 let length = packet.data.len() as u64;
                 let result = bytes(&packet.data).and_then(|data| {
-                    let sample = sample(&data, packet.time, packet.duration)?;
+                    let sample = sample(&data, packet.time, lasts)?;
                     sample.SetUINT32(&MFSampleExtension_CleanPoint, u32::from(packet.keyframe))?;
                     writer.WriteSample(streams[index], &sample)?;
                     Ok(())
@@ -370,10 +380,13 @@ fn write(
 
 #[cfg(test)]
 mod tests {
-    use super::{Item, Session};
+    use super::{Item, Session, SessionEnding};
+    use crate::encoder::VideoFormat;
     use crate::media_foundation::MediaFoundation;
     use crate::recorder::{Recorder, RecorderOptions};
     use crate::screen::SourceHandle;
+    use crate::software::SoftwareEncoder;
+    use crate::video::create_device;
     use naddle_core::{
         AudioPacket, AudioPlan, AudioSource, ChannelId, ClipJob, Track, VideoCodec, VideoFrame,
     };
@@ -439,10 +452,10 @@ mod tests {
                 .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)
                 .unwrap();
             reader.SetStreamSelection(video, true).unwrap();
-            // Seekable: jump to 2 s and the next picture is near it.
-            let two_seconds = PROPVARIANT::from(20_000_000i64);
+            // Seekable: jump to 2 s, or the middle of a short file, and the next picture is near it.
+            let target = ((duration * 5e6) as i64).min(20_000_000);
             reader
-                .SetCurrentPosition(&windows::core::GUID::zeroed(), &two_seconds)
+                .SetCurrentPosition(&windows::core::GUID::zeroed(), &PROPVARIANT::from(target))
                 .unwrap();
             let (mut flags, mut time) = (0, 0i64);
             let mut sample = None;
@@ -457,7 +470,7 @@ mod tests {
                 )
                 .unwrap();
             assert!(
-                sample.is_some() && (time - 20_000_000).abs() < 25_000_000,
+                sample.is_some() && (time - target).abs() < 25_000_000,
                 "seek landed at {time}"
             );
             reader
@@ -498,7 +511,9 @@ mod tests {
         recorder.add_marker().unwrap();
         std::thread::sleep(Duration::from_secs(2));
         assert!(recorder.session_seconds().is_some());
+        let given = recorder.stats().submitted;
         let end = recorder.stop_session().unwrap().wait();
+        let stats = recorder.stats();
         assert_eq!(end.error, None);
         // Up to one group of pictures from before the start is in the file.
         assert!(
@@ -561,7 +576,13 @@ mod tests {
         assert!(thumbnail.is_ok(), "thumbnail: {thumbnail:?}");
         assert_eq!(streams, 4);
         assert_eq!(pictures as u64, end.frames);
-        assert!((115..=190).contains(&pictures), "{pictures} pictures");
+        // A slow PC leaves pictures out, but counts them. What it did encode is in the file, up to
+        // the last one before the stop.
+        assert!(stats.submitted + stats.dropped >= 90, "{stats:?}");
+        assert!(
+            end.frames >= given,
+            "{pictures} pictures of at least {given}"
+        );
         assert!((3.8..=6.3).contains(&duration), "{duration} s");
     }
 
@@ -617,6 +638,112 @@ mod tests {
             order,
             [0, 0, 0, 900, 900, 1_000, 1_500, 1_500, 2_000, 2_400, 2_400]
         );
+    }
+
+    /// When each picture of `path` is shown, in seconds.
+    fn picture_times(path: &Path) -> Vec<f64> {
+        let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        let mut times = Vec::new();
+        // SAFETY: a reader on this thread; every output pointer is a valid local.
+        unsafe {
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).unwrap();
+            loop {
+                let (mut flags, mut time, mut sample) = (0, 0i64, None);
+                reader
+                    .ReadSample(
+                        video,
+                        0,
+                        None,
+                        Some(&mut flags),
+                        Some(&mut time),
+                        Some(&mut sample),
+                    )
+                    .unwrap();
+                if sample.is_some() {
+                    times.push(time as f64 / 1e7);
+                }
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    return times;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pictures_keep_their_times_where_others_were_left_out() {
+        let _media = MediaFoundation::start().unwrap();
+        let Ok((device, context)) = create_device() else {
+            return;
+        };
+        let interval = Duration::from_micros(33_333);
+        let format = VideoFormat {
+            width: 320,
+            height: 240,
+            frames_per_second: 30,
+            bits_per_second: 1_000_000,
+            codec: VideoCodec::H264,
+            tuning: Default::default(),
+            sequence_header: Vec::new(),
+        };
+        let Ok(mut encoder) = SoftwareEncoder::new(&device, &context, (320, 240), format) else {
+            return;
+        };
+        // As from a PC that leaves out none to six pictures at a time.
+        let mut at = 0;
+        let times: Vec<_> = (0..90u32)
+            .map(|n| {
+                at += 1 + n * n % 7;
+                interval * at
+            })
+            .collect();
+        for &time in &times {
+            encoder.submit(None, time, interval).unwrap();
+        }
+        let mut encoded = Vec::new();
+        encoder.poll(&mut encoded);
+        let video: Vec<_> = encoded
+            .into_iter()
+            .map(|frame| {
+                Arc::new(VideoFrame {
+                    start: frame.time,
+                    duration: interval,
+                    keyframe: frame.keyframe,
+                    data: frame.data.into(),
+                })
+            })
+            .collect();
+        let format = encoder.format().unwrap();
+        let path = std::env::temp_dir().join(format!("naddle-gaps-{}.mp4", std::process::id()));
+
+        let mut session = Session::start(path.clone(), format.clone(), vec![], vec![], vec![]);
+        video.iter().for_each(|frame| session.push_video(frame));
+        let end = SessionEnding(session.shared());
+        session.close();
+        assert_eq!(end.wait().error, None);
+        let recorded = picture_times(&path);
+
+        let job = ClipJob {
+            id: 0,
+            zero: Duration::ZERO,
+            video,
+            audio: vec![],
+        };
+        crate::mp4::write_mp4(&path, &format, &[], &job, &[]).unwrap();
+        let saved = picture_times(&path);
+        let _ = std::fs::remove_file(&path);
+
+        for (name, shown) in [("recording", recorded), ("clip", saved)] {
+            assert_eq!(shown.len(), times.len(), "{name}");
+            let late = shown
+                .iter()
+                .zip(&times)
+                .map(|(s, t)| s - (*t - times[0]).as_secs_f64());
+            let worst = late.fold(
+                0.0,
+                |worst: f64, off| if off.abs() > worst.abs() { off } else { worst },
+            );
+            assert!(worst.abs() < 0.005, "{name}: a picture is {worst} s off");
+        }
     }
 
     /// For each stream the end of the last thing it holds and how much it holds, in seconds.
@@ -703,6 +830,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         recorder.start_session(&path).unwrap();
         std::thread::sleep(Duration::from_secs(5));
+        let given = recorder.stats().submitted;
         // What a power cut would leave: the file as it is while the writer runs.
         std::fs::copy(&path, &copy).unwrap();
         let _ = recorder.stop_session().map(|e| e.wait());
@@ -710,7 +838,50 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let (_, pictures, _) = inspect(&copy);
         let _ = std::fs::remove_file(&copy);
-        assert!(pictures > 30, "only {pictures} pictures survived");
+        assert!(
+            pictures as u64 * 4 > given,
+            "only {pictures} of {given} pictures survived"
+        );
+    }
+
+    #[test]
+    fn a_session_ends_whole_with_another_at_once_while_paused_and_when_the_recorder_goes() {
+        let _media = MediaFoundation::start().unwrap();
+        let Some(recorder) = start(VideoCodec::H264) else {
+            return;
+        };
+        let paths = [1, 2, 3].map(|n| {
+            std::env::temp_dir().join(format!("naddle-ends-{n}-{}.mp4", std::process::id()))
+        });
+        let second = Duration::from_secs(1);
+        recorder.start_session(&paths[0]).unwrap();
+        std::thread::sleep(second);
+        let given = recorder.stats().submitted;
+        let first = recorder.stop_session().unwrap();
+        recorder.start_session(&paths[1]).unwrap();
+        let first = first.wait();
+        assert_eq!(first.error, None);
+        assert!(first.frames >= given, "{} of {given}", first.frames);
+
+        recorder.set_paused(true);
+        std::thread::sleep(second / 2);
+        let given = recorder.stats().submitted;
+        let paused = recorder.stop_session().unwrap().wait();
+        assert_eq!(paused.error, None);
+        assert!(paused.frames >= given, "{} of {given}", paused.frames);
+        recorder.set_paused(false);
+
+        recorder.start_session(&paths[2]).unwrap();
+        std::thread::sleep(second);
+        let last = recorder.stop_session().unwrap();
+        drop(recorder);
+        let last = last.wait();
+        assert_eq!(last.error, None);
+        for (path, end) in paths.iter().zip([first, paused, last]) {
+            let shown = picture_times(path).len();
+            let _ = std::fs::remove_file(path);
+            assert_eq!(shown as u64, end.frames);
+        }
     }
 
     #[test]
