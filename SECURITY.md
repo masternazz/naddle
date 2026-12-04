@@ -11,7 +11,7 @@ Do not include real credentials or private recordings.
 
 ## Current support
 
-Naddle is pre-alpha software. Only the latest commit on `main` receives fixes.
+Naddle is alpha software. Only the latest commit on `main` receives fixes.
 It must not yet be treated as a security-hardened recorder or installed on
 sensitive production systems.
 

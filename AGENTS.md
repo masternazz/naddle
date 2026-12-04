@@ -1,14 +1,30 @@
 # Naddle
 
-Windows-first instant replay / game-clipping app. C++ with CMake presets, Visual Studio 2022.
+Windows-first instant replay / game-clipping app.
 
-> **Status: pre-alpha engine development — not a usable recorder yet.** The foundation builds
-> and tests: native core, desktop/tray controller, secure IPC, settings/profiles/hotkeys,
-> replay lifecycle, durable clip catalog. Live diagnostics acquire Windows Graphics Capture
-> frames, measure WASAPI timing, and produce a validated hardware-only H.264 elementary stream
-> on supported GPUs. Don't describe it as shipping software.
+> **Status: alpha (0.4.0), usable, unsigned.** V3 is the current version: a Rust recorder in `rust/` and a
+> Tauri/React desktop app in `studio/`. V2, the older C++ version, is still in `engine/` and `apps/`.
+> Don't claim more than `docs/v3/VALIDATION.md` says was tested.
 
-## Build
+## V3 (Rust and Studio)
+
+Read `docs/v3/HANDOFF.md` first, then `docs/v3/DEVELOPMENT.md` for commands, versions and packaging.
+
+```powershell
+cd rust
+cargo fmt --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cd ../studio
+npm test
+cd ..
+./scripts/check-anticheat.ps1
+```
+
+`scripts/package-v3.ps1` builds both and writes the release zip. Never add injection, hooks, simulated input,
+reading another process's memory or an in-game overlay; `check-anticheat.ps1` fails on them.
+
+## V2 build (C++)
 
 Prerequisites: 64-bit Windows 10/11, Visual Studio 2022 with **Desktop development with C++**
 and the CMake components.
@@ -21,7 +37,7 @@ and the CMake components.
 CMake presets are `windows-debug` and `windows-release` (base: `windows-base`).
 Build output lands under `out/build/windows-<config>/`.
 
-## Diagnostics
+## V2 diagnostics
 
 The `apps/` tree is mostly focused `*-doctor` executables — that is the project's testing
 strategy, not an afterthought. Each one probes a single subsystem in isolation:
@@ -33,6 +49,8 @@ strategy, not an afterthought. Each one probes a single subsystem in isolation:
 ./out/build/windows-release/apps/encode-sample-doctor/Release/naddle-encode-sample-doctor.exe
 ./out/build/windows-release/apps/desktop/Release/naddle-desktop.exe --diagnostic
 ```
+
+V3 has one doctor, `naddle-doctor`, with a subcommand for each subsystem.
 
 When adding a subsystem, add its doctor. When debugging one, run its doctor before touching
 the engine.
@@ -55,4 +73,4 @@ path that the tool cleans up.
 - Audio tracks stay isolated (game / mic / voice chat / music / system).
 - Recording continues while a saved clip finalizes in the background.
 
-CI: `windows-build.yml` on GitHub (`masternazz/naddle`).
+CI on GitHub (`masternazz/naddle`): `v3-rust.yml` for `rust/`, `windows-build.yml` for V2.

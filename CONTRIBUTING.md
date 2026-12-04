@@ -1,7 +1,11 @@
 # Contributing to Naddle
 
-Naddle is in an early private-development phase. Small, reviewable changes are
-preferred because capture and audio failures can be hardware-specific.
+Naddle is alpha software. Small, reviewable changes are preferred because
+capture and audio failures can be hardware-specific.
+
+V3 (`rust/` and `studio/`) is the current version. Its commands are in
+[docs/v3/DEVELOPMENT.md](docs/v3/DEVELOPMENT.md). The prerequisites, build steps
+and code style below that name CMake or C++ are for V2 (`engine/` and `apps/`).
 
 ## Prerequisites
 
@@ -33,7 +37,7 @@ For the warnings-as-errors release configuration:
 3. Keep commits focused and use an imperative subject.
 4. Add tests for pure logic and focused diagnostics for hardware behavior.
 5. Open a pull request and fill in the verification and hardware details.
-6. Do not merge with a failing Windows build.
+6. Do not merge with a failing Windows or V3 Rust build.
 
 Avoid committing directly to `main` once branch protection is enabled.
 
