@@ -14,7 +14,10 @@ $setup = (Get-ChildItem C:\naddle\Naddle-Setup-*.exe | Select-Object -First 1).F
 function Check($name, $ok) { Write-Output ("{0}: {1}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name) }
 function Value($name) { (Get-ItemProperty $run -Name $name -ErrorAction SilentlyContinue).$name }
 function Install($arguments) {
-  $p = Start-Process $setup -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $arguments) -Wait -PassThru
+  $p = Start-Process $setup -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $arguments) -PassThru
+  # Not -Wait: that also waits for the recorder the setup starts.
+  $null = $p.Handle
+  $p.WaitForExit()
   $p.ExitCode
 }
 
