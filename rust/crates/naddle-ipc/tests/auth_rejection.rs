@@ -103,14 +103,16 @@ async fn pipe_is_open_to_its_user_and_system_only() {
         LocalFree(descriptor);
         sddl
     };
-    // Owner, then a protected list of exactly two entries: the user's SID and SYSTEM.
-    assert!(sddl.starts_with("O:S-1-5-"), "{sddl}");
-    let acl = sddl.split("D:").nth(1).unwrap();
-    assert!(acl.starts_with('P'), "protected: {sddl}");
-    assert_eq!(acl.matches("(A;;FA;;;").count(), 2, "{sddl}");
-    assert!(acl.ends_with(";;;SY)"), "{sddl}");
+    // The owner, then a protected list of exactly two entries: the same owner and SYSTEM. Windows may
+    // print a well-known account as an alias (the CI runner's Administrator is "LA"), so the text is
+    // compared whole, and the owner must not be a group or a shared account.
+    let owner = sddl
+        .strip_prefix("O:")
+        .and_then(|rest| rest.split("D:").next())
+        .unwrap_or_else(|| panic!("{sddl}"));
+    assert_eq!(sddl, format!("O:{owner}D:P(A;;FA;;;{owner})(A;;FA;;;SY)"));
     assert!(
-        !acl.contains("WD") && !acl.contains("BU") && !acl.contains("AN"),
+        !["WD", "BU", "AN", "AU", "BA", "SY"].contains(&owner),
         "{sddl}"
     );
 }
