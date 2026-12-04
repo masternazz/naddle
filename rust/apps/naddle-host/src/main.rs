@@ -69,11 +69,13 @@ fn record() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         Err(error) => {
-            history.note(&format!("ended by an error: {error}"));
             let second = error
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == ErrorKind::AddrInUse);
-            if !second {
+            if second {
+                history.note("a second copy closed again, because the recorder is already running");
+            } else {
+                history.note(&format!("ended by an error: {error}"));
                 naddle_windows::show_warning(&format!(
                     "The Naddle recorder has stopped, so no replay is being kept.\n\n\
                      Reason: {error}\n\nOpen Naddle V3 to start it again. Earlier starts and \
