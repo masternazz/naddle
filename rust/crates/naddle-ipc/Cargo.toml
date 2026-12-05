@@ -6,7 +6,7 @@ publish.workspace = true
 
 [dependencies]
 getrandom = "0.4.3"
-naddle-core = { version = "0.4.0", path = "../naddle-core" }
+naddle-core = { version = "0.5.0", path = "../naddle-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["net", "io-util", "time", "rt", "macros", "sync", "rt-multi-thread"] }
