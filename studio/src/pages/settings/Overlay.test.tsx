@@ -48,6 +48,17 @@ it("the overlay is off until it is switched on, and its panel has no key until t
   await waitFor(() => expect((screen.getByRole("button", { name: "Save settings" }) as HTMLButtonElement).disabled).toBe(true));
 });
 
+it("the panel's suggested key is one no hotkey of Naddle uses", async () => {
+  const config = await api.settings();
+  config.hotkeys = [{ keys: "Ctrl+Shift+F7", action: "Marker" }];
+  config.overlay = { ...config.overlay, enabled: false, panel_hotkey: null };
+  await api.saveSettings(config);
+  render(<SettingsPage run={run} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: /on top of the game/ }));
+  tick(/Open a panel with a key/);
+  expect((screen.getByLabelText("Keys for the panel") as HTMLInputElement).value).toBe("Ctrl+Shift+F11");
+});
+
 it("a profile can switch the overlay off for its game", async () => {
   const config = await api.settings();
   config.overlay.enabled = true;

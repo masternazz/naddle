@@ -103,12 +103,18 @@ function HotkeyRow({ binding, taken, onChange, onRemove }: {
   );
 }
 
-/** Suggested when the panel is switched on. */
-const PANEL_KEYS = "Ctrl+Shift+F7";
+/** Suggested when the panel is switched on: the first that no hotkey of Naddle uses. */
+const PANEL_KEYS = ["Ctrl+Shift+F7", "Ctrl+Shift+F11", "Ctrl+Shift+F12", "Ctrl+Shift+F6", "Ctrl+Shift+F5"];
 
-function Overlay({ overlay, taken, onChange }: {
+function panelKeys(used: string[]): string {
+  const free = (keys: string) => !used.some((other) => other.toLowerCase() === keys.toLowerCase());
+  return PANEL_KEYS.find(free) ?? PANEL_KEYS[0];
+}
+
+function Overlay({ overlay, taken, used, onChange }: {
   overlay: OverlaySettings;
   taken: string[];
+  used: string[];
   onChange: (next: OverlaySettings) => void;
 }) {
   const set = (edit: Partial<OverlaySettings>) => onChange({ ...overlay, ...edit });
@@ -144,7 +150,7 @@ function Overlay({ overlay, taken, onChange }: {
           </label>
           <label className="check">
             <input type="checkbox" checked={overlay.panel_hotkey !== null}
-              onChange={(e) => set({ panel_hotkey: e.target.checked ? PANEL_KEYS : null })} />
+              onChange={(e) => set({ panel_hotkey: e.target.checked ? panelKeys(used) : null })} />
             Open a panel with a key, to save, record and change volumes
           </label>
           {overlay.panel_hotkey !== null && (
@@ -341,7 +347,7 @@ export function GeneralTab({ draft, setDraft, displays, taken, run, reload }: {
         <p className="note">Hotkeys work while the recorder runs. Windows keys and F12 are not available.</p>
       </fieldset>
 
-      <Overlay overlay={draft.overlay} taken={taken} onChange={(overlay) => setDraft({ ...draft, overlay })} />
+      <Overlay overlay={draft.overlay} taken={taken} used={draft.hotkeys.map((binding) => binding.keys)} onChange={(overlay) => setDraft({ ...draft, overlay })} />
 
       <V2Import run={run} onChanged={reload} />
     </>
