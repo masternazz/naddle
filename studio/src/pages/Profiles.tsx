@@ -9,6 +9,7 @@ const INHERIT: Overrides = {
   microphone: null,
   system_audio: null,
   output_height: null,
+  hide_overlay: false,
 };
 
 const heightShown = (height: Overrides["output_height"]) =>
@@ -107,6 +108,13 @@ export function Profiles({ run }: { run: Run }) {
                 <option value="off">Leave out</option>
               </select>
             </label>
+            {draft.overlay.enabled && (
+              <label className="check">
+                <input type="checkbox" checked={!profile.overrides.hide_overlay}
+                  onChange={(e) => set({ hide_overlay: !e.target.checked })} />
+                Show the on-screen overlay
+              </label>
+            )}
             <button type="button" onClick={() => update(profiles.filter((_, i) => i !== index))}>
               Remove profile
             </button>

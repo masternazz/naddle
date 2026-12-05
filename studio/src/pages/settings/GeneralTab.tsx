@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Run } from "../../App";
 import { api } from "../../lib/host";
 import { estimateMb } from "../../lib/channels";
-import type { Config, Display, FocusPrivacy, HotkeyAction, HotkeyBinding, Settings } from "../../lib/contracts";
+import type { Config, Corner, Display, FocusPrivacy, HotkeyAction, HotkeyBinding, OverlaySettings, Settings } from "../../lib/contracts";
 import { V2Import } from "../V2Import";
 
 const GB = 1024 ** 3;
@@ -54,9 +54,30 @@ function chordFrom(event: React.KeyboardEvent): string | null {
   return [...modifiers, key].join("+");
 }
 
+/** Takes the next keys pressed in it. */
+function KeysInput({ label, keys, taken, onChange }: {
+  label: string;
+  keys: string;
+  taken: string[];
+  onChange: (keys: string) => void;
+}) {
+  return (
+    <div>
+      <input aria-label={label} readOnly placeholder="Press keys" value={keys}
+        onKeyDown={(e) => {
+          const chord = chordFrom(e);
+          if (!chord) return;
+          e.preventDefault();
+          onChange(chord);
+        }} />
+      {taken.some((chord) => chord.toLowerCase() === keys.toLowerCase()) && <span className="taken">In use by another program</span>}
+    </div>
+  );
+}
+
 function HotkeyRow({ binding, taken, onChange, onRemove }: {
   binding: HotkeyBinding;
-  taken: boolean;
+  taken: string[];
   onChange: (next: HotkeyBinding) => void;
   onRemove: () => void;
 }) {
@@ -76,18 +97,68 @@ function HotkeyRow({ binding, taken, onChange, onRemove }: {
         <input aria-label="Seconds" type="number" min={5} max={1200} required value={seconds}
           onChange={(e) => setAction({ SaveReplay: { seconds: Number(e.target.value) } })} />
       ) : <span className="note">&nbsp;</span>}
-      <div>
-        <input aria-label="Keys" readOnly placeholder="Press keys" value={binding.keys}
-          onKeyDown={(e) => {
-            const chord = chordFrom(e);
-            if (!chord) return;
-            e.preventDefault();
-            onChange({ ...binding, keys: chord });
-          }} />
-        {taken && <span className="taken">In use by another program</span>}
-      </div>
+      <KeysInput label="Keys" keys={binding.keys} taken={taken} onChange={(keys) => onChange({ ...binding, keys })} />
       <button type="button" onClick={onRemove}>Remove</button>
     </div>
+  );
+}
+
+/** Suggested when the panel is switched on. */
+const PANEL_KEYS = "Ctrl+Shift+F7";
+
+function Overlay({ overlay, taken, onChange }: {
+  overlay: OverlaySettings;
+  taken: string[];
+  onChange: (next: OverlaySettings) => void;
+}) {
+  const set = (edit: Partial<OverlaySettings>) => onChange({ ...overlay, ...edit });
+  return (
+    <fieldset>
+      <legend>On-screen overlay</legend>
+      <label className="check">
+        <input type="checkbox" checked={overlay.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
+        Show Naddle on top of the game
+      </label>
+      <p className="note">
+        Something small in one corner while a game is recorded. It has not been tested with any anti-cheat, and some
+        are strict about any window on top of a game.
+      </p>
+      {overlay.enabled && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={overlay.dot} onChange={(e) => set({ dot: e.target.checked })} />
+            Show a dot: green is ready, red is recording
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={overlay.messages} onChange={(e) => set({ messages: e.target.checked })} />
+            Show messages, such as "Clip saved"
+          </label>
+          <label>
+            Corner
+            <select value={overlay.corner} onChange={(e) => set({ corner: e.target.value as Corner })}>
+              <option value="TopLeft">Top left</option>
+              <option value="TopRight">Top right</option>
+              <option value="BottomLeft">Bottom left</option>
+              <option value="BottomRight">Bottom right</option>
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={overlay.panel_hotkey !== null}
+              onChange={(e) => set({ panel_hotkey: e.target.checked ? PANEL_KEYS : null })} />
+            Open a panel with a key, to save, record and change volumes
+          </label>
+          {overlay.panel_hotkey !== null && (
+            <KeysInput label="Keys for the panel" keys={overlay.panel_hotkey} taken={taken}
+              onChange={(panel_hotkey) => set({ panel_hotkey })} />
+          )}
+          <p className="note">
+            You see it over games in a window or in borderless full screen, not over exclusive full screen. It is not in
+            your clips, because Naddle records the game's own window. While you record a whole screen it stays hidden.
+            A profile can switch it off for one game.
+          </p>
+        </>
+      )}
+    </fieldset>
   );
 }
 
@@ -260,8 +331,7 @@ export function GeneralTab({ draft, setDraft, displays, taken, run, reload }: {
       <fieldset>
         <legend>Hotkeys</legend>
         {draft.hotkeys.map((binding, index) => (
-          <HotkeyRow key={index} binding={binding}
-            taken={taken.some((chord) => chord.toLowerCase() === binding.keys.toLowerCase())}
+          <HotkeyRow key={index} binding={binding} taken={taken}
             onChange={(next) => setDraft({ ...draft, hotkeys: draft.hotkeys.map((item, at) => (at === index ? next : item)) })}
             onRemove={() => setDraft({ ...draft, hotkeys: draft.hotkeys.filter((_, at) => at !== index) })} />
         ))}
@@ -270,6 +340,8 @@ export function GeneralTab({ draft, setDraft, displays, taken, run, reload }: {
         </button>
         <p className="note">Hotkeys work while the recorder runs. Windows keys and F12 are not available.</p>
       </fieldset>
+
+      <Overlay overlay={draft.overlay} taken={taken} onChange={(overlay) => setDraft({ ...draft, overlay })} />
 
       <V2Import run={run} onChanged={reload} />
     </>

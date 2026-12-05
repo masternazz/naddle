@@ -63,6 +63,7 @@ export function demoApi(): Api {
     ],
     save_sound: true,
     storage_limit_gb: null,
+    overlay: { enabled: false, dot: true, messages: true, corner: "TopRight", panel_hotkey: null },
   };
   let autostart = false;
   const hour = 3_600_000;

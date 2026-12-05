@@ -2,13 +2,14 @@
 
 use crate::{RecoveryJournal, SettingsSource};
 use naddle_core::{
-    AudioChannel, CaptureKind, CaptureMode, ChannelStatus, ClipInfo, Document, ExecutableIdentity,
-    Favorites, FocusPrivacy, GameWindow, HostStatus, HotkeyBinding, RecorderPhase,
-    RecorderSettings, StorageDecision, StorageHealth, StoreError, V3Config, VoiceSettings,
-    decide_storage, enforce_storage_limit, has_profile, is_game, plan_audio, resolve_profile,
+    AudioChannel, CaptureKind, CaptureMode, ChannelStatus, Chord, ClipInfo, Document,
+    ExecutableIdentity, Favorites, FocusPrivacy, GameWindow, HostStatus, HotkeyBinding,
+    RecorderPhase, RecorderSettings, StorageDecision, StorageHealth, StoreError, V3Config,
+    VoiceSettings, decide_storage, enforce_storage_limit, has_profile, is_game, parse_window_value,
+    plan_audio, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
-use naddle_windows::SessionEnd;
+use naddle_windows::{OverlayView, SessionEnd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -347,6 +348,65 @@ impl HostLifecycle {
     /// The hotkeys as saved. The app registers them and reports back with `set_unavailable_hotkeys`.
     pub fn hotkeys(&self) -> Vec<HotkeyBinding> {
         self.config.hotkeys.clone()
+    }
+
+    /// The chord of the overlay's panel, while the overlay is switched on.
+    pub fn panel_hotkey(&self) -> Option<Chord> {
+        let overlay = &self.config.overlay;
+        let keys = overlay.panel_hotkey.as_ref().filter(|_| overlay.enabled)?;
+        Chord::parse(keys).ok()
+    }
+
+    /// The overlay for the window that is being recorded. There is none without a window, so none
+    /// while a whole screen is recorded, where it would also be in the clips.
+    pub fn overlay(&self) -> Option<OverlayView> {
+        if !self.config.overlay.enabled || !matches!(self.state, State::Running | State::Faulted(_))
+        {
+            return None;
+        }
+        let defaults = &self.config.defaults;
+        let (game, path) = match &defaults.capture {
+            CaptureMode::AutoGame => {
+                let game = self.game.as_ref()?;
+                (game.window, game.executable.clone())
+            }
+            CaptureMode::Window(value) => parse_window_value(value)?,
+            CaptureMode::Display(_) => return None,
+        };
+        let identity = ExecutableIdentity { path };
+        if resolve_profile(defaults, &self.config.profiles, &identity).hide_overlay {
+            return None;
+        }
+        Some(OverlayView {
+            game,
+            settings: self.config.overlay.clone(),
+            source: self.group.clone(),
+            channels: defaults
+                .channels
+                .iter()
+                .map(|channel| (channel.name.clone(), channel.volume_percent))
+                .collect(),
+        })
+    }
+
+    /// Saves the volume of one channel and applies it, as Studio's mixer does: the saved settings
+    /// are read again and nothing else in them is touched.
+    pub fn set_volume(&mut self, channel: &str, percent: u16) -> ReplyCode {
+        let mut config = match self.source.load() {
+            Ok(config) => config,
+            Err(error) => return self.refuse(format!("The volume was not saved: {error}")),
+        };
+        let channels = &mut config.defaults.channels;
+        let Some(found) = channels.iter_mut().find(|c| c.name == channel) else {
+            return self.refuse(format!(
+                "There is no sound channel called {channel} any more."
+            ));
+        };
+        found.volume_percent = percent;
+        if let Err(error) = self.source.save(&config) {
+            return self.refuse(format!("The volume was not saved: {error}"));
+        }
+        self.reload(self.revision + 1)
     }
 
     pub fn set_unavailable_hotkeys(&mut self, chords: Vec<String>) {

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 pub trait SettingsSource: Send {
     fn load(&self) -> Result<V3Config, StoreError>;
+    fn save(&self, config: &V3Config) -> Result<(), StoreError>;
     /// What to start with after `load` found damaged settings and moved them aside.
     fn restore(&self) -> Result<V3Config, StoreError> {
         self.load()
@@ -28,6 +29,11 @@ impl SettingsSource for FileSettings {
             }
             result => result,
         }
+    }
+
+    /// The same way Studio saves them.
+    fn save(&self, config: &V3Config) -> Result<(), StoreError> {
+        LocalStore::save_atomic(&self.path, config)
     }
 
     /// The settings before the last change, put back so that Studio shows the same ones; without

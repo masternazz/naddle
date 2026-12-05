@@ -49,10 +49,20 @@ export function Mixer({ status, run }: { status: HostStatus | null; run: Run }) 
   const [levels, setLevels] = useState<ChannelStatus[]>([]);
   const queue = useChannelSaves(run);
   const live = recordingNow(status);
+  const changes = useRef(0);
 
   useEffect(() => {
-    api.settings().then((config) => setChannels(config.defaults.channels), () => undefined);
+    // Again whenever this window comes to the front: the overlay's panel changes volumes too.
+    const read = () => {
+      const before = changes.current;
+      api.settings().then((config) => {
+        if (changes.current === before) setChannels(config.defaults.channels);
+      }, () => undefined);
+    };
+    read();
     api.audioDevices().then(setDevices, () => undefined);
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
   }, []);
 
   // Ten times a second, only while the window is showing and something is recording.
@@ -81,6 +91,7 @@ export function Mixer({ status, run }: { status: HostStatus | null; run: Run }) 
   }, [live]);
 
   const change = (at: number, patch: Patch) => {
+    changes.current += 1;
     setChannels((list) => list.map((channel, i) => (i === at ? { ...channel, ...patch } : channel)));
     queue(at, channels[at].name, patch);
   };

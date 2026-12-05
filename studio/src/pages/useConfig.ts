@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
+import { withSavedVolumes } from "../lib/channels";
 import type { Config } from "../lib/contracts";
 
 /** The saved settings as an editable draft. Nothing changes until `save`. */
@@ -27,7 +28,16 @@ export function useConfig(run: Run) {
     changed: JSON.stringify(saved) !== JSON.stringify(draft),
     discard: () => setDraft(saved),
     save: async () => {
-      if (draft && (await run(() => api.saveSettings(draft), "Settings saved."))) setSaved(draft);
+      if (!draft) return;
+      let next = draft;
+      const done = await run(async () => {
+        next = withSavedVolumes(draft, await api.settings());
+        await api.saveSettings(next);
+      }, "Settings saved.");
+      if (!done) return;
+      setSaved(next);
+      // What was typed meanwhile stays.
+      setDraft((now) => (now === draft ? next : now));
     },
   };
 }

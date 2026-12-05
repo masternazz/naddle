@@ -1,5 +1,5 @@
 //! Whether the recorder starts when the user signs in: the `Naddle V3` value of the Run key, the
-//! same one `scripts/v3/install.ps1` writes, and Windows' own on/off switch for it (Task Manager's
+//! same one `scripts/setup/naddle.iss` writes, and Windows' own on/off switch for it (Task Manager's
 //! Startup tab keeps it in `StartupApproved`).
 
 use crate::CapabilityError;

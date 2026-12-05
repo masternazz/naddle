@@ -11,6 +11,7 @@ mod edit;
 mod error;
 mod hotkey;
 mod library;
+mod overlay;
 mod payload;
 mod privacy;
 mod profile;
@@ -52,6 +53,7 @@ pub use library::{
     ClipFile, ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, marker_path, read_info,
     restore, scan, thumbnail_is_current, thumbnail_path, trash, unused_path, write_info,
 };
+pub use overlay::{Corner, OverlaySettings};
 pub use payload::{DiskStore, Payload};
 pub use privacy::{ChannelSet, PrivacyOutput, PrivacyTimeline, ReplayClock, VideoOutput};
 pub use profile::{

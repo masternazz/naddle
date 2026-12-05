@@ -45,7 +45,7 @@ async fn run(data: PathBuf, history: &RunHistory) -> Result<&'static str, Box<dy
         .run(
             events,
             move |view, balloon| notifier.show(view, balloon),
-            move |chords| notifier.set_hotkeys(chords),
+            move |chords, panel| notifier.set_hotkeys(chords, panel),
             naddle_windows::play_save_sound,
         )
         .await;

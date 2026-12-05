@@ -64,7 +64,7 @@ async fn an_internal_error_in_a_save_or_a_check_does_not_end_the_recorder() {
     let tray = |_: TrayView, text: Option<&str>| {
         messages.lock().unwrap().extend(text.map(String::from));
     };
-    let (outcome, sent) = tokio::join!(app.run(receiver, tray, |_| Vec::new(), || {}), script);
+    let (outcome, sent) = tokio::join!(app.run(receiver, tray, |_, _| Vec::new(), || {}), script);
     assert_eq!(outcome.unwrap(), "Quit in the tray menu");
     sent.unwrap();
     assert!(messages.lock().unwrap()[0].contains("internal error"));

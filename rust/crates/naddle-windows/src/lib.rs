@@ -20,6 +20,8 @@ pub mod media_foundation;
 mod mp4;
 mod noise;
 mod nv12;
+mod overlay;
+mod overlay_paint;
 mod process_audio;
 mod recorder;
 mod recycle;
@@ -51,6 +53,8 @@ pub use foreground::{foreground, window_owner};
 pub use free_space::free_bytes;
 pub use index::index_recording;
 pub use noise::measure_noise;
+pub use overlay::OverlayView;
+pub use overlay_paint::write_overlay_sheet;
 pub use process_audio::{
     ProbeReport, probe as probe_process_audio, supported as process_audio_supported,
 };

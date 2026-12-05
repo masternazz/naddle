@@ -1,6 +1,6 @@
 //! Wires the Host together and runs it until the user quits.
 
-use crate::tray_view::tray_view;
+use crate::tray_view::{length, tray_view};
 use crate::{CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal};
 use naddle_core::{Chord, GameWindow, HostStatus, HotkeyAction, RecorderPhase, Settle};
 use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
@@ -61,19 +61,21 @@ impl HostApp {
     /// Runs until Quit, Ctrl+C or the end of `events`, then shuts down in order and says which it
     /// was. An internal error in one action or check does not end it.
     /// `tray` receives what the tray shows, changed or not, and, for a finished save, a message to pop up.
-    /// `register` replaces the system hotkeys and returns the indexes another program holds.
+    /// `register` replaces the system hotkeys, one of which may be the overlay's, and returns the
+    /// indexes another program holds.
     /// `sound` plays the confirmation after a save, when the settings ask for it.
     pub async fn run(
         self,
         mut events: Receiver<ShellEvent>,
         tray: impl Fn(TrayView, Option<&str>),
-        register: impl Fn(&[Chord]) -> Vec<usize>,
+        register: impl Fn(&[Chord], Option<usize>) -> Vec<usize>,
         sound: impl Fn(),
     ) -> Result<&'static str, Box<dyn Error>> {
         let Self { service, server } = self;
         check_health(&service);
         service.lifecycle().start();
         // The chords and actions in force; a hotkey event indexes into this list.
+        // The overlay's has no action here: the shell opens the panel itself.
         let mut applied = Vec::new();
         apply_hotkeys(&service, &register, &mut applied);
         let mut serving = tokio::spawn(server.run());
@@ -91,7 +93,7 @@ impl HostApp {
                     Some(ShellEvent::Tray(TrayAction::Quit)) => break Ok("Quit in the tray menu"),
                     Some(ShellEvent::Hotkey(index)) => {
                         if let Some((_, action)) = applied.get(index) {
-                            actions.spawn(dispatch(service.clone(), Some(action.clone())));
+                            actions.spawn(dispatch(service.clone(), action.clone()));
                         }
                     }
                     Some(ShellEvent::Tray(TrayAction::Run(action))) => {
@@ -103,6 +105,19 @@ impl HostApp {
                     }
                     Some(ShellEvent::Tray(TrayAction::OpenStudio)) => {
                         actions.spawn(open("Naddle", open_studio));
+                    }
+                    Some(ShellEvent::Volume { channel, percent }) => {
+                        let service = service.clone();
+                        // Waited for, so that two changes are saved in their order.
+                        let saved = tokio::task::spawn_blocking(move || {
+                            let code = service.lifecycle().set_volume(&channel, percent);
+                            let trouble = (code != ReplyCode::Ok).then(|| service.status_now().detail);
+                            (view_now(&service), trouble.flatten())
+                        })
+                        .await;
+                        if let Ok((view, trouble)) = saved {
+                            tray(view, trouble.as_deref());
+                        }
                     }
                 },
                 Some(done) = actions.join_next() => {
@@ -136,7 +151,7 @@ impl HostApp {
                         if with_sound {
                             sound();
                         }
-                        tray(view.clone(), Some("Recording saved."));
+                        tray(view.clone(), Some("Recording saved"));
                     }
                     if let Some(message) = trouble_message(last_phase, &status) {
                         tray(view.clone(), Some(&message));
@@ -163,21 +178,25 @@ impl HostApp {
 /// Registers the saved hotkeys whenever they differ from the ones in force.
 fn apply_hotkeys(
     service: &HostService,
-    register: &impl Fn(&[Chord]) -> Vec<usize>,
-    applied: &mut Vec<(Chord, HotkeyAction)>,
+    register: &impl Fn(&[Chord], Option<usize>) -> Vec<usize>,
+    applied: &mut Vec<(Chord, Option<HotkeyAction>)>,
 ) {
+    let (hotkeys, panel) = {
+        let host = service.lifecycle();
+        (host.hotkeys(), host.panel_hotkey())
+    };
     // A binding that does not parse is skipped; saving validates them, so this is a guard only.
-    let wanted: Vec<(Chord, HotkeyAction)> = service
-        .lifecycle()
-        .hotkeys()
+    let wanted: Vec<(Chord, Option<HotkeyAction>)> = hotkeys
         .into_iter()
-        .filter_map(|binding| Some((binding.chord().ok()?, binding.action)))
+        .filter_map(|binding| Some((binding.chord().ok()?, Some(binding.action))))
+        .chain(panel.map(|chord| (chord, None)))
         .collect();
     if wanted == *applied {
         return;
     }
     let chords: Vec<Chord> = wanted.iter().map(|(chord, _)| chord.clone()).collect();
-    let taken = register(&chords)
+    let panel = wanted.iter().position(|(_, action)| action.is_none());
+    let taken = register(&chords, panel)
         .into_iter()
         .filter_map(|index| chords.get(index))
         .map(ToString::to_string)
@@ -199,7 +218,10 @@ fn check_health(service: &HostService) {
 
 fn view_now(service: &HostService) -> TrayView {
     let host = service.lifecycle();
-    tray_view(&host.status(), host.source_name(), &host.hotkeys())
+    TrayView {
+        overlay: host.overlay(),
+        ..tray_view(&host.status(), host.source_name(), &host.hotkeys())
+    }
 }
 
 /// The pop-up for recording that stopped by itself or cannot go on, once each time it happens: on
@@ -228,11 +250,14 @@ async fn dispatch(
 ) -> Result<Option<(String, bool)>, tokio::task::JoinError> {
     tokio::task::spawn_blocking(move || {
         let action = action?;
-        let was_recording = service.status_now().recording_seconds.is_some();
+        let before = service.status_now();
+        let was_recording = before.recording_seconds.is_some();
         let code = service.perform(&action);
         match action {
-            HotkeyAction::SaveReplay { .. } if code == ReplyCode::Ok => {
-                Some(("Replay saved.".into(), true))
+            HotkeyAction::SaveReplay { seconds } if code == ReplyCode::Ok => {
+                // A replay that has just begun is shorter than what was asked for.
+                let saved = length(seconds.min(before.buffered_seconds.max(1)));
+                Some((format!("Clip saved, last {saved}"), true))
             }
             HotkeyAction::SaveReplay { .. } => Some((
                 service
@@ -241,7 +266,7 @@ async fn dispatch(
                     .unwrap_or_else(|| "There is nothing to save yet.".into()),
                 false,
             )),
-            HotkeyAction::Marker if code == ReplyCode::Ok => Some(("Marker added.".into(), false)),
+            HotkeyAction::Marker if code == ReplyCode::Ok => Some(("Marker added".into(), false)),
             HotkeyAction::Marker => Some((
                 service
                     .status_now()
@@ -252,7 +277,7 @@ async fn dispatch(
             HotkeyAction::ToggleRecording if code == ReplyCode::Ok => {
                 // A stopped recording is announced, with its sound, by the loop's tick, which
                 // sees it finish; this only confirms a start.
-                (!was_recording).then(|| ("Recording started.".into(), false))
+                (!was_recording).then(|| ("Recording started".into(), false))
             }
             HotkeyAction::ToggleRecording => Some((
                 service

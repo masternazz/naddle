@@ -60,6 +60,11 @@ a shell belongs to the app too and was gone after the app updated itself.
 `H:\vscode\_archive\naddle-video` (not a git repo; read the end of `STATUS.md`). The voice was made on the free
 ElevenLabs plan, so the video stays non-commercial and its title must keep "elevenlabs.io" wherever it is posted.
 
+**On-screen overlay (2026-12-04, branch `feat/overlay`, off by default).** `OVERLAY.md` says what it does, how it is
+built and what it cannot do. Its drawing, its keys, its sliders and its settings have tests, some of them with the real
+windows on a desktop that is never shown. Nobody has seen it over a game yet: the focus, the mouse, two displays with
+different scaling and the recording behind the open panel still need the VM or the owner.
+
 ## Next steps
 
 1. With the owner, optional: one Discord call while recording, and one evening of normal play. Everything else in
@@ -79,6 +84,8 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
   `quality.rs` (presets and size estimates).
 - `naddle-windows`: `recorder.rs` (the loop), `video.rs` and `tonemap.rs` (GPU conversion), `hdr.rs`,
   `process_audio.rs`, `session.rs`, `trim.rs`, `mp4.rs`.
+- Overlay: `overlay.rs` (its windows, on the tray thread), `overlay_paint.rs` (how they look) and `foreground.rs` (the
+  game counts as in front while the panel is open). The Host decides when there is one: `HostLifecycle::overlay`.
 - `run_history.rs` (Host) writes `recorder.log` beside the settings: each start, and why it ended. An end the user
   did not ask for also shows a Windows message.
 - Replay chunks are delete-on-close files in `%LOCALAPPDATA%\Naddle\v3\replay`.

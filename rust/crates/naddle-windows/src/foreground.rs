@@ -2,6 +2,8 @@
 
 use naddle_core::GameWindow;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
@@ -20,9 +22,59 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PWSTR;
 
+/// While the focus goes from one window to the other, Windows may say that none is in front.
+const HANDOVER: Duration = Duration::from_secs(1);
+
+/// The overlay's panel and the game it was opened over. The game counts as in front while the
+/// panel is. No other window gets this exception, and no other game.
+struct Panel {
+    /// 0 while it is closed.
+    window: isize,
+    game: isize,
+    /// The focus is on its way to the panel, or back.
+    handover: Option<Instant>,
+}
+
+static PANEL: Mutex<Panel> = Mutex::new(Panel {
+    window: 0,
+    game: 0,
+    handover: None,
+});
+
+fn panel() -> MutexGuard<'static, Panel> {
+    PANEL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Called before the panel comes to the front.
+pub(crate) fn panel_opens(window: isize, game: isize) {
+    *panel() = Panel {
+        window,
+        game,
+        handover: Some(Instant::now() + HANDOVER),
+    };
+}
+
+/// Called before the game gets the focus back.
+pub(crate) fn panel_closes() {
+    let mut panel = panel();
+    panel.window = 0;
+    panel.handover = Some(Instant::now() + HANDOVER);
+}
+
+impl Panel {
+    /// Whether `front`, the window in front or 0, only stands in for `window`.
+    fn stands_in(&self, front: isize, window: isize, now: Instant) -> bool {
+        let passing = front == 0 && self.handover.is_some_and(|until| now < until);
+        window == self.game && (passing || (front != 0 && front == self.window))
+    }
+}
+
 pub(crate) fn is_foreground(window: isize) -> bool {
     // SAFETY: takes no arguments.
-    unsafe { GetForegroundWindow() }.0 as isize == window
+    let front = unsafe { GetForegroundWindow() }.0 as isize;
+    front == window || panel().stands_in(front, window, Instant::now())
 }
 
 /// `None` for no window, a hidden or tool window, our own process, or one whose program cannot
@@ -99,7 +151,7 @@ fn executable(process: u32) -> Option<PathBuf> {
 }
 
 /// A maximised window stops at the taskbar; a full-screen or borderless game does not.
-fn fills_monitor(window: HWND) -> bool {
+pub(crate) fn fills_monitor(window: HWND) -> bool {
     let mut area = RECT::default();
     let mut monitor = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
@@ -122,4 +174,39 @@ fn fills_monitor(window: HWND) -> bool {
         && area.top <= screen.top
         && area.right >= screen.right
         && area.bottom >= screen.bottom
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_panel_stands_in_for_its_game() {
+        const GAME: isize = 1;
+        const PANEL: isize = 2;
+        const OTHER: isize = 3;
+        let now = Instant::now();
+        let late = now + HANDOVER;
+        let open = Panel {
+            window: PANEL,
+            game: GAME,
+            handover: Some(late),
+        };
+        assert!(open.stands_in(PANEL, GAME, late));
+        assert!(!open.stands_in(OTHER, GAME, now));
+        assert!(!open.stands_in(PANEL, OTHER, now));
+        // Nothing in front: on the way to the panel, and not when the PC is being locked.
+        assert!(open.stands_in(0, GAME, now));
+        assert!(!open.stands_in(0, GAME, late));
+        assert!(!open.stands_in(0, OTHER, now));
+        let closed = Panel { window: 0, ..open };
+        assert!(!closed.stands_in(PANEL, GAME, now));
+        assert!(closed.stands_in(0, GAME, now) && !closed.stands_in(0, GAME, late));
+        let never = Panel {
+            game: 0,
+            handover: None,
+            ..closed
+        };
+        assert!(!never.stands_in(0, GAME, now) && !never.stands_in(OTHER, GAME, now));
+    }
 }

@@ -16,6 +16,7 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
+       naddle-doctor overlay <new file.png>
        naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--channels N] [--voice] [--disk] [--hevc] [--hdr] [--session] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
 
@@ -385,6 +386,7 @@ fn main() -> ExitCode {
         ["audio", "--list"] => audio_report(),
         ["audio", "--process", executable] => process_audio_report(executable),
         ["encoder"] => encoder_report(),
+        ["overlay", path] => naddle_windows::write_overlay_sheet(path.as_ref()),
         ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None, on),
         [
             "record",

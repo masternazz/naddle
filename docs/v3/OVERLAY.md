@@ -1,4 +1,4 @@
-# On-screen overlay (design, 2026-12-04)
+# On-screen overlay (2026-12-04)
 
 The owner wants something small on top of the game, plus a panel on a key like Steam's Shift+Tab, and above all
 it must not be in the way.
@@ -27,13 +27,37 @@ click elsewhere closes it, and the game gets the focus back.
   `scripts/check-anticheat.ps1` allows it there and nowhere else. It appears over borderless and windowed games,
   and not over exclusive full screen, where it simply is not seen.
 - The overlay shows only while a game is being kept, on the display the game is on.
-- It should not be in the clips. Window capture does not include it. If a capture mode records the whole display,
-  say so in Settings instead of hiding the window from capture: that flag is something cheats use.
+- It should not be in the clips. Window capture does not include it. While a whole display is recorded there is no
+  game to follow, so there is no overlay either, and Settings says so. The windows are never hidden from capture: that
+  flag is something cheats use.
 - No web view. The recorder draws it, and with the overlay off it costs nothing. Budget with it on: under 5 MB and no
   measurable processor time while the dot is still.
 - Flat, the colours of the app, no shadow, glow or gradient. Text in plain words. Respects the Windows settings for
   text size and for animations.
 
+## How it is built
+
+The windows live on the tray's thread and are brought up to date with the tray, twice a second. With the overlay off,
+or without a game, none of them exists.
+
+- **One window for the dot and the message.** It cannot be activated, and its shape is cut to the dot. Only a layered
+  window can let a click through to another program, so this one does something else: as soon as the mouse is over it,
+  it hides, and it comes back within half a second after the mouse has left. A press that comes without any
+  movement before it, as from a touch screen, can still land on the dot and is lost. The same goes for a game that holds
+  the mouse in a corner of the screen: the dot stays away while it is there.
+- **Messages.** A long one stays for up to 8 seconds. A message seen here is not shown as a Windows notification as well. If the overlay cannot be seen at
+  that moment, the notification comes as before. With an exclusive full screen game both are used.
+- **The panel** uses real Windows buttons and sliders, drawn in the app's colours, so that Tab, the arrows, Enter, Esc
+  and Narrator work as elsewhere. It opens only while the game is in front, and it closes when another window is.
+- **The game still counts as in front** while exactly this panel has the focus and the recorded window is the game it
+  was opened over, and for at most one second while the focus passes between the two and Windows names no window at
+  all. No other window gets this.
+- **Volumes** are written to the settings file as Studio's mixer writes them: read again, one number changed, saved.
+  Studio keeps them when it saves a settings page that was opened before.
+
 ## Limits to say out loud
 
 No anti-cheat has been tested with it. Some are strict about any window on top of a game, which is why it is off.
+
+Windows may put the picture together itself while another window is on top of a borderless game, which can cost a little
+delay. This has not been measured. A game that minimises itself when it loses the focus does so for the panel too.

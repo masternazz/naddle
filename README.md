@@ -121,10 +121,11 @@ It uses the encoder on your graphics card, whatever the brand, and falls back to
 
 ## Good to know
 
-**Anti-cheat.** Naddle injects nothing, installs no hooks, does not read other programs' memory and draws nothing over
-your game. It uses the normal Windows capture, audio and hotkey functions, and
-[a script](scripts/check-anticheat.ps1) checks the source for forbidden calls before each release. It has not been
-tested with any anti-cheat, so there is no promise.
+**Anti-cheat.** Naddle injects nothing, installs no hooks, does not read other programs' memory and draws nothing
+inside your game. It uses the normal Windows capture, audio and hotkey functions, and
+[a script](scripts/check-anticheat.ps1) checks the source for forbidden calls before each release. The small on-screen
+overlay is an ordinary window on top of the game, and it is off until you turn it on. None of this has been tested with
+any anti-cheat, so there is no promise.
 
 **Privacy.** No account, no cloud, no upload. When you switch away from the game, the picture goes black and only your
 microphone is kept, so your desktop stays out of the clip. You can change that. One small log on your PC holds the times
