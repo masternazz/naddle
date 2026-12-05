@@ -60,6 +60,13 @@ try {
   Studios | Stop-Process -Force; Start-Sleep 1
   Start-Process $exe; Run $exe; Start-Sleep 8; In-Front 'two starts at once'
 
+  # A recorder started over SSH runs in another session, without a tray icon on this desktop.
+  $session = (Get-Process -Id $PID).SessionId
+  Get-Process naddle-host -ErrorAction SilentlyContinue | Where-Object SessionId -ne $session | Stop-Process -Force
+  if (-not (Get-Process naddle-host -ErrorAction SilentlyContinue)) {
+    Start-Process "$env:LOCALAPPDATA\Programs\Naddle V3\naddle-host.exe"; Start-Sleep 5
+  }
+
   Cover
   $icon = Tray-Icon
   Check 'tray icon found' ([bool]$icon)
