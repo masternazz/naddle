@@ -43,7 +43,7 @@ function Tray-Icon {
     foreach ($bar in $desktop.FindAll('Children', $true_)) {
       if ($bar.Current.ClassName -notin 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland') { continue }
       $all = $bar.FindAll('Descendants', $true_)
-      $icon = $all | Where-Object { $_.Current.Name -like '*Naddle:*' } | Select-Object -First 1
+      $icon = $all | Where-Object { $_.Current.Name -like '*Naddle:*' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } | Select-Object -First 1
       if ($icon -and -not $icon.Current.BoundingRectangle.IsEmpty) { return $icon }
       $arrow = $all | Where-Object { $_.Current.Name -like '*hidden icons*' } | Select-Object -First 1
     }
@@ -75,7 +75,8 @@ try {
     Shot 'tray-icon'
     Click $icon; In-Front 'tray click'
     Studios | Stop-Process -Force; Start-Sleep 1
-    Click (Tray-Icon); Start-Sleep 6; In-Front 'tray click with Naddle closed'
+    $again = Tray-Icon; Write-Output "icon again: $($again.Current.Name) $($again.Current.BoundingRectangle)"
+    Click $again; Start-Sleep 1; Shot 'tray-closed'; Start-Sleep 5; In-Front 'tray click with Naddle closed'
     Click (Tray-Icon) -Right; Start-Sleep 2
     Shot 'tray-menu'
     Tap 0x1B
