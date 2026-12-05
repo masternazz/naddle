@@ -17,7 +17,7 @@ $config = "$env:LOCALAPPDATA\Naddle\v3\config.json"
 function Check($name, $ok) { Write-Output ("{0}: {1}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name) }
 function Overlays {
   $found = @(); $w = [IntPtr]::Zero
-  while (($w = [N.O]::FindWindowExW([IntPtr]::Zero, $w, 'NaddleOverlay', $null)) -ne [IntPtr]::Zero) {
+  while (($w = [N.O]::FindWindowExW([IntPtr]::Zero, $w, 'NaddleOverlay', [NullString]::Value)) -ne [IntPtr]::Zero) {
     if ([N.O]::IsWindowVisible($w)) { $r = New-Object N.O+RECT; [void][N.O]::GetWindowRect($w, [ref]$r); $found += "$($r.L),$($r.T) $($r.R - $r.L)x$($r.B - $r.T)" }
   }
   , $found
@@ -39,7 +39,7 @@ try {
   }
   $c = Get-Content $config -Raw | ConvertFrom-Json
   $c.clip_root = "$env:USERPROFILE\Videos\Naddle test"
-  $c | Add-Member -Force overlay ([pscustomobject]@{ enabled = $true; dot = $true; messages = $true; corner = 'TopRight'; panel_hotkey = 'Ctrl+Shift+F7' })
+  $c | Add-Member -Force overlay ([pscustomobject]@{ enabled = $true; dot = $true; messages = $true; corner = 'TopRight'; panel_hotkey = 'Ctrl+Shift+F11' })
   $c.profiles = @([pscustomobject]@{ name = 'Notepad'; matcher = [pscustomobject]@{ FileName = 'Notepad.exe' }; overrides = [pscustomobject]@{} })
   # Without a byte order mark, which PowerShell 5 adds with -Encoding UTF8.
   [IO.File]::WriteAllText($config, ($c | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
@@ -54,20 +54,21 @@ try {
   Shot 'overlay-dot'
   $before = (Get-Process -Id $host_.Id).PrivateMemorySize64
 
-  Chord 0x77; Start-Sleep 1   # Ctrl+Shift+F8
+  Chord 0x78; Start-Sleep 2   # Ctrl+Shift+F9, a save in the copied settings
   Write-Output "after save: $(Overlays)"
+  Check 'message shows after a save' ((Overlays) -match ' [1-9][0-9]{2}x')
   Shot 'overlay-saved'
   Check 'game keeps the focus after a save' ((Front) -eq 'Notepad')
   Start-Sleep 5
 
-  Chord 0x76; Start-Sleep 2   # Ctrl+Shift+F7
+  Chord 0x7A; Start-Sleep 2   # Ctrl+Shift+F11
   Write-Output "panel: front $(Front), overlay: $(Overlays)"
-  Check 'panel takes the focus' ((Front) -eq 'NaddleOverlay')
+  Check 'panel takes the focus' ((Front) -eq 'NaddlePanel')
   Shot 'overlay-panel'
   Start-Sleep 10
   Tap 0x1B; Start-Sleep 2
   Check 'Esc gives the game the focus back' ((Front) -eq 'Notepad')
-  Chord 0x76; Start-Sleep 2; Chord 0x76; Start-Sleep 2
+  Chord 0x7A; Start-Sleep 2; Chord 0x7A; Start-Sleep 2
   Check 'the key closes the panel too' ((Front) -eq 'Notepad')
 
   $notepad = Get-Process Notepad | Select-Object -First 1
