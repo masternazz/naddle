@@ -63,3 +63,8 @@ No anti-cheat has been tested with it. Some are strict about any window on top o
 
 Windows may put the picture together itself while another window is on top of a borderless game, which can cost a little
 delay. This has not been measured. A game that minimises itself when it loses the focus does so for the panel too.
+
+Some games keep the focus and Windows then refuses it to the panel (seen with Valorant). Naddle does not fight a game
+for the focus: the panel stays shut and the dot says "This game keeps the focus, so the panel cannot open. Your keys
+still work." The dot, messages and hotkeys work as usual there. `scripts/vm/panel-test.ps1` checks this with a stand-in
+game (`locked-game.ps1`) that locks the foreground.

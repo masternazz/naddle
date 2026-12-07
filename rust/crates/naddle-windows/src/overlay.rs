@@ -483,10 +483,26 @@ pub(crate) fn toggle_panel() {
     if in_front {
         focus_first(window);
     } else {
-        // It would be in the way and not hear its keys.
+        // It would be in the way and not hear its keys. Some games, often ones with a strict
+        // anti-cheat, keep the focus; Naddle does not fight them for it, it says so.
         close_panel();
-        refresh();
+        say(PANEL_REFUSED);
     }
+}
+
+const PANEL_REFUSED: &str =
+    "This game keeps the focus, so the panel cannot open. Your keys still work.";
+
+/// Shows a message of the overlay itself, as `update` shows the recorder's.
+fn say(text: &str) {
+    let Some(badge) = badge_window() else {
+        refresh();
+        return;
+    };
+    OVERLAY.with_borrow_mut(|overlay| overlay.message = Some(text.into()));
+    // SAFETY: the window belongs to this thread. A timer that already runs starts again.
+    unsafe { SetTimer(badge, MESSAGE_TIMER, reading_time(text), None) };
+    refresh();
 }
 
 fn focus_first(panel: HWND) {
