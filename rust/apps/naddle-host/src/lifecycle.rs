@@ -345,10 +345,6 @@ impl HostLifecycle {
         self.config.save_sound
     }
 
-    pub fn update_settings(&self) -> naddle_core::UpdateSettings {
-        self.config.updates
-    }
-
     /// The hotkeys as saved. The app registers them and reports back with `set_unavailable_hotkeys`.
     pub fn hotkeys(&self) -> Vec<HotkeyBinding> {
         self.config.hotkeys.clone()

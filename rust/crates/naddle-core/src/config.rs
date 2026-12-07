@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(config.storage_limit_gb, None);
         assert_eq!(config.overlay, OverlaySettings::default());
         assert!(!config.overlay.enabled);
-        assert!(config.updates.check && config.updates.test_versions);
+        assert!(config.updates.test_versions);
         assert!(config.validate().is_ok());
         for (gb, ok) in [(4, false), (5, true), (100_000, true), (100_001, false)] {
             config.storage_limit_gb = Some(gb);

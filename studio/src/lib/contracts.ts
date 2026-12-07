@@ -134,10 +134,8 @@ export interface OverlaySettings {
   panel_hotkey: string | null;
 }
 
-/** Both on by default. */
 export interface UpdateSettings {
-  check: boolean;
-  /** Offer alpha and beta versions too. */
+  /** Offer alpha and beta versions too. On by default. */
   test_versions: boolean;
 }
 

@@ -2,14 +2,11 @@
 //! The network itself is in `naddle-windows`.
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 /// Where the releases are listed.
 pub const RELEASES_URL: &str = "https://api.github.com/repos/masternazz/naddle/releases";
 /// The checksum file attached to each release.
 pub const SUMS_FILE: &str = "SHA256SUMS.txt";
-/// Seconds between two checks of the recorder.
-pub const CHECK_EVERY_SECONDS: u64 = 24 * 60 * 60;
 
 /// A version by the rules of semantic versioning: `1.2.3`, `1.2.3-alpha.1`. A leading `v` and
 /// build metadata (`+...`) are ignored.
@@ -160,22 +157,6 @@ pub fn newest_release<'a>(
         .map(|(_, release)| release)
 }
 
-/// The newest of `versions` (already announced) that is above `running` and allowed. Lets the
-/// recorder show a known update without asking GitHub again.
-pub fn newest_known<'a>(
-    versions: &'a [String],
-    running: &str,
-    test_versions: bool,
-) -> Option<&'a str> {
-    let running = Version::parse(running)?;
-    versions
-        .iter()
-        .filter_map(|text| Some((Version::parse(text)?, text.as_str())))
-        .filter(|(version, _)| (test_versions || !version.is_test()) && *version > running)
-        .max_by(|a, b| a.0.cmp(&b.0))
-        .map(|(_, text)| text)
-}
-
 /// The SHA-256 (lowercase hex) that a `sha256sum`-style file gives for `file`:
 /// `<64 hex digits>  <name>` or `<64 hex digits> *<name>`.
 pub fn expected_sha256(sums: &str, file: &str) -> Option<String> {
@@ -235,53 +216,9 @@ pub fn web_address(url: &str, test_server: bool) -> Option<WebAddress> {
     })
 }
 
-/// What the recorder remembers between checks, in a small file beside the settings.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateState {
-    /// Seconds since 1970 of the last check that got an answer.
-    #[serde(default)]
-    pub last_check: Option<u64>,
-    /// Versions the tray has already announced, each once.
-    #[serde(default)]
-    pub announced: Vec<String>,
-}
-
-impl UpdateState {
-    /// The file's state; empty if it is missing or unreadable, which only means an earlier check.
-    pub fn load(path: &Path) -> Self {
-        std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let text = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, text)
-    }
-
-    /// A day after the last answer, or at once if there was none. A clock set back counts as due.
-    pub fn check_due(&self, now: u64) -> bool {
-        self.last_check
-            .is_none_or(|last| now < last || now - last >= CHECK_EVERY_SECONDS)
-    }
-
-    /// Notes `version` as announced. True the first time only.
-    pub fn announce(&mut self, version: &str) -> bool {
-        if self.announced.iter().any(|known| known == version) {
-            return false;
-        }
-        self.announced.push(version.into());
-        true
-    }
-}
-
-/// Settings of the update check, in `config.json`.
+/// Settings of the updater, in `config.json`. An older file's `"check"` switch is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateSettings {
-    /// Ask GitHub once a day whether there is a newer Naddle.
-    #[serde(default = "yes")]
-    pub check: bool,
     /// Offer alpha and beta versions too. On by default: every release so far is one.
     #[serde(default = "yes")]
     pub test_versions: bool,
@@ -294,7 +231,6 @@ fn yes() -> bool {
 impl Default for UpdateSettings {
     fn default() -> Self {
         Self {
-            check: true,
             test_versions: true,
         }
     }
@@ -383,14 +319,6 @@ mod tests {
     }
 
     #[test]
-    fn known_updates_follow_the_same_rules() {
-        let known = ["0.5.0-alpha.1".to_string(), "0.4.2".into(), "junk".into()];
-        assert_eq!(newest_known(&known, "0.4.0", true), Some("0.5.0-alpha.1"));
-        assert_eq!(newest_known(&known, "0.4.0", false), Some("0.4.2"));
-        assert_eq!(newest_known(&known, "0.5.0", true), None);
-    }
-
-    #[test]
     fn github_json_is_read_and_unknown_fields_are_ignored() {
         let json = r#"[{"url":"x","tag_name":"v0.5.0-alpha.1","name":"Naddle 0.5.0","draft":false,
             "prerelease":true,"body":"<b>New</b>\r\n- tray","author":{"login":"a"},
@@ -464,28 +392,11 @@ mod tests {
     }
 
     #[test]
-    fn the_recorder_checks_once_a_day_and_announces_once() {
-        let mut state = UpdateState::default();
-        assert!(state.check_due(1_000));
-        state.last_check = Some(1_000);
-        assert!(!state.check_due(1_000 + CHECK_EVERY_SECONDS - 1));
-        assert!(state.check_due(1_000 + CHECK_EVERY_SECONDS));
-        assert!(state.check_due(999));
-        assert!(state.announce("0.5.0"));
-        assert!(!state.announce("0.5.0"));
-        assert!(state.announce("0.5.1"));
-        let path = std::env::temp_dir().join(format!("naddle-update-{}.json", std::process::id()));
-        state.save(&path).unwrap();
-        assert_eq!(UpdateState::load(&path), state);
-        std::fs::write(&path, "not json").unwrap();
-        assert_eq!(UpdateState::load(&path), UpdateState::default());
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(
-            serde_json::from_str::<UpdateState>("{}").unwrap(),
-            UpdateState::default()
-        );
+    fn test_versions_are_on_by_default_and_an_old_switch_still_loads() {
         let settings: UpdateSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(settings, UpdateSettings::default());
-        assert!(settings.check && settings.test_versions);
+        assert!(settings.test_versions);
+        let old: UpdateSettings =
+            serde_json::from_str(r#"{"check":false,"test_versions":false}"#).unwrap();
+        assert!(!old.test_versions);
     }
 }

@@ -3,6 +3,7 @@ import { api } from "../../lib/host";
 import { START_LIMIT_GB, changeAutostart, micChoice, overLimit, probablyCleaned } from "../../lib/advanced";
 import type { AudioDevice, Config, Settings, VoiceSettings } from "../../lib/contracts";
 import { size } from "../../lib/format";
+import { Updates } from "./Updates";
 
 /** Keeps what is typed as it is until the field is left, so a minus sign can come before its number. */
 export function DelayInput({ value, onChange }: { value: number; onChange: (ms: number) => void }) {
@@ -178,23 +179,8 @@ export function AdvancedTab({ draft, setDraft, devices }: {
         {warning && <p className="taken" role="alert">{warning}</p>}
       </fieldset>
 
-      <fieldset>
-        <legend>Updates</legend>
-        <label className="check">
-          <input type="checkbox" checked={draft.updates.check}
-            onChange={(e) => setDraft({ ...draft, updates: { ...draft.updates, check: e.target.checked } })} />
-          Check for updates
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={draft.updates.test_versions} disabled={!draft.updates.check}
-            onChange={(e) => setDraft({ ...draft, updates: { ...draft.updates, test_versions: e.target.checked } })} />
-          Include test versions (alpha, beta)
-        </label>
-        <p className="note">
-          Once a day Naddle asks GitHub for its list of releases. The request says only which version of Naddle you
-          have, and GitHub sees your IP address, as with any website. Nothing is installed until you click Update now.
-        </p>
-      </fieldset>
+      <Updates testVersions={draft.updates.test_versions}
+        onTestVersions={(test_versions) => setDraft({ ...draft, updates: { ...draft.updates, test_versions } })} />
 
       <fieldset>
         <legend>Windows</legend>

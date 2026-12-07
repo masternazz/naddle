@@ -49,7 +49,7 @@ VersionInfoCopyright=masternazz
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-WelcomeLabel2=Naddle keeps the last minutes of your game and saves them when you press a hotkey. Nothing leaves your PC.%n%nIt installs for your account only.
+WelcomeLabel2=Naddle keeps the last minutes of your game and saves them when you press a hotkey. Your clips stay on your PC.%n%nIt installs for your account only.
 WizardSelectTasks=Ready to install
 SelectTasksDesc=Naddle V3 is ready to be installed.
 SelectTasksLabel2=Choose what you want, then click Install.

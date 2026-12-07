@@ -72,12 +72,12 @@ run when started from a packaged (Store) app, whose registry writes stay private
 
 ## Updates
 
-Studio looks at `https://api.github.com/repos/masternazz/naddle/releases` when it opens and once a day while it is open;
-the recorder once a day, first 5 minutes after it starts and never while a clip is written, and it pops up
-"Naddle <version> is available. Open Naddle to update." once per version, plus a line in its tray menu. The request is a
-plain GET with `User-Agent: Naddle/<version>`. Settings, Advanced: "Check for updates" and "Include test versions
-(alpha, beta)", both on by default (`updates` in `config.json`). The recorder keeps its last check and the versions it
-announced in `update.json` beside the settings. A failed check only writes a line to `recorder.log`.
+Naddle touches the network only when the user presses a button under Settings, Advanced, Updates: "Check for updates"
+reads `https://api.github.com/repos/masternazz/naddle/releases` (a plain GET with `User-Agent: Naddle/<version>`), and
+"Update now" downloads the setup. There is no automatic check, no tray message and nothing kept between checks. The
+box shows the running version and the switch "Include test versions (alpha, beta)", on by default
+(`updates.test_versions` in `config.json`; an older file's `updates.check` is ignored). After a check it says "You have
+the newest version", or shows the new version, its notes as plain text and Update now; errors are shown in plain words.
 
 - Version choice (`naddle-core` `update.rs`): drafts are skipped; the tag without its `v` is compared by semver rules, so
   `0.5.0-alpha.1` < `0.5.0-alpha.2` < `0.5.0` < `0.5.1-alpha.1`; a pre-release tag, or a release marked pre-release on
@@ -93,8 +93,8 @@ announced in `update.json` beside the settings. A failed check only writes a lin
 - Testing: `NADDLE_UPDATE_URL` replaces the list's address, and only while it is set `http://localhost` and
   `http://127.0.0.1` are allowed besides https. `cargo test` covers the version choice, the checksum file and a download
   from a local server; `cargo test -p naddle-windows -- --ignored real_github` asks the real GitHub.
-  `scripts/vm/update-test.ps1` checks the whole flow in the VM against a fake GitHub on localhost (its header says how
-  to run it).
+  `scripts/vm/update-test.ps1` presses the Settings buttons in the VM against a fake GitHub on localhost (its header
+  says how to run it).
 - Security: the setup is not signed, and the checksum comes from the same release. It catches a broken or cut-off
   download, not a compromised GitHub account, which could replace both files. Code signing (and checking the signature
   before starting the setup) is the real fix.

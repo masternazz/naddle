@@ -40,8 +40,10 @@ export interface Api {
   getAutostart(): Promise<boolean>;
   setAutostart(on: boolean): Promise<void>;
   mediaUrl(path: string): string;
-  /** null when there is none, or "Check for updates" is off. */
-  checkUpdate(): Promise<UpdateInfo | null>;
+  /** This Naddle's version. Local; no network. */
+  version(): Promise<string>;
+  /** Asks GitHub; null when this is the newest. Only the Check for updates button calls it. */
+  checkUpdate(testVersions: boolean): Promise<UpdateInfo | null>;
   /** Downloads and checks the setup, starts it and closes Naddle. Progress runs from 0 to 1. */
   installUpdate(version: string, onProgress: (done: number) => void): Promise<void>;
 }
@@ -83,7 +85,8 @@ const tauriApi: Api = {
   getAutostart: () => invoke("get_autostart"),
   setAutostart: (on) => invoke("set_autostart", { on }),
   mediaUrl: (path) => convertFileSrc(path),
-  checkUpdate: () => invoke("check_update"),
+  version: () => invoke("app_version"),
+  checkUpdate: (testVersions) => invoke("check_update", { testVersions }),
   installUpdate: (version, onProgress) => {
     const channel = new Channel<number>();
     channel.onmessage = onProgress;

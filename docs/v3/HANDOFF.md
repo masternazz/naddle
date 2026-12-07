@@ -34,7 +34,7 @@ All under `H:\vscode\_archive\`. `main` and `feat/naddle-v3` are pushed and the 
 | `naddle-v2-recorder-core` | V2, C++, PR 28 open | `6c2e1f0` |
 | `naddle` | base checkout | has an uncommitted `apps/recorder-host/main.cpp`; leave it alone |
 
-GitHub `masternazz/naddle` is private. Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 and
+GitHub `masternazz/naddle` is public (since 2026-12-04). Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 and
 v0.4.0-alpha.1 (V3).
 
 **Installed on the owner's PC on 2026-12-03** (updated to 0.4.0 the same evening with their yes, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
@@ -65,10 +65,10 @@ built and what it cannot do. Its drawing, its keys, its sliders and its settings
 windows on a desktop that is never shown. Nobody has seen it over a game yet: the focus, the mouse, two displays with
 different scaling and the recording behind the open panel still need the VM or the owner.
 
-**Updater (2026-12-07, branch `feat/updater`).** Studio and the recorder look for a newer release on GitHub once a day
-(test versions included by default; both switches under Settings, Advanced); Studio's Update now downloads the setup,
-checks it against the release's `SHA256SUMS.txt` and runs it silently, and Naddle opens again. How it works, the release
-steps and its limits: `DEVELOPMENT.md`, Updates. Unit tests and a download from a local test server pass; the whole flow
+**Updater (2026-12-07, branch `feat/updater`).** Only under Settings, Advanced, Updates, and only on a button press: Check
+for updates asks GitHub (test versions included by default), and Update now downloads the setup, checks it against the
+release's `SHA256SUMS.txt` and runs it silently, and Naddle opens again. No automatic checks or prompts, by the owner's
+choice. How it works, the release steps and its limits: `DEVELOPMENT.md`, Updates. Unit tests and a download from a local test server pass; the whole flow
 (`scripts/vm/update-test.ps1`) has not been run in the VM yet, and nothing was installed or started on the owner's PC.
 The first release that can update itself is the first one with this code: 0.4.0 has no updater.
 

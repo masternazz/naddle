@@ -1,7 +1,7 @@
-# Runs in the test VM's desktop session: the updater against a fake GitHub on localhost. An update is
-# offered; a wrong checksum is refused; Update now installs it and Naddle opens again on the new
-# version; nothing is offered when Naddle is up to date. -Recorder also waits for the recorder's
-# first look (5 minutes) and its tray message. Writes C:\naddle\update.log and shot-update-*.png.
+# Runs in the test VM's desktop session: the buttons under Settings, Advanced, Updates against a fake
+# GitHub on localhost. Nothing is asked before Check for updates; an update is offered; a wrong
+# checksum is refused; Update now installs it and Naddle opens again on the new version; "You have the
+# newest version" when up to date. Writes C:\naddle\update.log and shot-update-*.png.
 # Never run on a real PC: it installs, clicks and closes Naddle.
 #
 # Needs in C:\naddle (with studio-common.ps1 and this script):
@@ -14,7 +14,6 @@
 #     -ExecutionPolicy Bypass -File C:\naddle\update-test.ps1"   then   schtasks /run /tn naddle-update
 # If the fake server cannot start ("Access is denied"), allow it once as an administrator:
 #   netsh http add urlacl url=http://localhost:8765/ user=naddle
-param([switch]$Recorder)
 $ErrorActionPreference = 'Continue'
 Start-Transcript C:\naddle\update.log -Force | Out-Null
 . C:\naddle\studio-common.ps1
@@ -53,6 +52,19 @@ function Open-Updater {
   $script:win = [Windows.Automation.AutomationElement]::FromHandle($studio.MainWindowHandle)
   $studio
 }
+# Settings, then its Advanced tab (a tab is not a button to Find).
+function Open-Updates {
+  Press 'Settings'
+  $tab = $null
+  for ($n = 0; $n -lt 20 -and -not $tab; $n++) {
+    $tab = $script:win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -eq 'Advanced' } | Select-Object -First 1
+    Start-Sleep -Milliseconds 500
+  }
+  $p = $null
+  if ($tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() } else { $tab.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  Start-Sleep 1
+}
+function Asked { @(Get-Content "$site\requests.log" -ErrorAction SilentlyContinue).Count }
 function Shows($like) {
   for ($n = 0; $n -lt 30; $n++) {
     if (Names | Where-Object { $_ -like $like }) { return $true }
@@ -101,11 +113,15 @@ try {
   Start-Sleep 3
   Check 'fake GitHub runs' ($server.State -eq 'Running')
 
-  # 1. Offered, with the notes as plain text.
+  # 1. Nothing is asked until the button is pressed; then it is offered, with the notes as plain text.
   Publish 'v0.5.1-alpha.1' $good
   $studio = Open-Updater
+  Open-Updates
+  Start-Sleep 5
+  Check 'no request before the button' ((Asked) -eq 0)
+  Check 'current version shown' (Shows 'Naddle 0.5.*')
+  Press 'Check for updates'
   Check 'update offered' (Shows 'Naddle 0.5.1-alpha.1 is available.')
-  try { Press 'What is new' } catch { Write-Output "the notes could not be opened: $_" }
   Check 'notes shown as text' (Shows '*<b>not bold</b>*')
   Shot 'update-offered'
   Check 'asked with the User-Agent' ((Get-Content "$site\requests.log") -match '^releases Naddle/')
@@ -126,40 +142,24 @@ try {
   Check 'old Studio closed' ($studio.HasExited)
   Check 'new version installed' ((Installed) -eq '0.5.1')
   $reopened = @(Studios | Where-Object { $_.StartTime -gt $clicked })
+  $asked = Asked
   Check 'Naddle opened again from the install folder' ($reopened.Count -eq 1 -and $reopened[0].Path -eq "$target\naddle-studio.exe")
   Check 'recorder runs' ([bool](Get-Process naddle-host -ErrorAction SilentlyContinue))
   Start-Sleep 5
   Shot 'update-reopened'
+  Check 'reopened Naddle asked nothing by itself' ((Asked) -eq $asked)
   $setups = @(Get-ChildItem $env:TEMP -Directory -Filter 'naddle-update-*')
   Write-Output "download folders in TEMP: $($setups.Count)"
 
-  # 4. Up to date: the only release is older than the running Naddle, so nothing is offered.
+  # 4. Up to date: the only release is older than the running Naddle.
   Studios | Stop-Process -Force
   Publish 'v0.0.1-alpha.1' $good
-  $asked = @(Get-Content "$site\requests.log").Count
   $studio = Open-Updater
-  Start-Sleep 8
-  Check 'asked again' (@(Get-Content "$site\requests.log").Count -gt $asked)
+  Open-Updates
+  Press 'Check for updates'
+  Check 'newest version said' (Shows 'You have the newest version.')
   Check 'nothing offered when up to date' (-not (Shows '*is available*'))
   Shot 'update-none'
-
-  # 5. The recorder: its first look comes after 5 minutes, then the tray says so once.
-  if ($Recorder) {
-    Studios | Stop-Process -Force
-    Get-Process naddle-host -ErrorAction SilentlyContinue | Stop-Process -Force
-    Remove-Item "$env:LOCALAPPDATA\Naddle\v3\update.json" -ErrorAction SilentlyContinue
-    Publish 'v9.0.0-alpha.1' $good
-    $info = New-Object Diagnostics.ProcessStartInfo "$target\naddle-host.exe"
-    $info.UseShellExecute = $false
-    $info.EnvironmentVariables['NADDLE_UPDATE_URL'] = $url
-    $null = [Diagnostics.Process]::Start($info)
-    for ($n = 0; $n -lt 400 -and -not (Test-Path "$env:LOCALAPPDATA\Naddle\v3\update.json"); $n++) { Start-Sleep 1 }
-    Start-Sleep 1
-    Shot 'update-tray'
-    $state = Get-Content "$env:LOCALAPPDATA\Naddle\v3\update.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
-    Write-Output "recorder looked after $n s: $($state | ConvertTo-Json -Compress)"
-    Check 'recorder announced the update once' (@($state.announced) -contains '9.0.0-alpha.1' -and $state.last_check)
-  }
 } catch {
   Write-Output "FAIL: $_"
 } finally {

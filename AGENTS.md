@@ -70,8 +70,8 @@ path that the tool cleans up.
 
 - GPU-vendor independent: NVENC, AMF, Quick Sync, and a CPU fallback. Detect capability and
   fall back safely — never assume an encoder is present.
-- Fully local: no account, and it works fully offline. The only network use is the optional update check (once a day,
-  GitHub's release list; off under Settings, Advanced) and the download when the user clicks Update now.
+- Fully local: no account, and it works fully offline. The network is used only when the user presses Check for updates
+  or Update now under Settings, Advanced. Never add automatic checks or prompts.
 - Audio tracks stay isolated (game / mic / voice chat / music / system).
 - Recording continues while a saved clip finalizes in the background.
 

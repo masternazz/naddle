@@ -51,6 +51,7 @@ fn main() {
             commands::measure_noise,
             commands::get_autostart,
             commands::set_autostart,
+            commands::app_version,
             commands::check_update,
             commands::install_update,
         ])

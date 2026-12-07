@@ -447,15 +447,16 @@ pub struct UpdateInfo {
     notes: String,
 }
 
-/// A newer Naddle on GitHub, when "Check for updates" is on.
 #[tauri::command]
-pub async fn check_update() -> Outcome<Option<UpdateInfo>> {
-    let settings = load_config()?.updates;
-    if !settings.check {
-        return Ok(None);
-    }
+pub fn app_version() -> &'static str {
+    VERSION
+}
+
+/// Asks GitHub for a newer Naddle. Only the Check for updates button calls this.
+#[tauri::command]
+pub async fn check_update(test_versions: bool) -> Outcome<Option<UpdateInfo>> {
     tauri::async_runtime::spawn_blocking(move || {
-        let found = naddle_windows::update::find_update(VERSION, settings.test_versions);
+        let found = naddle_windows::update::find_update(VERSION, test_versions);
         Ok(found.map_err(text)?.map(|release| UpdateInfo {
             version: release.version_text().into(),
             notes: release.notes().into(),
