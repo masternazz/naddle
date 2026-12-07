@@ -427,7 +427,7 @@ impl Audio {
         let stages = kept
             .iter()
             .zip(&streams)
-            .map(|(&n, &stream)| Stage::new(stream, request.tracks[n].clean_voice))
+            .map(|(&n, &stream)| Stage::new(stream, &request.tracks[n]))
             .collect();
         let output = if kept.is_empty() {
             None

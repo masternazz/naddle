@@ -1,5 +1,5 @@
 // Live preview of an edit: the video is muted and every sound track plays from its own audio element
-// through a Web Audio gain. The video is the clock. A track that is a little off plays slightly faster or
+// through a Web Audio gain and a gain per side for the balance. The video is the clock. A track that is a little off plays slightly faster or
 // slower until it fits: a jump would be heard, and on a slow PC each jump costs the time it wins, so jumping
 // alone never catches up. Removed parts are skipped on every animation frame while playing.
 import { nextKept, type Part } from "./timeline";
@@ -10,6 +10,8 @@ export interface PreviewTrack {
   url: string | null;
   /** 0 to 2. */
   level: number;
+  /** -100 (left only) to 100 (right only). */
+  balance: number;
   /** False when muted or not in the mix: no element is kept for it. */
   audible: boolean;
 }
@@ -37,11 +39,18 @@ interface Voice {
   jumped: number;
   url: string;
   gain: GainNode | null;
+  sides: [GainNode, GainNode] | null;
+}
+
+/** The gain of the left and the right side, as the export applies it. */
+export function sideGains(balance: number): [number, number] {
+  const b = Math.max(-100, Math.min(100, balance)) / 100;
+  return [1 - Math.max(0, b), 1 + Math.min(0, b)];
 }
 
 export class Preview {
   private voices = new Map<number, Voice>();
-  private levels = new Map<number, number>();
+  private levels = new Map<number, { level: number; balance: number }>();
   private ctx: AudioContext | null = null;
   private frame = 0;
   private playing = false;
@@ -69,14 +78,14 @@ export class Preview {
     for (const id of [...this.voices.keys()]) if (!wanted.has(id)) this.drop(id);
     for (const t of tracks) {
       if (!wanted.has(t.id)) continue;
-      this.levels.set(t.id, t.level);
+      this.levels.set(t.id, { level: t.level, balance: t.balance });
       let voice = this.voices.get(t.id);
       if (!voice) {
         const el = new Audio();
         el.crossOrigin = "anonymous"; // before src, or Web Audio would play silence
         el.preload = "auto";
         el.preservesPitch = false; // a few percent for a moment is not heard; time stretching is
-        voice = { el, jumped: 0, url: "", gain: null };
+        voice = { el, jumped: 0, url: "", gain: null, sides: null };
         this.voices.set(t.id, voice);
       }
       if (voice.url !== t.url) {
@@ -185,14 +194,23 @@ export class Preview {
     if (!this.ctx || voice.gain) return;
     const source = this.ctx.createMediaElementSource(voice.el);
     voice.gain = this.ctx.createGain();
-    source.connect(voice.gain).connect(this.ctx.destination);
+    const split = this.ctx.createChannelSplitter(2);
+    const merge = this.ctx.createChannelMerger(2);
+    voice.sides = [this.ctx.createGain(), this.ctx.createGain()];
+    source.connect(voice.gain).connect(split);
+    voice.sides.forEach((side, n) => {
+      split.connect(side, n);
+      side.connect(merge, 0, n);
+    });
+    merge.connect(this.ctx.destination);
     voice.el.volume = 1;
   }
 
   private level(id: number, voice: Voice) {
-    const level = this.levels.get(id) ?? 1;
+    const { level, balance } = this.levels.get(id) ?? { level: 1, balance: 0 };
     if (voice.gain) voice.gain.gain.value = level;
-    else voice.el.volume = Math.min(1, level); // no Web Audio: cannot go louder than the file
+    else voice.el.volume = Math.min(1, level); // no Web Audio: cannot go louder than the file, or balance
+    sideGains(balance).forEach((gain, n) => voice.sides && (voice.sides[n].gain.value = gain));
   }
 
   private drop(id: number) {
@@ -200,6 +218,7 @@ export class Preview {
     if (!voice) return;
     voice.el.pause();
     voice.gain?.disconnect();
+    voice.sides?.forEach((side) => side.disconnect());
     voice.el.removeAttribute("src");
     voice.el.load();
     this.voices.delete(id);

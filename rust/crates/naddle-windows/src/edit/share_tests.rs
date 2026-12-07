@@ -3,7 +3,7 @@
 use super::share::{Frames, Mode, bottom_up, read_rows, run_in};
 use super::tests::{
     FLASHES, SECONDS, amplitude, click_centre, clicks, decode, edit, folder, fragmented, request,
-    sound_streams, three_channels, tone,
+    run, sound_streams, three_channels, tone,
 };
 use super::{clip_details, export_edit};
 use crate::media_foundation::MediaFoundation;
@@ -204,6 +204,57 @@ fn the_shared_sound_is_one_mix_with_volume_in_mix_and_mute_applied() {
     export_edit(&clip, &target, &asked, &|_| {}, &AtomicBool::new(false)).unwrap();
     assert_eq!(sound_streams(&target), 0);
     assert!(!whites(&target).is_empty() || !pictures(&target).is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The left and the right side as two sounds, each readable by `amplitude`.
+fn sides(pcm: &[i16]) -> [Vec<i16>; 2] {
+    [0, 1].map(|n| pcm.chunks_exact(2).flat_map(|p| [p[n], p[n]]).collect())
+}
+
+#[test]
+fn mono_and_balance_of_a_channel_reach_its_own_track_and_the_mix() {
+    let folder = folder("share-mono");
+    // A recording with a mix: the game at 440 Hz on both sides, a microphone at 880 Hz on the
+    // left only.
+    let clip = folder.join("clip.mp4");
+    let mic: Vec<i16> = tone(880.0, 8_000.0)
+        .chunks_exact(2)
+        .flat_map(|p| [p[0], 0])
+        .collect();
+    if !write_clip(&clip, SECONDS, &[], &[tone(440.0, 8_000.0), mic]) {
+        return;
+    }
+    assert_eq!(sound_streams(&clip), 3, "the mix and two channels");
+    let mut game = edit(100, true);
+    game.balance = 100; // right only
+    let mut mic = edit(100, true);
+    mic.mono = true;
+    let level = |pcm: &[i16], hertz| amplitude(pcm, hertz, 1.5, 2.5);
+    let check_mix = |mix: &[i16], what: &str| {
+        let [left, right] = sides(mix);
+        for side in [&left, &right] {
+            let voice = level(side, 880.0);
+            assert!((voice / 8_000.0 - 1.0).abs() < 0.15, "{what}: mic {voice}");
+        }
+        assert!(level(&left, 440.0) < 300.0, "{what}: game on the left");
+        assert!(level(&right, 440.0) > 6_500.0, "{what}: game on the right");
+    };
+
+    let copy = folder.join("copy.mp4");
+    run(&clip, &copy, &request(&[(0.0, 6.0)], vec![game, mic]));
+    assert_eq!(sound_streams(&copy), 3);
+    check_mix(&decode(&copy, 0), "copy mix");
+    // The microphone's own track is in the middle at its level too.
+    for side in sides(&decode(&copy, 2)) {
+        assert!((level(&side, 880.0) / 8_000.0 - 1.0).abs() < 0.15);
+    }
+
+    let shared = folder.join("shared.mp4");
+    let mut asked = request(&[(0.0, 5.0)], vec![game, mic]);
+    asked.output = share(232, Shape::Original, None);
+    export_edit(&clip, &shared, &asked, &|_| {}, &AtomicBool::new(false)).unwrap();
+    check_mix(&decode(&shared, 0), "shared");
     let _ = std::fs::remove_dir_all(&folder);
 }
 

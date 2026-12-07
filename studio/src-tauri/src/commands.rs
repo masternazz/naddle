@@ -424,6 +424,35 @@ pub async fn measure_noise(device: Option<String>, voice: VoiceSettings) -> Resu
     .map_err(text)?
 }
 
+fn own_save_sound() -> Outcome<PathBuf> {
+    Ok(data_dir()
+        .map_err(text)?
+        .join(naddle_windows::OWN_SAVE_SOUND))
+}
+
+/// Plays the sound of a saved clip, the person's own or the built-in one, so it can be tried. It
+/// returns at once.
+#[tauri::command]
+pub fn play_save_sound(volume_percent: u8, own: bool) -> Outcome<()> {
+    let file = if own { Some(own_save_sound()?) } else { None };
+    naddle_windows::play_save_sound(volume_percent.min(100), file.as_deref());
+    Ok(())
+}
+
+/// Checks a WAV file the person chose and keeps a copy beside the settings, so moving or deleting
+/// the original changes nothing. The page reads the file; its path never comes here.
+#[tauri::command]
+pub fn choose_save_sound(bytes: Vec<u8>) -> Outcome<()> {
+    let kept = naddle_windows::own_save_sound(&bytes)?;
+    let path = own_save_sound()?;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(text)?;
+    }
+    let partial = path.with_extension("wav.partial");
+    std::fs::write(&partial, kept).map_err(text)?;
+    std::fs::rename(&partial, &path).map_err(text)
+}
+
 #[tauri::command]
 pub fn get_autostart() -> Result<bool, String> {
     Ok(naddle_windows::starts_with_windows())

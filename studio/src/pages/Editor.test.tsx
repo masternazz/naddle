@@ -46,9 +46,9 @@ describe("editor", () => {
     expect(send.mock.calls[0][1]).toEqual({
       keep: [{ start: 0, end: 94.3 }],
       tracks: [
-        { volume_percent: 150, in_mix: true, muted: false, clean_voice: false },
-        { volume_percent: 120, in_mix: true, muted: true, clean_voice: false },
-        { volume_percent: 100, in_mix: true, muted: false, clean_voice: true },
+        { volume_percent: 150, in_mix: true, muted: false, clean_voice: false, mono: false, balance: 0 },
+        { volume_percent: 120, in_mix: true, muted: true, clean_voice: false, mono: false, balance: 0 },
+        { volume_percent: 100, in_mix: true, muted: false, clean_voice: true, mono: false, balance: 0 },
       ],
       output: "Copy",
     });
@@ -58,6 +58,31 @@ describe("editor", () => {
     await waitFor(() => expect(copy).toHaveBeenCalledWith("C:\\v\\clip-0 edit.mp4"));
     fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     expect(screen.queryByRole("button", { name: "Show clip" })).toBeNull();
+  });
+
+  it("sends mono and balance for each track, and notes a clip with one sound track", async () => {
+    const send = vi.spyOn(api, "exportEdit").mockResolvedValue("x.mp4");
+    await open();
+    expect(screen.queryByText(/one sound track/)).toBeNull();
+    const mono = row("Microphone").getByRole("combobox", { name: "Microphone stereo or mono" }) as HTMLSelectElement;
+    expect(mono.value).toBe("stereo");
+    fireEvent.change(mono, { target: { value: "mono" } });
+    const balance = row("Game").getByRole("slider", { name: /Balance/ });
+    expect(balance).toHaveProperty("value", "0");
+    expect(row("Game").getByText("Centre")).toBeTruthy();
+    fireEvent.change(balance, { target: { value: "-40" } });
+    expect(row("Game").getByText("Left 40")).toBeTruthy();
+    save();
+    await screen.findByRole("button", { name: "Show clip" });
+    const tracks = send.mock.calls[0][1].tracks;
+    expect(tracks[0]).toMatchObject({ mono: false, balance: -40 });
+    expect(tracks[2]).toMatchObject({ mono: true, balance: 0 });
+
+    cleanup();
+    vi.spyOn(api, "clipDetails").mockResolvedValue({ seconds: 10, keyframes: [0], has_mix: false, tracks: [{ name: "Sound", in_mix: true, volume_percent: 100 }] });
+    render(<Editor clip={clip} run={run} onBack={() => undefined} onDirty={() => undefined} />);
+    await screen.findByRole("group", { name: "Sound" });
+    expect(screen.getByText(/one sound track, so these change all of its sound/)).toBeTruthy();
   });
 
   it("sends a sharing export with a size, shape and height, and shows the crop", async () => {

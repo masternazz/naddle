@@ -4,7 +4,7 @@ use super::sound::{RATE, Stage};
 use super::{Source, cancelled};
 use crate::CapabilityError;
 use crate::media_foundation::MediaFoundation;
-use naddle_core::{check_preview, level_of_peak};
+use naddle_core::{TrackEdit, check_preview, level_of_peak};
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -26,11 +26,12 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Decodes channel `track` (not counting the mix) into a WAV file in `folder`, with its peaks
 /// found in the same pass. WAV because WebView2 plays and seeks it to the sample, unlike AAC
 /// without an edit list. Stops with an error when `cancel` is set; no file is left then. It is not
-/// made when it would leave less than `reserve_bytes` of the disk free.
+/// made when it would leave less than `reserve_bytes` of the disk free. Of `edit` the clean-up,
+/// mono and balance are applied; the page sets the volume itself.
 pub fn track_preview(
     clip: &Path,
     track: usize,
-    clean_voice: bool,
+    edit: &TrackEdit,
     folder: &Path,
     reserve_bytes: u64,
     cancel: &AtomicBool,
@@ -53,7 +54,7 @@ pub fn track_preview(
         "preview-{}.wav",
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let result = write(&source, stream, clean_voice, &file, &check, cancel);
+    let result = write(&source, stream, edit, &file, &check, cancel);
     match result {
         Ok(peaks) => Ok(TrackPreview { file, peaks }),
         Err(error) => {
@@ -66,14 +67,14 @@ pub fn track_preview(
 fn write(
     source: &Source,
     stream: usize,
-    clean_voice: bool,
+    edit: &TrackEdit,
     file: &Path,
     check: &dyn Fn(i64, i64) -> Result<(), CapabilityError>,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, CapabilityError> {
     source.select(&[stream], false)?;
     source.seek(0)?;
-    let mut stage = Stage::new(stream, clean_voice);
+    let mut stage = Stage::new(stream, edit);
     stage.begin(source, 0)?;
     let mut out = BufWriter::new(File::create(file)?);
     out.write_all(&header(0))?;

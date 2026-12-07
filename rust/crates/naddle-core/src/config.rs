@@ -67,6 +67,10 @@ fn two() -> u32 {
     2
 }
 
+fn seventy() -> u8 {
+    70
+}
+
 fn default_voice_programs() -> Vec<String> {
     [
         "Discord.exe",
@@ -205,6 +209,12 @@ pub struct V3Config {
     pub hotkeys: Vec<HotkeyBinding>,
     #[serde(default = "yes")]
     pub save_sound: bool,
+    /// 0 to 100.
+    #[serde(default = "seventy")]
+    pub save_sound_volume: u8,
+    /// The sound the person chose, copied beside the settings, instead of the built-in one.
+    #[serde(default)]
+    pub own_save_sound: bool,
     /// Above this many GB of clips, the oldest that are not favorites go to the Recycle Bin.
     #[serde(default)]
     pub storage_limit_gb: Option<u32>,
@@ -235,6 +245,8 @@ impl V3Config {
             profiles: Vec::new(),
             hotkeys: default_hotkeys(),
             save_sound: true,
+            save_sound_volume: seventy(),
+            own_save_sound: false,
             storage_limit_gb: None,
             overlay: OverlaySettings::default(),
             updates: UpdateSettings::default(),
@@ -266,6 +278,9 @@ impl Document for V3Config {
             return Err("pick a folder, not a whole drive".into());
         }
         self.defaults.validate()?;
+        if self.save_sound_volume > 100 {
+            return Err("the save sound volume must be 0 to 100 percent".into());
+        }
         if let Some(gb) = self.storage_limit_gb
             && !STORAGE_LIMIT_GB.contains(&gb)
         {
@@ -339,6 +354,9 @@ mod tests {
         let mut config: V3Config = serde_json::from_str(old).unwrap();
         assert_eq!(config.storage_limit_gb, None);
         assert_eq!(config.overlay, OverlaySettings::default());
+        assert!(config.save_sound);
+        assert_eq!(config.save_sound_volume, 70);
+        assert!(!config.own_save_sound);
         assert!(!config.overlay.enabled);
         assert!(config.updates.test_versions);
         assert!(config.validate().is_ok());
@@ -347,6 +365,10 @@ mod tests {
             assert_eq!(config.validate().is_ok(), ok, "{gb} GB");
         }
         config.storage_limit_gb = None;
+        config.save_sound_volume = 101;
+        assert!(config.validate().is_err());
+        config.save_sound_volume = 100;
+        assert!(config.validate().is_ok());
         config.defaults.keyframe_seconds = 3;
         assert!(config.validate().is_err());
         config.defaults.keyframe_seconds = 4;

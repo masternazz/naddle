@@ -1,8 +1,63 @@
-import type { MutableRefObject } from "react";
+import { useRef, useState, type MutableRefObject } from "react";
 import type { AudioChannel, AudioDevice, Config, Settings } from "../../lib/contracts";
 import { suggestChannels, withChannels, type SoundSwitches } from "../../lib/channels";
+import { api } from "../../lib/host";
 import { ChannelList } from "./ChannelList";
 import { DeviceSelect } from "../DeviceSelect";
+
+/** Mirrors the limit in naddle-windows. */
+const MAX_SOUND_BYTES = 2 << 20;
+
+/** The sound of a saved clip: on or off, how loud, and which one. */
+export function SaveSound({ draft, setDraft }: { draft: Config; setDraft: (next: Config) => void }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const choose = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > MAX_SOUND_BYTES) return setProblem("The file is larger than 2 MB. Choose a shorter sound.");
+    setProblem(null);
+    try {
+      await api.chooseSaveSound(new Uint8Array(await file.arrayBuffer()));
+      setDraft({ ...draft, own_save_sound: true });
+    } catch (error) {
+      setProblem(String(error));
+    }
+  };
+  return (
+    <>
+      <label className="check">
+        <input type="checkbox" checked={draft.save_sound}
+          onChange={(e) => setDraft({ ...draft, save_sound: e.target.checked })} />
+        Play a sound when a clip is saved
+      </label>
+      {draft.save_sound && (
+        <>
+          <label>
+            Volume: {draft.save_sound_volume}%
+            <input type="range" min={0} max={100} step={5} value={draft.save_sound_volume}
+              onChange={(e) => setDraft({ ...draft, save_sound_volume: Number(e.target.value) })} />
+          </label>
+          <p className="note">{draft.own_save_sound ? "Your own sound." : "The Naddle sound."}</p>
+          <div className="actions">
+            <button type="button" onClick={() => void api.playSaveSound(draft.save_sound_volume, draft.own_save_sound)}>Play</button>
+            <button type="button" onClick={() => picker.current?.click()}>Choose your own sound…</button>
+            <input ref={picker} type="file" accept=".wav,audio/wav" hidden aria-label="Sound file"
+              onChange={(e) => {
+                void choose(e.target.files?.[0]);
+                e.target.value = "";
+              }} />
+            {draft.own_save_sound && (
+              <button type="button" onClick={() => setDraft({ ...draft, own_save_sound: false })}>Use the default sound</button>
+            )}
+          </div>
+          <p className="note">A WAV file, at most 3 seconds and 2 MB. Naddle keeps a copy, so you can move or delete the original.</p>
+          {problem && <p className="taken" role="alert">{problem}</p>}
+        </>
+      )}
+      <p className="note">It plays as soon as a save starts. Recording what the computer plays can pick it up, so it may be heard in the next clip. Separate tracks for a game leave it out.</p>
+    </>
+  );
+}
 
 export function SoundTab({ draft, setDraft, devices, kept, switches }: {
   draft: Config;
@@ -36,12 +91,7 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
           <input type="radio" name="sound-mode" checked={own} onChange={() => !own && setChannels(kept.current ?? suggestion.channels)} />
           My own channels
         </label>
-        <label className="check">
-          <input type="checkbox" checked={draft.save_sound}
-            onChange={(e) => setDraft({ ...draft, save_sound: e.target.checked })} />
-          Play a sound when a clip is saved
-        </label>
-        <p className="note">The sound is picked up by the system sound recording, so it can appear at the start of the next clip.</p>
+        <SaveSound draft={draft} setDraft={setDraft} />
       </fieldset>
 
       {own ? (

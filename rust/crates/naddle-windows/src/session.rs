@@ -544,6 +544,8 @@ mod tests {
                     in_mix: t.in_mix,
                     muted: false,
                     clean_voice: false,
+                    mono: false,
+                    balance: 0,
                 })
                 .collect(),
             output: naddle_core::EditOutput::Copy,

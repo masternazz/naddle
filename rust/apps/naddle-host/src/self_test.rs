@@ -94,7 +94,7 @@ pub async fn run() -> Result<(), Box<dyn Error>> {
     };
     // Started first so the pipe is served while the script runs.
     let (outcome, scripted) = tokio::join!(
-        app.run(receiver, |_, _| {}, |_, _| Vec::new(), || {}),
+        app.run(receiver, |_, _| {}, |_, _| Vec::new(), |_, _| {}),
         script
     );
     scripted?;

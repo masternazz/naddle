@@ -39,6 +39,7 @@ cargo run -p naddle-doctor -- capture --probe-first-display
 cargo run -p naddle-doctor -- audio --list
 cargo run -p naddle-doctor -- encoder
 cargo run -p naddle-doctor -- overlay <new file.png>
+cargo run -p naddle-doctor -- save-sound <new file.wav>
 ```
 
 They report metadata only. The frame probe drops its one frame unread and no audio stream is
@@ -46,6 +47,9 @@ opened. A listed encoder has not been test-encoded.
 
 `overlay` draws the overlay's dot, messages and panel at 100 and 150 %, on a dark and a bright picture, into a PNG. It
 shows nothing on the screen.
+
+`save-sound` writes the sound a saved clip plays to a WAV file (volume 70 % unless a number from 0 to 100 follows). It
+plays nothing.
 
 `record --capture-screen-and-audio <seconds>` records the primary display, system sound and the
 microphone, then deletes the file. `--keep <new file.mp4>` keeps it.

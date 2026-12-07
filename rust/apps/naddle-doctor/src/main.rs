@@ -17,8 +17,21 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --process <program.exe>
        naddle-doctor encoder
        naddle-doctor overlay <new file.png>
+       naddle-doctor save-sound <new file.wav> [volume 0-100]
        naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--channels N] [--voice] [--disk] [--hevc] [--hdr] [--session] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
+
+/// Writes the sound of a saved clip to a WAV file, without playing it.
+fn save_sound(path: &str, volume: &str) -> Result<(), CapabilityError> {
+    let volume = volume
+        .parse::<u8>()
+        .ok()
+        .filter(|v| *v <= 100)
+        .ok_or_else(|| CapabilityError("the volume must be 0 to 100".into()))?;
+    let mut file = std::fs::File::create_new(path)?;
+    std::io::Write::write_all(&mut file, &naddle_windows::save_sound_wav(volume))?;
+    Ok(())
+}
 
 fn capture_report(probe: bool) -> Result<(), CapabilityError> {
     let displays = capture::displays()?;
@@ -387,6 +400,8 @@ fn main() -> ExitCode {
         ["audio", "--process", executable] => process_audio_report(executable),
         ["encoder"] => encoder_report(),
         ["overlay", path] => naddle_windows::write_overlay_sheet(path.as_ref()),
+        ["save-sound", path] => save_sound(path, "70"),
+        ["save-sound", path, volume] => save_sound(path, volume),
         ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None, on),
         [
             "record",

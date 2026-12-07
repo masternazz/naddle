@@ -73,7 +73,7 @@ pub use update::{
     newest_release, parse_releases, web_address,
 };
 pub use v2_import::{V2Import, import_v2};
-pub use voice::{VoiceChain, VoiceSettings, gate_for_floor};
+pub use voice::{Downmix, VoiceChain, VoiceSettings, gate_for_floor};
 
 pub const PRODUCT_GENERATION: u32 = 3;
 pub const PRODUCT_NAME: &str = "Naddle";

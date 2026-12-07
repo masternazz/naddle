@@ -113,6 +113,8 @@ fn a_recording_made_with_hevc_is_an_hevc_clip_with_the_right_frames() {
                 in_mix: track.in_mix,
                 muted: false,
                 clean_voice: false,
+                mono: false,
+                balance: 0,
             })
             .collect(),
         output: EditOutput::Copy,

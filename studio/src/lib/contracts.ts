@@ -152,6 +152,10 @@ export interface Config {
   profiles: Profile[];
   hotkeys: HotkeyBinding[];
   save_sound: boolean;
+  /** 0 to 100. */
+  save_sound_volume: number;
+  /** The sound chosen with "Choose your own sound…", kept beside the settings. */
+  own_save_sound: boolean;
   /** Oldest clips that are not favorites go to the Recycle Bin above this. null is off. */
   storage_limit_gb: number | null;
   overlay: OverlaySettings;
@@ -219,6 +223,10 @@ export interface TrackEdit {
   in_mix: boolean;
   muted: boolean;
   clean_voice: boolean;
+  /** Both sides into the middle. */
+  mono: boolean;
+  /** -100 (left only) to 100 (right only). */
+  balance: number;
 }
 
 export type Shape = "Original" | { Vertical: { center_percent: number } } | { Square: { center_percent: number } };

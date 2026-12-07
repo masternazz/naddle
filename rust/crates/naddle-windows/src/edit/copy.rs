@@ -322,7 +322,7 @@ fn remake(
     let mut stages: Vec<Stage> = kept
         .iter()
         .zip(&streams)
-        .map(|(&n, &stream)| Stage::new(stream, request.tracks[n].clean_voice))
+        .map(|(&n, &stream)| Stage::new(stream, &request.tracks[n]))
         .collect();
     pictures.select(&[pictures.video], true)?;
 

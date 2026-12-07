@@ -3,8 +3,8 @@
 
 use crate::commands::{Outcome, checked, load_config, text};
 use naddle_core::{
-    ClipInfo, ClipTrack, EditOutput, EditRequest, edited_tracks, marker_path, move_markers,
-    read_info, thumbnail_path, unused_path, write_info,
+    ClipInfo, ClipTrack, EditOutput, EditRequest, TrackEdit, edited_tracks, marker_path,
+    move_markers, read_info, thumbnail_path, unused_path, write_info,
 };
 use naddle_ipc::data_dir;
 use serde::Serialize;
@@ -111,13 +111,27 @@ pub struct Preview {
 }
 
 #[tauri::command]
-pub async fn track_preview(path: PathBuf, track: usize, clean_voice: bool) -> Outcome<Preview> {
+pub async fn track_preview(
+    path: PathBuf,
+    track: usize,
+    clean_voice: bool,
+    mono: bool,
+) -> Outcome<Preview> {
     let (_, clip) = checked(&path)?;
     let folder = preview_folder()?;
     tauri::async_runtime::spawn_blocking(move || {
         let job = Job::start(Making::Preview);
         let reserve = load_config()?.defaults.reserve_bytes;
-        naddle_windows::track_preview(&clip, track, clean_voice, &folder, reserve, &job.0)
+        // The page plays the volume and the balance itself; these two need the file.
+        let edit = TrackEdit {
+            volume_percent: 100,
+            in_mix: true,
+            muted: false,
+            clean_voice,
+            mono,
+            balance: 0,
+        };
+        naddle_windows::track_preview(&clip, track, &edit, &folder, reserve, &job.0)
             .map(|p| Preview {
                 file: p.file,
                 peaks: p.peaks,

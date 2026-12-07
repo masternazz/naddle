@@ -81,6 +81,8 @@ pub(super) fn edit(volume_percent: u16, in_mix: bool) -> TrackEdit {
         in_mix,
         muted: false,
         clean_voice: false,
+        mono: false,
+        balance: 0,
     }
 }
 
@@ -360,10 +362,10 @@ fn a_preview_is_a_playable_wav_with_peaks_and_can_be_stopped() {
     };
     let out = folder.join("edit");
     let stop = AtomicBool::new(false);
-    let full = track_preview(&clip, 1, false, &out, u64::MAX, &stop).unwrap_err();
+    let full = track_preview(&clip, 1, &edit(100, true), &out, u64::MAX, &stop).unwrap_err();
     assert!(full.0.contains("not enough free space"), "{}", full.0);
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
-    let preview = track_preview(&clip, 1, false, &out, 0, &stop).unwrap();
+    let preview = track_preview(&clip, 1, &edit(100, true), &out, 0, &stop).unwrap();
     let wav = std::fs::read(&preview.file).unwrap();
     assert_eq!(&wav[..4], b"RIFF");
     let data = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
@@ -390,12 +392,12 @@ fn a_preview_is_a_playable_wav_with_peaks_and_can_be_stopped() {
         preview.peaks[100]
     );
     assert!(
-        track_preview(&clip, 3, false, &out, 0, &stop).is_err(),
+        track_preview(&clip, 3, &edit(100, true), &out, 0, &stop).is_err(),
         "no fourth channel"
     );
     stop.store(true, Ordering::Relaxed);
     let before = std::fs::read_dir(&out).unwrap().count();
-    assert!(track_preview(&clip, 0, false, &out, 0, &stop).is_err());
+    assert!(track_preview(&clip, 0, &edit(100, true), &out, 0, &stop).is_err());
     assert_eq!(
         std::fs::read_dir(&out).unwrap().count(),
         before,
@@ -435,6 +437,33 @@ fn a_clip_without_a_mix_gets_its_volume_in_the_track_itself() {
     );
     let same = decode(&target, 0);
     assert!((amplitude(&same, 440.0, 1.5, 2.5) / 8_000.0 - 1.0).abs() < 0.1);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn mono_puts_a_one_sided_track_in_both_ears_at_its_level() {
+    let folder = folder("mono");
+    let path = folder.join("clip.mp4");
+    let left_only: Vec<i16> = tone(440.0, 8_000.0)
+        .chunks_exact(2)
+        .flat_map(|p| [p[0], 0])
+        .collect();
+    if !write_clip(&path, SECONDS, &[], &[left_only]) {
+        return;
+    }
+    let target = folder.join("mono.mp4");
+    let mono = TrackEdit {
+        mono: true,
+        ..edit(100, false)
+    };
+    run(&path, &target, &request(&[(0.0, 6.0)], vec![mono]));
+    let pcm = decode(&target, 0);
+    // The right side, read as the left of a copy.
+    let right: Vec<i16> = pcm.chunks_exact(2).flat_map(|p| [p[1], p[1]]).collect();
+    for side in [&pcm, &right] {
+        let level = amplitude(side, 440.0, 1.5, 2.5);
+        assert!((level / 8_000.0 - 1.0).abs() < 0.1, "{level}");
+    }
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -748,8 +777,18 @@ fn ten_minute_preview() {
     let out = folder("speed");
     for clean in [false, true] {
         let started = std::time::Instant::now();
-        let preview =
-            track_preview(&ten_minutes(), 1, clean, &out, 0, &AtomicBool::new(false)).unwrap();
+        let preview = track_preview(
+            &ten_minutes(),
+            1,
+            &TrackEdit {
+                clean_voice: clean,
+                ..edit(100, true)
+            },
+            &out,
+            0,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         let mut counters = PROCESS_MEMORY_COUNTERS::default();
         // SAFETY: the counters are a valid local of the size passed.
         unsafe {
