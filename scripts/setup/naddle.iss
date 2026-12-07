@@ -279,7 +279,7 @@ end;
 
 { ---- Setup ---- }
 
-{ Apps from the Store (the Claude desktop app is one) keep what they and their child programs write
+{ Apps from the Store (MSIX packages) keep what they and their child programs write
   to the registry to themselves, so Windows would never start Naddle at sign-in. Such a program has a
   package identity, and child programs may inherit it. If the question cannot be asked, go on. }
 function StartedFromPackagedApp: Boolean;

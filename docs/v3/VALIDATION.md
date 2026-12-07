@@ -41,7 +41,7 @@ Run with `scripts/vm/editor-test.ps1` and `mixer-test.ps1` (with `studio-common.
 | Recorder killed while recording: playable file recovered with a thumbnail, no buffer files left | VM |
 | The recorder starts at sign-in after two reboots in a row, and `recorder.log` lists each start (2026-12-04) | VM |
 | Recorder started while Explorer hangs, and Explorer restarted: tray icon there afterwards; a second copy closes; settings from a newer version show a message with the reason (2026-12-04) | VM |
-| Installer refuses inside the Claude desktop app and is allowed outside it (its check only, 2026-12-04) | desktop |
+| Installer refuses inside a Store (MSIX) app and is allowed outside it (its check only, 2026-12-04) | desktop |
 | Markers saved beside clips and recordings | VM |
 | Install over a V2 autostart entry, reinstall while running, Studio opens, uninstall | VM |
 | Half-Life 2 at 4K60 on the owner's HDR screen, borderless and exclusive full screen, H.264 and HEVC: every frame present, no gap over 16.7 ms; save, marker and recording by key presses sent by script; saving after three minutes from disk | desktop, played by script |

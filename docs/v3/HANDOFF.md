@@ -41,7 +41,7 @@ v0.4.0-alpha.1 and v0.5.0-alpha.1 (V3, the first with a setup and an updater).
 default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
 `-ReplaceV2` was not used. The installer warns about V2 anyway because it does not look at that switch.
 
-**That installation does not start at sign-in (found 2026-12-04).** It was run from a shell of the Claude desktop
+**That installation does not start at sign-in (found 2026-12-04).** It was run from a shell of a desktop
 app. That app is an MSIX package, and Windows gives it and everything started from it a private copy of what they
 write to the registry and to new folders in AppData. The program files and the Start menu entry are real; the
 `Naddle V3` Run value, the entry in Installed apps, and `%LOCALAPPDATA%\Naddle` exist only inside the app, so
