@@ -98,7 +98,14 @@ pub(crate) fn processes(programs: &[String]) -> Vec<ProcessEntry> {
 
 /// Called by Windows on one of its own threads, so it must be agile.
 #[implement(IActivateAudioInterfaceCompletionHandler, IAgileObject)]
-struct Completion(Mutex<Sender<windows::core::Result<IAudioClient>>>);
+struct Completion(Mutex<Sender<Activated>>);
+
+/// The activation result, handed from Windows' thread to the one waiting in `open_process`.
+struct Activated(windows::core::Result<IAudioClient>);
+
+// SAFETY: WASAPI audio clients are free-threaded, and the client is only used by the waiting
+// thread once it has been received. `#[implement]` needs `Send + Sync` since windows 0.101.
+unsafe impl Send for Activated {}
 
 impl IAgileObject_Impl for Completion_Impl {}
 
@@ -120,7 +127,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Completion_Impl {
             .0
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .send(result);
+            .send(Activated(result));
         Ok(())
     }
 }
@@ -165,7 +172,8 @@ pub(crate) fn open_process(pid: u32) -> Result<Open, CapabilityError> {
     };
     let client = answered
         .recv_timeout(ACTIVATION_WAIT)
-        .map_err(|_| CapabilityError("Windows did not answer in time".into()))??;
+        .map_err(|_| CapabilityError("Windows did not answer in time".into()))?
+        .0?;
     let format = format();
     let event = Wake::new()?;
     // SAFETY: the process-loopback client takes an explicit format (it has no mix format) and
