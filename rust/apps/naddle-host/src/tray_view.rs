@@ -193,7 +193,7 @@ mod tests {
                 "Save last 60 seconds",
                 "Save last 2 minutes\tCtrl+Shift+F10",
                 "-",
-                "Start recording",
+                "Start recording	Ctrl+Shift+F11",
                 "Pause\tAlt+F5",
                 "-",
                 "Open clips folder",

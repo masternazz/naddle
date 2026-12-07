@@ -8,7 +8,7 @@ import { ago, canSave, clock, PHASES, size } from "../lib/format";
 const describe = (action: HotkeyAction) =>
   action === "PauseResume" ? "pauses or resumes"
     : action === "Marker" ? "adds a marker"
-      : action === "ToggleRecording" ? "starts or stops recording"
+      : action === "ToggleRecording" ? "starts or stops a long recording"
       : `saves ${clock(action.SaveReplay.seconds)}`;
 
 const LENGTHS = [15, 30, 60, 120, 300];
@@ -91,6 +91,9 @@ export function Replay({ snapshot, clips, run, open }: Props) {
         {status && <p className="note" aria-live="off">{clock(held)} of {clock(replaySeconds)} buffered.</p>}
         {hotkeys.length > 0 && (
           <p className="note">In a game: {hotkeys.map(({ keys, action }) => `${keys} ${describe(action)}`).join(", ")}.</p>
+        )}
+        {!hotkeys.some(({ action }) => action === "ToggleRecording") && (
+          <p className="note">Set a key for long recordings in Settings.</p>
         )}
         <Mixer status={status} run={run} />
       </section>

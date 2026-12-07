@@ -1,6 +1,6 @@
 use crate::{
-    AudioChannel, Chord, Document, GameProfile, HotkeyBinding, OverlaySettings, UpdateSettings,
-    VoiceSettings, default_hotkeys, validate_channels,
+    AudioChannel, Chord, Document, GameProfile, HotkeyAction, HotkeyBinding, OverlaySettings,
+    RECORD_KEY, UpdateSettings, VoiceSettings, default_hotkeys, validate_channels,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -207,6 +207,9 @@ pub struct V3Config {
     /// Missing in an older file means the defaults; an empty list means no hotkeys.
     #[serde(default = "default_hotkeys")]
     pub hotkeys: Vec<HotkeyBinding>,
+    /// Set once the long-recording key has been offered to a file that predates it.
+    #[serde(default)]
+    pub record_key_offered: bool,
     #[serde(default = "yes")]
     pub save_sound: bool,
     /// 0 to 100.
@@ -244,6 +247,7 @@ impl V3Config {
             defaults: RecorderSettings::default(),
             profiles: Vec::new(),
             hotkeys: default_hotkeys(),
+            record_key_offered: true,
             save_sound: true,
             save_sound_volume: seventy(),
             own_save_sound: false,
@@ -266,6 +270,27 @@ pub(crate) fn is_drive_root(path: &Path) -> bool {
 
 impl Document for V3Config {
     const SCHEMA_VERSION: u64 = 1;
+
+    /// Offers the long-recording key once: not if the person has a recording key, or the chord is taken.
+    fn upgrade(&mut self) {
+        if std::mem::replace(&mut self.record_key_offered, true) {
+            return;
+        }
+        let record = Chord::parse(RECORD_KEY).ok();
+        let taken = |keys: &str| Chord::parse(keys).ok() == record;
+        let has_recording = self
+            .hotkeys
+            .iter()
+            .any(|binding| binding.action == HotkeyAction::ToggleRecording);
+        let used = self.hotkeys.iter().any(|binding| taken(&binding.keys))
+            || self.overlay.panel_hotkey.as_deref().is_some_and(taken);
+        if !has_recording && !used {
+            self.hotkeys.push(HotkeyBinding {
+                keys: RECORD_KEY.into(),
+                action: HotkeyAction::ToggleRecording,
+            });
+        }
+    }
 
     fn validate(&self) -> Result<(), String> {
         if self.schema_version != Self::SCHEMA_VERSION {
@@ -391,6 +416,50 @@ mod tests {
             config.overlay.panel_hotkey = Some(keys.into());
             assert_eq!(config.validate().is_ok(), ok, "{keys}");
         }
+    }
+
+    fn old_file(hotkeys: &str, panel: &str) -> V3Config {
+        let text = format!(
+            r#"{{"schema_version":1,"clip_root":"C:/Clips","profiles":[],"hotkeys":{hotkeys},
+            "overlay":{{"panel_hotkey":{panel}}},"defaults":{{"replay_seconds":120,"frames_per_second":60,
+            "bitrate_bits_per_second":20000000,"encoder":"PreferHardware","capture":"AutoGame",
+            "focus_privacy":"MaskVideoKeepMic","reserve_bytes":2147483648,"microphone":true,
+            "system_audio":true}}}}"#
+        );
+        let mut config: V3Config = serde_json::from_str(&text).unwrap();
+        config.upgrade();
+        config
+    }
+
+    fn record_keys(config: &V3Config) -> usize {
+        let toggle = |binding: &&HotkeyBinding| binding.action == HotkeyAction::ToggleRecording;
+        config.hotkeys.iter().filter(toggle).count()
+    }
+
+    #[test]
+    fn the_record_key_is_added_once_to_an_older_file() {
+        let save = r#"{"keys":"Ctrl+Shift+F8","action":{"SaveReplay":{"seconds":30}}}"#;
+        let mut config = old_file(&format!("[{save}]"), "null");
+        assert!(config.record_key_offered && record_keys(&config) == 1);
+        assert!(config.validate().is_ok());
+        // Deleted later: the flag is saved as true, so it does not come back.
+        config.hotkeys.clear();
+        let text = serde_json::to_string(&config).unwrap();
+        let mut again: V3Config = serde_json::from_str(&text).unwrap();
+        again.upgrade();
+        assert_eq!(record_keys(&again), 0);
+    }
+
+    #[test]
+    fn the_record_key_is_not_added_when_taken_or_when_one_exists() {
+        let marker = r#"{"keys":"shift+ctrl+f11","action":"Marker"}"#;
+        let config = old_file(&format!("[{marker}]"), "null");
+        assert!(config.record_key_offered && record_keys(&config) == 0);
+        let config = old_file("[]", r#""Ctrl+Shift+F11""#);
+        assert!(config.record_key_offered && record_keys(&config) == 0);
+        let own = r#"{"keys":"Alt+F5","action":"ToggleRecording"}"#;
+        let config = old_file(&format!("[{own}]"), "null");
+        assert_eq!(config.hotkeys.len(), 1);
     }
 
     #[test]

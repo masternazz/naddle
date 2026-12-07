@@ -151,6 +151,8 @@ export interface Config {
   defaults: Settings;
   profiles: Profile[];
   hotkeys: HotkeyBinding[];
+  /** Set once the long-recording key was offered to an older file; keep it as it is. */
+  record_key_offered: boolean;
   save_sound: boolean;
   /** 0 to 100. */
   save_sound_volume: number;

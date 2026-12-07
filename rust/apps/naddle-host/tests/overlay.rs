@@ -144,7 +144,7 @@ async fn the_panels_key_is_registered_for_the_shell_and_its_volumes_reach_the_fi
     let (events, receiver) = tokio::sync::mpsc::channel(8);
     for event in [
         // The panel's own key does nothing here.
-        ShellEvent::Hotkey(3),
+        ShellEvent::Hotkey(4),
         ShellEvent::Volume {
             channel: "Game".into(),
             percent: 55,
@@ -161,8 +161,8 @@ async fn the_panels_key_is_registered_for_the_shell_and_its_volumes_reach_the_fi
     };
     let tray = |_: TrayView, _: Option<&str>| {};
     app.run(receiver, tray, register, |_, _| {}).await.unwrap();
-    let panel = Some((3, "Ctrl+Shift+F7".into()));
-    assert_eq!(*registered.lock().unwrap(), [(4, panel)]);
+    let panel = Some((4, "Ctrl+Shift+F7".into()));
+    assert_eq!(*registered.lock().unwrap(), [(5, panel)]);
     let saved: V3Config = LocalStore::load(&file).unwrap();
     assert_eq!(saved.defaults.channels[0].volume_percent, 55);
     assert!(!rig.calls().iter().any(|call| call.starts_with("save")));

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub trait Document: Serialize + DeserializeOwned {
     const SCHEMA_VERSION: u64;
     fn validate(&self) -> Result<(), String>;
+    /// Fills in what an older file lacks, in memory only; the file changes when it is next saved.
+    fn upgrade(&mut self) {}
 }
 
 pub struct LocalStore;
@@ -29,7 +31,8 @@ fn parse<T: Document>(bytes: &[u8]) -> Result<T, Rejected> {
     if version != T::SCHEMA_VERSION {
         return Err(Rejected::Version(version));
     }
-    let document: T = serde_json::from_value(value).map_err(content)?;
+    let mut document: T = serde_json::from_value(value).map_err(content)?;
+    document.upgrade();
     document.validate().map_err(Rejected::Content)?;
     Ok(document)
 }

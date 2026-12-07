@@ -5,7 +5,7 @@ use naddle_core::{HotkeyAction, default_hotkeys};
 use naddle_host::HostService;
 
 #[test]
-fn default_hotkeys_save_30_60_and_120_seconds() {
+fn default_hotkeys_save_30_60_and_120_seconds_and_toggle_recording() {
     let actions: Vec<_> = default_hotkeys()
         .into_iter()
         .map(|binding| binding.action)
@@ -15,7 +15,8 @@ fn default_hotkeys_save_30_60_and_120_seconds() {
         [
             HotkeyAction::SaveReplay { seconds: 30 },
             HotkeyAction::SaveReplay { seconds: 60 },
-            HotkeyAction::SaveReplay { seconds: 120 }
+            HotkeyAction::SaveReplay { seconds: 120 },
+            HotkeyAction::ToggleRecording
         ]
     );
 }

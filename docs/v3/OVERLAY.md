@@ -9,6 +9,8 @@ it must not be in the way.
 meaning as the tray icon: green ready, red recording, amber needs attention, grey paused. After a save it opens for
 2.5 seconds into a small message, "Clip saved, last 60 seconds", and closes to the dot again. Other messages: marker
 added, recording started and saved, recording stopped and why. Two switches: show the dot, show messages.
+While a session recording runs, the dot is red and shows "REC 12:34" (1:02:03 from the first hour) beside it,
+repainted only when the text changes; with the dot switched off, or the overlay off, nothing is shown.
 
 **Quick panel.** Opens and closes with its own hotkey (none is set until the user picks one or switches the panel on;
 suggested Ctrl+Shift+F7). About 310 px wide in the same corner: the state and game, save buttons for the saved

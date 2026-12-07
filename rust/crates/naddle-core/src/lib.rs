@@ -49,7 +49,7 @@ pub use edit::{
     check_preview, edited_tracks, join_touching, keeps_sound, move_markers, track_layout,
 };
 pub use error::StoreError;
-pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, default_hotkeys};
+pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, RECORD_KEY, default_hotkeys};
 pub use library::{
     ClipFile, ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, marker_path, read_info,
     restore, scan, thumbnail_is_current, thumbnail_path, trash, unused_path, write_info,

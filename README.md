@@ -43,11 +43,12 @@ has no way to allow a single app.
 
 ## Hotkeys
 
-| Press | To save the last |
+| Press | To |
 |:--|:--|
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F8</kbd> | 30 seconds |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F9</kbd> | 60 seconds |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F10</kbd> | 2 minutes |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F8</kbd> | Save the last 30 seconds |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F9</kbd> | Save the last 60 seconds |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F10</kbd> | Save the last 2 minutes |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F11</kbd> | Start or stop a long recording (until you press it again or the game closes) |
 
 A short sound tells you the clip was taken. You can turn it down or off, or pick your own WAV file. You can change
 the keys, and set the lengths from 5 seconds to 20 minutes. There are optional keys for pausing,

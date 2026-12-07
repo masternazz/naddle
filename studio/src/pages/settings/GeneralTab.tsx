@@ -104,7 +104,7 @@ function HotkeyRow({ binding, taken, onChange, onRemove }: {
 }
 
 /** Suggested when the panel is switched on: the first that no hotkey of Naddle uses. */
-const PANEL_KEYS = ["Ctrl+Shift+F7", "Ctrl+Shift+F11", "Ctrl+Shift+F12", "Ctrl+Shift+F6", "Ctrl+Shift+F5"];
+const PANEL_KEYS = ["Ctrl+Shift+F7", "Ctrl+Shift+F11", "Ctrl+Shift+F6", "Ctrl+Shift+F5", "Ctrl+Shift+F4"];
 
 function panelKeys(used: string[]): string {
   const free = (keys: string) => !used.some((other) => other.toLowerCase() === keys.toLowerCase());

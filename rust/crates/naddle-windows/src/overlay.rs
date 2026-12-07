@@ -8,7 +8,7 @@
 use crate::foreground::{fills_monitor, panel_closes, panel_opens};
 use crate::overlay_paint::{
     Area, Canvas, Item, Kind, Layout, Look, PANEL_INSET, background, disc, dot, draw, fits_panel,
-    in_corner, layout, message_box,
+    in_corner, layout, message_box, rec_label,
 };
 use crate::tray::{ShellEvent, TrayView, act, emit, wide};
 use crate::tray_icon::TrayIcon;
@@ -67,6 +67,8 @@ pub struct OverlayView {
     pub game: isize,
     pub settings: OverlaySettings,
     pub source: String,
+    /// Seconds of a running session recording, which the dot then counts as "REC 12:34".
+    pub recording_seconds: Option<u32>,
     /// Name and volume of the user's own channels.
     pub channels: Vec<(String, u16)>,
 }
@@ -168,6 +170,13 @@ fn refresh() -> bool {
         close_panel();
     }
     let has_message = message.is_some();
+    // The dot reads "REC 12:34" while recording, unless a real message is open.
+    let shown_text = message.clone().or_else(|| {
+        let seconds = wanted
+            .recording_seconds
+            .filter(|_| view.icon == TrayIcon::Recording)?;
+        Some(rec_label(seconds))
+    });
     let visible = place
         .filter(|_| has_message || wanted.settings.dot)
         .is_some_and(|(spot, in_front)| {
@@ -176,7 +185,7 @@ fn refresh() -> bool {
                 in_front,
                 corner: wanted.settings.corner,
                 icon: view.icon,
-                message,
+                message: shown_text,
             })
         });
     if !visible {
@@ -894,6 +903,7 @@ mod tests {
                 game: 1,
                 settings: OverlaySettings::default(),
                 source: "Game".into(),
+                recording_seconds: None,
                 channels: vec![("Game".into(), 100), ("Voice chat".into(), 140)],
             }),
             ..TrayView::default()

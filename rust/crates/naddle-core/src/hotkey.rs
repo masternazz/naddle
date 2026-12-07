@@ -34,15 +34,22 @@ impl HotkeyBinding {
     }
 }
 
-/// Ctrl+Shift+F8, F9 and F10, saving 30, 60 and 120 seconds.
+/// The key that starts and stops a long recording. F12 would be the natural one, but Windows keeps it.
+pub const RECORD_KEY: &str = "Ctrl+Shift+F11";
+
+/// Ctrl+Shift+F8, F9 and F10, saving 30, 60 and 120 seconds, and F11 for a long recording.
 pub fn default_hotkeys() -> Vec<HotkeyBinding> {
-    [(8, 30), (9, 60), (10, 120)]
+    let saves = [(8, 30), (9, 60), (10, 120)]
         .into_iter()
         .map(|(number, seconds)| HotkeyBinding {
             keys: format!("Ctrl+Shift+F{number}"),
             action: HotkeyAction::SaveReplay { seconds },
-        })
-        .collect()
+        });
+    let record = HotkeyBinding {
+        keys: RECORD_KEY.into(),
+        action: HotkeyAction::ToggleRecording,
+    };
+    saves.chain([record]).collect()
 }
 
 /// Modifiers and one key. Its text form is canonical: Ctrl, Alt, Shift, Win, then the key.

@@ -385,6 +385,7 @@ impl HostLifecycle {
             game,
             settings: self.config.overlay.clone(),
             source: self.group.clone(),
+            recording_seconds: None,
             channels: defaults
                 .channels
                 .iter()

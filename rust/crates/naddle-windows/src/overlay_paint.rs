@@ -342,6 +342,16 @@ fn measure(text: &str, font: Font, width: i32) -> (i32, i32) {
     Canvas::new(1, 1, SURFACE).text(Area::of(width, 0), text, font, TEXT, format)
 }
 
+/// "REC 12:34", or "REC 1:02:03" from the first hour.
+pub(crate) fn rec_label(seconds: u32) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("REC {hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("REC {minutes}:{seconds:02}")
+    }
+}
+
 /// The sign on a dark disc, which keeps it visible on a bright picture. The window is cut to the
 /// disc. The number is its distance from the edges of the display.
 pub(crate) fn dot(icon: TrayIcon, scale: f32) -> (Canvas, i32) {
@@ -685,6 +695,7 @@ fn draw_examples(sheet: &Canvas, left: i32, top: i32, scale: f32) {
         (Ready, "Clip saved, last 60 seconds", Corner::TopRight),
         (Ready, "Marker added", Corner::TopLeft),
         (Recording, "Recording started", Corner::TopRight),
+        (Recording, "REC 12:34", Corner::TopRight),
         (
             Attention,
             "Recording paused because the disk is nearly full. Free space is below the reserve. No \
@@ -729,6 +740,7 @@ fn draw_examples(sheet: &Canvas, left: i32, top: i32, scale: f32) {
             game: 0,
             settings: OverlaySettings::default(),
             source: "Half-Life 2".into(),
+            recording_seconds: None,
             channels: channels
                 .iter()
                 .map(|&(name, volume)| (name.into(), volume))
@@ -809,6 +821,30 @@ mod tests {
     }
 
     #[test]
+    fn the_timer_reads_minutes_and_seconds_and_hours_from_the_first() {
+        assert_eq!(rec_label(0), "REC 0:00");
+        assert_eq!(rec_label(754), "REC 12:34");
+        assert_eq!(rec_label(3723), "REC 1:02:03");
+    }
+
+    #[test]
+    fn the_timer_box_stays_in_its_corner_and_keeps_the_dots_sign_in_place() {
+        for scale in SCALES {
+            let (dot, dot_inset) = dot(TrayIcon::Recording, scale);
+            for text in [rec_label(59), rec_label(36_000 + 754)] {
+                for corner in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft] {
+                    let (rec, inset) = message_box(TrayIcon::Recording, &text, corner, scale);
+                    assert!(rec.width > dot.width && rec.height >= dot.height);
+                    assert_eq!(
+                        inset + pixels(MESSAGE_PADDING, scale),
+                        dot_inset + (dot.width - pixels(SIGN, scale)) / 2
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_message_opens_around_the_dot_without_moving_its_sign() {
         for scale in SCALES {
             let (dot, dot_inset) = dot(TrayIcon::Ready, scale);
@@ -827,6 +863,7 @@ mod tests {
                 game: 0,
                 settings: OverlaySettings::default(),
                 source: "Game".into(),
+                recording_seconds: None,
                 channels: (0..20).map(|n| (format!("Channel {n}"), 100)).collect(),
             }),
             ..TrayView::default()

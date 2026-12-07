@@ -217,10 +217,15 @@ fn check_health(service: &HostService) {
 
 fn view_now(service: &HostService) -> TrayView {
     let host = service.lifecycle();
-    TrayView {
+    let status = host.status();
+    let mut view = TrayView {
         overlay: host.overlay(),
-        ..tray_view(&host.status(), host.source_name(), &host.hotkeys())
+        ..tray_view(&status, host.source_name(), &host.hotkeys())
+    };
+    if let Some(overlay) = view.overlay.as_mut() {
+        overlay.recording_seconds = status.recording_seconds;
     }
+    view
 }
 
 /// The pop-up for recording that stopped by itself or cannot go on, once each time it happens: on
