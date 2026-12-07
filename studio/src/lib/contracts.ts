@@ -134,6 +134,19 @@ export interface OverlaySettings {
   panel_hotkey: string | null;
 }
 
+/** Both on by default. */
+export interface UpdateSettings {
+  check: boolean;
+  /** Offer alpha and beta versions too. */
+  test_versions: boolean;
+}
+
+/** A newer Naddle on GitHub. `notes` are shown as plain text. */
+export interface UpdateInfo {
+  version: string;
+  notes: string;
+}
+
 export interface Config {
   schema_version: number;
   clip_root: string;
@@ -144,6 +157,7 @@ export interface Config {
   /** Oldest clips that are not favorites go to the Recycle Bin above this. null is off. */
   storage_limit_gb: number | null;
   overlay: OverlaySettings;
+  updates: UpdateSettings;
 }
 
 export interface Display {

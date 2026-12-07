@@ -1,4 +1,5 @@
-# Builds V3 and writes out\package\Naddle-Setup-<version>.exe (Inno Setup 6.5 or newer).
+# Builds V3 and writes out\package\Naddle-Setup-<version>.exe (Inno Setup 6.5 or newer) and
+# out\package\SHA256SUMS.txt with its checksum.
 # -Iscc names ISCC.exe if it is not found by itself.
 [CmdletBinding()]
 param([switch]$SkipBuild, [string]$Iscc)
@@ -91,4 +92,9 @@ foreach ($needle in $needles) {
     }
   }
 }
-Write-Host ("Packaged $setup ({0:N1} MB)" -f ((Get-Item $setup).Length / 1MB))
+
+# Attached to the release beside the setup; Studio's updater checks the download against it.
+# The format of sha256sum: the hash, two spaces, the file name.
+$hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText("$out\SHA256SUMS.txt", "$hash  Naddle-Setup-$version.exe`n")
+Write-Host ("Packaged $setup ({0:N1} MB) and SHA256SUMS.txt" -f ((Get-Item $setup).Length / 1MB))

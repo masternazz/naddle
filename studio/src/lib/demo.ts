@@ -64,6 +64,7 @@ export function demoApi(): Api {
     save_sound: true,
     storage_limit_gb: null,
     overlay: { enabled: false, dot: true, messages: true, corner: "TopRight", panel_hotkey: null },
+    updates: { check: true, test_versions: true },
   };
   let autostart = false;
   const hour = 3_600_000;
@@ -186,5 +187,12 @@ export function demoApi(): Api {
       autostart = on;
     },
     mediaUrl: () => "",
+    checkUpdate: async () => null,
+    installUpdate: async (_version, onProgress) => {
+      for (let step = 1; step <= 10; step++) {
+        await new Promise((done) => setTimeout(done, 200));
+        onProgress(step / 10);
+      }
+    },
   };
 }

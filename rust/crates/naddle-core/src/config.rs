@@ -1,6 +1,6 @@
 use crate::{
-    AudioChannel, Chord, Document, GameProfile, HotkeyBinding, OverlaySettings, VoiceSettings,
-    default_hotkeys, validate_channels,
+    AudioChannel, Chord, Document, GameProfile, HotkeyBinding, OverlaySettings, UpdateSettings,
+    VoiceSettings, default_hotkeys, validate_channels,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -210,6 +210,8 @@ pub struct V3Config {
     pub storage_limit_gb: Option<u32>,
     #[serde(default)]
     pub overlay: OverlaySettings,
+    #[serde(default)]
+    pub updates: UpdateSettings,
 }
 
 /// The saved form of a chosen window: its handle, then the program that owned it.
@@ -235,6 +237,7 @@ impl V3Config {
             save_sound: true,
             storage_limit_gb: None,
             overlay: OverlaySettings::default(),
+            updates: UpdateSettings::default(),
         }
     }
 }
@@ -337,6 +340,7 @@ mod tests {
         assert_eq!(config.storage_limit_gb, None);
         assert_eq!(config.overlay, OverlaySettings::default());
         assert!(!config.overlay.enabled);
+        assert!(config.updates.check && config.updates.test_versions);
         assert!(config.validate().is_ok());
         for (gb, ok) in [(4, false), (5, true), (100_000, true), (100_001, false)] {
             config.storage_limit_gb = Some(gb);

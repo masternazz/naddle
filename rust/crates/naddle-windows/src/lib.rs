@@ -38,6 +38,7 @@ mod time;
 mod tonemap;
 mod tray;
 mod tray_icon;
+pub mod update;
 mod usage;
 mod video;
 mod voice_stage;

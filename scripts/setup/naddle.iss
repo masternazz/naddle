@@ -81,6 +81,8 @@ Name: "{autodesktop}\Naddle V3"; Filename: "{app}\naddle-studio.exe"; WorkingDir
 [Run]
 Filename: "{app}\naddle-host.exe"; WorkingDir: "{app}"; Flags: nowait
 Filename: "{app}\naddle-studio.exe"; WorkingDir: "{app}"; Description: "Open Naddle"; Flags: nowait postinstall skipifsilent
+; Studio's "Update now" passes /REOPEN with /SILENT: Naddle opens again when the update is done.
+Filename: "{app}\naddle-studio.exe"; WorkingDir: "{app}"; Flags: nowait; Check: HasParam('/REOPEN')
 
 [Code]
 const

@@ -110,6 +110,28 @@ fn menu(status: &HostStatus, state: String, hotkeys: &[HotkeyBinding]) -> Vec<Me
     menu
 }
 
+/// Adds "Naddle <version> is available" above "Open Naddle". It opens Naddle too, where the update
+/// is installed.
+pub(crate) fn with_update(menu: &mut Vec<MenuLine>, version: &str) {
+    let open = |line: &MenuLine| {
+        matches!(
+            line,
+            MenuLine::Item {
+                action: Some(TrayAction::OpenStudio),
+                ..
+            }
+        )
+    };
+    let at = menu.iter().position(open).unwrap_or(menu.len());
+    menu.insert(
+        at,
+        MenuLine::Item {
+            label: format!("Naddle {version} is available"),
+            action: Some(TrayAction::OpenStudio),
+        },
+    );
+}
+
 /// "60 seconds", "2 minutes".
 pub(crate) fn length(seconds: u32) -> String {
     match seconds {
@@ -248,6 +270,27 @@ mod tests {
             (menu[0].as_str(), menu[5].as_str()),
             ("[Needs attention]", "Try again")
         );
+    }
+
+    #[test]
+    fn a_newer_version_is_a_line_that_opens_naddle() {
+        let mut view = tray_view(&status(RecorderPhase::Buffering, None), "", &[]);
+        with_update(&mut view.menu, "0.5.1-alpha.1");
+        let menu = lines(&view);
+        assert_eq!(
+            menu[menu.len() - 5..],
+            [
+                "Open clips folder",
+                "Naddle 0.5.1-alpha.1 is available",
+                "Open Naddle",
+                "-",
+                "Quit Naddle"
+            ]
+        );
+        assert!(view.menu.contains(&MenuLine::Item {
+            label: "Naddle 0.5.1-alpha.1 is available".into(),
+            action: Some(TrayAction::OpenStudio),
+        }));
     }
 
     #[test]

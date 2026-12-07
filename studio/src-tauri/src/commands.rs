@@ -436,3 +436,58 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
         .with_file_name("naddle-host.exe");
     naddle_windows::set_starts_with_windows(&host, on).map_err(text)
 }
+
+/// Compared with the releases on GitHub, and sent as `User-Agent: Naddle/<version>`.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Serialize)]
+pub struct UpdateInfo {
+    version: String,
+    /// GitHub's release notes. The page shows them as plain text.
+    notes: String,
+}
+
+/// A newer Naddle on GitHub, when "Check for updates" is on.
+#[tauri::command]
+pub async fn check_update() -> Outcome<Option<UpdateInfo>> {
+    let settings = load_config()?.updates;
+    if !settings.check {
+        return Ok(None);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = naddle_windows::update::find_update(VERSION, settings.test_versions);
+        Ok(found.map_err(text)?.map(|release| UpdateInfo {
+            version: release.version_text().into(),
+            notes: release.notes().into(),
+        }))
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Downloads and checks the setup of `version`, starts it and closes Studio. The setup closes the
+/// recorder and opens Naddle again when it is done. Progress goes from 0 to 1.
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    version: String,
+    on_progress: tauri::ipc::Channel<f32>,
+) -> Outcome<()> {
+    let setup = tauri::async_runtime::spawn_blocking(move || {
+        let last = std::cell::Cell::new(-1.0f32);
+        naddle_windows::update::download_setup(VERSION, &version, &|done| {
+            // A message for each whole percent is plenty.
+            if done >= 1.0 || done - last.get() >= 0.01 {
+                last.set(done);
+                let _ = on_progress.send(done);
+            }
+        })
+        .map_err(text)
+    })
+    .await
+    .map_err(text)??;
+    naddle_windows::update::start_setup(&setup)
+        .map_err(|error| format!("The setup did not start: {error}"))?;
+    app.exit(0);
+    Ok(())
+}

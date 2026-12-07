@@ -179,6 +179,24 @@ export function AdvancedTab({ draft, setDraft, devices }: {
       </fieldset>
 
       <fieldset>
+        <legend>Updates</legend>
+        <label className="check">
+          <input type="checkbox" checked={draft.updates.check}
+            onChange={(e) => setDraft({ ...draft, updates: { ...draft.updates, check: e.target.checked } })} />
+          Check for updates
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={draft.updates.test_versions} disabled={!draft.updates.check}
+            onChange={(e) => setDraft({ ...draft, updates: { ...draft.updates, test_versions: e.target.checked } })} />
+          Include test versions (alpha, beta)
+        </label>
+        <p className="note">
+          Once a day Naddle asks GitHub for its list of releases. The request says only which version of Naddle you
+          have, and GitHub sees your IP address, as with any website. Nothing is installed until you click Update now.
+        </p>
+      </fieldset>
+
+      <fieldset>
         <legend>Windows</legend>
         <label className="check">
           <input type="checkbox" checked={autostart === true} disabled={autostart === null}

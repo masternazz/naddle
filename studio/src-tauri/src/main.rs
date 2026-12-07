@@ -51,6 +51,8 @@ fn main() {
             commands::measure_noise,
             commands::get_autostart,
             commands::set_autostart,
+            commands::check_update,
+            commands::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("Naddle Studio could not start");

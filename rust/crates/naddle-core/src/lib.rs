@@ -22,6 +22,7 @@ mod status;
 mod storage;
 mod storage_limit;
 mod storage_policy;
+mod update;
 mod v2_import;
 mod voice;
 
@@ -67,6 +68,11 @@ pub use status::{CaptureKind, ChannelStatus, HostStatus, RecorderPhase, StorageH
 pub use storage::{Document, LocalStore};
 pub use storage_limit::{Recycled, clips_to_recycle, enforce_storage_limit};
 pub use storage_policy::{StorageDecision, decide_storage};
+pub use update::{
+    Asset, CHECK_EVERY_SECONDS, RELEASES_URL, Release, SUMS_FILE, UpdateSettings, UpdateState,
+    Version, WebAddress, expected_sha256, newest_known, newest_release, parse_releases,
+    web_address,
+};
 pub use v2_import::{V2Import, import_v2};
 pub use voice::{VoiceChain, VoiceSettings, gate_for_floor};
 

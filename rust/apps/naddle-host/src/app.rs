@@ -1,10 +1,12 @@
 //! Wires the Host together and runs it until the user quits.
 
-use crate::tray_view::{length, tray_view};
+use crate::tray_view::{length, tray_view, with_update};
+use crate::updates;
 use crate::{CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal};
 use naddle_core::{Chord, GameWindow, HostStatus, HotkeyAction, RecorderPhase, Settle};
 use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
 use naddle_windows::{ShellEvent, TrayAction, TrayView};
+use std::cell::RefCell;
 use std::error::Error;
 use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
@@ -24,6 +26,7 @@ pub struct HostPaths {
 pub struct HostApp {
     service: Arc<HostService>,
     server: AuthenticatedPipeServer,
+    data: PathBuf,
 }
 
 impl HostApp {
@@ -34,6 +37,7 @@ impl HostApp {
         pipe: &str,
         capture: Box<dyn CapturePort>,
     ) -> Result<Self, Box<dyn Error>> {
+        let data = paths.data.clone();
         let token = load_or_create_token(&paths.data.join("host.token"))?;
         let settings = FileSettings {
             path: paths.data.join("config.json"),
@@ -51,7 +55,11 @@ impl HostApp {
                     _ => error,
                 }
             })?;
-        Ok(Self { service, server })
+        Ok(Self {
+            service,
+            server,
+            data,
+        })
     }
 
     pub fn service(&self) -> Arc<HostService> {
@@ -64,6 +72,7 @@ impl HostApp {
     /// `register` replaces the system hotkeys, one of which may be the overlay's, and returns the
     /// indexes another program holds.
     /// `sound` plays the confirmation after a save, when the settings ask for it.
+    /// Once a day, never during a save, it looks for a newer Naddle (`updates`).
     pub async fn run(
         self,
         mut events: Receiver<ShellEvent>,
@@ -71,7 +80,21 @@ impl HostApp {
         register: impl Fn(&[Chord], Option<usize>) -> Vec<usize>,
         sound: impl Fn(),
     ) -> Result<&'static str, Box<dyn Error>> {
-        let Self { service, server } = self;
+        let Self {
+            service,
+            server,
+            data,
+        } = self;
+        // A newer version is shown in the menu, and announced once (`updates::look`).
+        let available = RefCell::new(None::<String>);
+        let tray = |mut view: TrayView, balloon: Option<&str>| {
+            if let Some(version) = available.borrow().as_deref() {
+                with_update(&mut view.menu, version);
+            }
+            tray(view, balloon);
+        };
+        let (found_sender, mut found) = tokio::sync::mpsc::channel(1);
+        let mut look_at = tokio::time::Instant::now() + updates::FIRST_LOOK;
         check_health(&service);
         service.lifecycle().start();
         // The chords and actions in force; a hotkey event indexes into this list.
@@ -162,6 +185,29 @@ impl HostApp {
                         println!("{:?} {}", status.phase, status.detail.as_deref().unwrap_or(""));
                         reported = Some((status.phase, status.detail));
                     }
+                }
+                _ = tokio::time::sleep_until(look_at) => {
+                    let settings = service.lifecycle().update_settings();
+                    let saving = service.is_saving() || !actions.is_empty();
+                    look_at = tokio::time::Instant::now()
+                        + if saving { updates::AFTER_SAVE } else { updates::LOOK_AGAIN };
+                    if !settings.check {
+                        available.replace(None);
+                    } else if !saving {
+                        // Its own thread: a slow network must not hold up the loop or the exit.
+                        let (sender, data) = (found_sender.clone(), data.clone());
+                        std::thread::spawn(move || {
+                            let _ = sender.blocking_send(updates::look(&data, settings.test_versions));
+                        });
+                    }
+                }
+                Some(newer) = found.recv() => {
+                    let message = newer
+                        .as_ref()
+                        .filter(|(_, first)| *first)
+                        .map(|(version, _)| updates::message(version));
+                    available.replace(newer.map(|(version, _)| version));
+                    tray(view_now(&service), message.as_deref());
                 }
                 result = &mut serving => break Err(format!("the pipe server stopped: {result:?}").into()),
                 result = tokio::signal::ctrl_c() => break result.map(|()| "Ctrl+C").map_err(Into::into),

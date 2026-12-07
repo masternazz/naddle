@@ -7,6 +7,7 @@ import { Library } from "./pages/Library";
 import { Profiles } from "./pages/Profiles";
 import { Replay } from "./pages/Replay";
 import { SettingsPage } from "./pages/Settings";
+import { UpdateBar, useUpdate } from "./pages/UpdateBar";
 
 const PAGES = ["Replay", "Library", "Profiles", "Settings"] as const;
 export type Page = (typeof PAGES)[number];
@@ -24,6 +25,7 @@ export function App() {
   const setDirty = useCallback((d: boolean) => void (dirty.current = d), []);
   const [ask, setAsk] = useState<(() => void) | null>(null);
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
+  const update = useUpdate();
 
   const refresh = useCallback(() => {
     api.status().then(setSnapshot, () => setSnapshot((s) => ({ ...s, status: null })));
@@ -104,6 +106,7 @@ export function App() {
         <span className={`state ${phase.tone}`}>{phase.title}</span>
       </nav>
       <main>
+        {update && !editing && <UpdateBar update={update} />}
         {editing && (
           <>
             {ask && (

@@ -1,6 +1,6 @@
 // The only way the page reaches the computer: named commands handled by the Rust side.
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AudioDevice, ChannelStatus, Clip, ClipDetails, Config, Display, EditRequest, TrackPreview, QualityPreset, Snapshot, V2State, VoiceSettings } from "./contracts";
+import type { AudioDevice, ChannelStatus, Clip, ClipDetails, Config, Display, EditRequest, TrackPreview, QualityPreset, Snapshot, UpdateInfo, V2State, VoiceSettings } from "./contracts";
 import { demoApi } from "./demo";
 
 export interface Api {
@@ -40,6 +40,10 @@ export interface Api {
   getAutostart(): Promise<boolean>;
   setAutostart(on: boolean): Promise<void>;
   mediaUrl(path: string): string;
+  /** null when there is none, or "Check for updates" is off. */
+  checkUpdate(): Promise<UpdateInfo | null>;
+  /** Downloads and checks the setup, starts it and closes Naddle. Progress runs from 0 to 1. */
+  installUpdate(version: string, onProgress: (done: number) => void): Promise<void>;
 }
 
 const tauriApi: Api = {
@@ -79,6 +83,12 @@ const tauriApi: Api = {
   getAutostart: () => invoke("get_autostart"),
   setAutostart: (on) => invoke("set_autostart", { on }),
   mediaUrl: (path) => convertFileSrc(path),
+  checkUpdate: () => invoke("check_update"),
+  installUpdate: (version, onProgress) => {
+    const channel = new Channel<number>();
+    channel.onmessage = onProgress;
+    return invoke("install_update", { version, onProgress: channel });
+  },
 };
 
 // A browser without the desktop shell (design work and tests) gets sample data.
