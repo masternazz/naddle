@@ -62,6 +62,8 @@ export function demoApi(): Api {
       { keys: "Ctrl+Shift+F10", action: { SaveReplay: { seconds: 120 } } },
     ],
     save_sound: true,
+    save_sound_volume: 70,
+    own_save_sound: false,
     storage_limit_gb: null,
     overlay: { enabled: false, dot: true, messages: true, corner: "TopRight", panel_hotkey: null },
   };
@@ -143,9 +145,9 @@ export function demoApi(): Api {
     restore: async (path) => change(path, { trashed: false }),
     reveal: async () => {},
     clipDetails: async () => demoDetails,
-    trackPreview: async (_path, track, cleanVoice) => {
+    trackPreview: async (_path, track, cleanVoice, mono) => {
       await new Promise((done) => setTimeout(done, 300 + track * 400));
-      return { file: `demo-track-${track}${cleanVoice ? "-clean" : ""}.m4a`, peaks: demoPeaks(track, demoDetails.seconds, cleanVoice) };
+      return { file: `demo-track-${track}${cleanVoice ? "-clean" : ""}${mono ? "-mono" : ""}.m4a`, peaks: demoPeaks(track, demoDetails.seconds, cleanVoice) };
     },
     exportEdit: async (path, _request, onProgress) => {
       cancelled = false;
@@ -184,6 +186,10 @@ export function demoApi(): Api {
     getAutostart: async () => autostart,
     setAutostart: async (on) => {
       autostart = on;
+    },
+    playSaveSound: async () => {},
+    chooseSaveSound: async (bytes) => {
+      if (String.fromCharCode(...bytes.slice(0, 4)) !== "RIFF") throw new Error("This is not a WAV file.");
     },
     mediaUrl: () => "",
   };

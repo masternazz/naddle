@@ -15,6 +15,7 @@ type Doc = { parts: Part[]; tracks: TrackEdit[] };
 type Kind = "Original" | "Vertical" | "Square";
 
 const asset = (path: string) => api.mediaUrl(path);
+const balanceText = (b: number) => (b === 0 ? "Centre" : b < 0 ? `Left ${-b}` : `Right ${b}`);
 
 export function Editor({ clip, run, onBack, onDirty }: {
   clip: Clip;
@@ -62,7 +63,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
     api.clipDetails(clip.path).then(
       (d) => {
         if (gone.current) return;
-        const initial = d.tracks.map((x) => ({ volume_percent: x.volume_percent, in_mix: x.in_mix, muted: false, clean_voice: false }));
+        const initial = d.tracks.map((x) => ({ volume_percent: x.volume_percent, in_mix: x.in_mix, muted: false, clean_voice: false, mono: false, balance: 0 }));
         const whole = [{ start: 0, end: d.seconds }];
         setDetails(d);
         setHistory(startHistory({ parts: whole, tracks: initial }));
@@ -79,17 +80,18 @@ export function Editor({ clip, run, onBack, onDirty }: {
   }, [clip.path]);
 
   // --- Previews, one after another so a long session opens at once ---
-  const key = (track: number, clean: boolean) => `${track}:${clean}`;
+  // Clean-up and mono need a file of their own; volume and balance are played by the page.
+  const key = (track: number, clean: boolean, mono: boolean) => `${track}:${clean}:${mono}`;
   const want = useCallback(
-    (track: number, clean: boolean) => {
-      const id = key(track, clean);
+    (track: number, clean: boolean, mono: boolean) => {
+      const id = key(track, clean, mono);
       if (asked.current.has(id)) return;
       asked.current.add(id);
       queue.current = queue.current.then(async () => {
         if (gone.current) return;
         let result: Made;
         try {
-          const r = await api.trackPreview(clip.path, track, clean);
+          const r = await api.trackPreview(clip.path, track, clean, mono);
           result = { url: asset(r.file), peaks: Uint8Array.from(r.peaks) };
         } catch (error) {
           result = { failed: String(error) };
@@ -100,25 +102,29 @@ export function Editor({ clip, run, onBack, onDirty }: {
     [clip.path],
   );
   useEffect(() => {
-    details?.tracks.forEach((_, i) => want(i, false));
+    details?.tracks.forEach((_, i) => want(i, false, false));
   }, [details, want]);
   useEffect(() => {
-    tracks.forEach((x, i) => x.clean_voice && want(i, true));
+    tracks.forEach((x, i) => (x.clean_voice || x.mono) && want(i, x.clean_voice, x.mono));
   }, [tracks, want]);
 
   const shown = (i: number) => {
     const clean = tracks[i]?.clean_voice ?? false;
-    const base = made[key(i, false)];
-    const cleaned = clean ? made[key(i, true)] : undefined;
-    const use = cleaned && "url" in cleaned ? cleaned : base && "url" in base ? base : null;
+    const mono = tracks[i]?.mono ?? false;
+    const base = made[key(i, false, false)];
+    const changed = clean || mono ? made[key(i, clean, mono)] : undefined;
+    const use = changed && "url" in changed ? changed : base && "url" in base ? base : null;
     let status: string | null = null;
     if (base === undefined) status = "Preparing the preview…";
     else if ("failed" in base) status = `No preview for this channel. It is still saved. ${base.failed}`;
-    else if (clean && cleaned === undefined) status = "Cleaning up the voice…";
-    else if (cleaned && "failed" in cleaned) status = `No cleaned preview. The saved clip is still cleaned. ${cleaned.failed}`;
+    else if ((clean || mono) && changed === undefined) status = clean ? "Cleaning up the voice…" : "Preparing the preview…";
+    else if (changed && "failed" in changed)
+      status = clean
+        ? `No cleaned preview. The saved clip is still cleaned. ${changed.failed}`
+        : `No mono preview. The saved clip is still mono. ${changed.failed}`;
     return { use, status };
   };
-  const everyPreviewFailed = details !== null && details.tracks.length > 0 && details.tracks.every((_, i) => "failed" in (made[key(i, false)] ?? {}));
+  const everyPreviewFailed = details !== null && details.tracks.length > 0 && details.tracks.every((_, i) => "failed" in (made[key(i, false, false)] ?? {}));
 
   // --- Playing ---
   useEffect(() => {
@@ -141,6 +147,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
           id: i,
           url: shown(i).use?.url ?? null,
           level: (edit?.volume_percent ?? 100) / 100,
+          balance: edit?.balance ?? 0,
           audible: !!edit && !edit.muted && (edit.in_mix || !details.has_mix),
         };
       }),
@@ -301,8 +308,24 @@ export function Editor({ clip, run, onBack, onDirty }: {
                   <button aria-pressed={edit.clean_voice} onClick={() => setTrack(i, { clean_voice: !edit.clean_voice })}>
                     Clean up voice
                   </button>
+                  <select aria-label={`${track.name} stereo or mono`} value={edit.mono ? "mono" : "stereo"}
+                    onChange={(e) => setTrack(i, { mono: e.target.value === "mono" })}>
+                    <option value="stereo">Stereo</option>
+                    <option value="mono">Mono: both ears</option>
+                  </select>
+                  <label className="rvol">
+                    Balance
+                    <input type="range" min={-100} max={100} step={5} value={edit.balance}
+                      onChange={(e) => slide(i, { balance: Number(e.target.value) })}
+                      onDoubleClick={() => setTrack(i, { balance: 0 })}
+                      onPointerUp={endSlide} onKeyUp={endSlide} onBlur={endSlide} />
+                    <span>{balanceText(edit.balance)}</span>
+                  </label>
                   {edit.muted && <span className="note">Left out of the new clip.</span>}
                   {!edit.muted && details.has_mix && !edit.in_mix && <span className="note">Kept as its own track, not in the mix.</span>}
+                  {!details.has_mix && details.tracks.length === 1 && (
+                    <span className="note">This clip has one sound track, so these change all of its sound. Record with your own sound channels to change the microphone by itself.</span>
+                  )}
                 </>
               ),
             };

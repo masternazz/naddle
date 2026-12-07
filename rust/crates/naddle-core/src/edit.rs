@@ -25,6 +25,21 @@ pub struct TrackEdit {
     /// Left out of the new file completely.
     pub muted: bool,
     pub clean_voice: bool,
+    /// Both sides into the middle, keeping a one-sided mic at its level (see `Downmix`).
+    /// Older edit data has none of these two: stereo, centred.
+    #[serde(default)]
+    pub mono: bool,
+    /// -100 (left only) to 100 (right only). The other side is turned down; nothing gets louder.
+    #[serde(default)]
+    pub balance: i8,
+}
+
+impl TrackEdit {
+    /// The gain of the left and the right side for the balance.
+    pub fn side_gains(&self) -> [f32; 2] {
+        let b = f32::from(self.balance.clamp(-100, 100)) / 100.0;
+        [1.0 - b.max(0.0), 1.0 + b.min(0.0)]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +97,13 @@ impl EditRequest {
         }
         if self.tracks.iter().any(|track| track.volume_percent > 200) {
             return Err("volume goes from 0 to 200 percent".into());
+        }
+        if self
+            .tracks
+            .iter()
+            .any(|track| !(-100..=100).contains(&track.balance))
+        {
+            return Err("balance goes from -100 to 100".into());
         }
         Ok(())
     }
@@ -175,6 +197,8 @@ pub fn keeps_sound(request: &EditRequest, tracks: &[ClipTrack], has_mix: bool) -
         && request.tracks.iter().zip(tracks).all(|(edit, track)| {
             !edit.muted
                 && !edit.clean_voice
+                && !edit.mono
+                && edit.balance == 0
                 && if has_mix {
                     edit.in_mix == track.in_mix && edit.volume_percent == track.volume_percent
                 } else {
@@ -234,6 +258,8 @@ mod tests {
             in_mix: true,
             muted: false,
             clean_voice: false,
+            mono: false,
+            balance: 0,
         }
     }
 
@@ -353,6 +379,8 @@ mod tests {
                     in_mix: t.in_mix,
                     muted: false,
                     clean_voice: false,
+                    mono: false,
+                    balance: 0,
                 })
                 .collect(),
             output: EditOutput::Copy,
@@ -386,6 +414,8 @@ mod tests {
                 in_mix: false,
                 muted: false,
                 clean_voice: false,
+                mono: false,
+                balance: 0,
             }],
             output: EditOutput::Copy,
         };
@@ -395,6 +425,39 @@ mod tests {
         assert!(!keeps_sound(&asked, &old, false));
         assert_eq!(edited_tracks(&asked, &old, false)[0].volume_percent, 100);
         assert_eq!(edited_tracks(&asked, &old, true)[0].volume_percent, 150);
+        asked.tracks[0].volume_percent = 100;
+        asked.tracks[0].mono = true;
+        assert!(!keeps_sound(&asked, &old, false), "mono changes the sound");
+        asked.tracks[0].mono = false;
+        asked.tracks[0].balance = -20;
+        assert!(
+            !keeps_sound(&asked, &old, false),
+            "balance changes the sound"
+        );
+    }
+
+    #[test]
+    fn edit_data_without_mono_or_balance_is_stereo_and_centred() {
+        let old: TrackEdit = serde_json::from_str(
+            r#"{"volume_percent":100,"in_mix":true,"muted":false,"clean_voice":false}"#,
+        )
+        .unwrap();
+        assert_eq!((old.mono, old.balance), (false, 0));
+        assert_eq!(old.side_gains(), [1.0, 1.0]);
+        let gains = |balance| TrackEdit { balance, ..old }.side_gains();
+        assert_eq!(gains(100), [0.0, 1.0]);
+        assert_eq!(gains(-50), [1.0, 0.5]);
+        let mut request = EditRequest {
+            keep: vec![range(0.0, 1.0)],
+            tracks: vec![TrackEdit {
+                balance: 101,
+                ..old
+            }],
+            output: EditOutput::Copy,
+        };
+        assert!(request.validate(1.0, 1).is_err());
+        request.tracks[0].balance = -100;
+        assert!(request.validate(1.0, 1).is_ok());
     }
 
     #[test]

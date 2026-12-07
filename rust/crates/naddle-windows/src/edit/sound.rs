@@ -3,7 +3,7 @@
 
 use super::Source;
 use crate::CapabilityError;
-use naddle_core::{VoiceChain, VoiceSettings};
+use naddle_core::{Downmix, TrackEdit, VoiceChain, VoiceSettings};
 use std::collections::VecDeque;
 use windows::Win32::Media::MediaFoundation::IMFSample;
 
@@ -98,10 +98,13 @@ fn samples(sample: &IMFSample) -> Result<Vec<i16>, CapabilityError> {
     }
 }
 
-/// One track on its way out: decoded, and cleaned up if asked.
+/// One track on its way out: decoded, then cleaned up, made mono and balanced if asked. What comes
+/// out is both the channel's own track and its part of the mix.
 pub(crate) struct Stage {
     lane: Lane,
     voice: Option<Voice>,
+    mono: Option<Downmix>,
+    sides: [f32; 2],
 }
 
 struct Voice {
@@ -118,9 +121,10 @@ fn voice_settings() -> VoiceSettings {
 }
 
 impl Stage {
-    /// `stream` is the sound stream of the source; `clean_voice` runs suppression on it.
-    pub fn new(stream: usize, clean_voice: bool) -> Self {
-        let voice = clean_voice.then(|| {
+    /// `stream` is the sound stream of the source. Of `edit` only the clean-up, mono and balance
+    /// are used here; volume and mixing are the caller's.
+    pub fn new(stream: usize, edit: &TrackEdit) -> Self {
+        let voice = edit.clean_voice.then(|| {
             let chain = VoiceChain::new(&voice_settings());
             let delay = chain.delay_samples() as i64;
             Voice { chain, delay }
@@ -133,6 +137,8 @@ impl Stage {
                 done: false,
             },
             voice,
+            mono: edit.mono.then(Downmix::default),
+            sides: edit.side_gains(),
         }
     }
 
@@ -165,11 +171,24 @@ impl Stage {
         at: i64,
         count: usize,
     ) -> Result<(Vec<i16>, usize), CapabilityError> {
-        let Some(voice) = &mut self.voice else {
-            return self.lane.take(source, at, count);
+        let (mut pcm, real) = match &mut self.voice {
+            None => self.lane.take(source, at, count)?,
+            Some(voice) => {
+                let (mut pcm, real) = self.lane.take(source, at + voice.delay, count)?;
+                voice.chain.process(&mut pcm);
+                (pcm, count.min(real + voice.delay as usize))
+            }
         };
-        let (mut pcm, real) = self.lane.take(source, at + voice.delay, count)?;
-        voice.chain.process(&mut pcm);
-        Ok((pcm, count.min(real + voice.delay as usize)))
+        if let Some(downmix) = &mut self.mono {
+            downmix.process(&mut pcm);
+        }
+        if self.sides != [1.0, 1.0] {
+            for pair in pcm.chunks_exact_mut(2) {
+                for (sample, gain) in pair.iter_mut().zip(self.sides) {
+                    *sample = (f32::from(*sample) * gain).round() as i16;
+                }
+            }
+        }
+        Ok((pcm, real))
     }
 }

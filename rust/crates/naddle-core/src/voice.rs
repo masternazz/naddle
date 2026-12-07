@@ -82,6 +82,50 @@ impl Envelope {
     }
 }
 
+/// Folds stereo into one sound placed in the centre ("Mono"). Many microphones deliver the voice
+/// on one side only, so a plain average would lose 6 dB, and a plain sum would make a real stereo
+/// microphone 6 dB louder and clip. Instead the sum is divided by `1 + quiet / loud`, from each
+/// side's peak envelope (0.3 s):
+///
+/// - one side silent: `quiet / loud` is 0, so the output is that side at its own level;
+/// - equal sides: the ratio is 1, so `(l + r) / 2` gives back the same level;
+/// - uncorrelated sides of equal level: the average, about 3 dB below either side, never louder.
+///
+/// It never clips: each envelope is at least its side's current sample (`a >= |l|`, `b >= |r|`),
+/// and with `a >= b` the output is `|l + r| * a / (a + b) <= (a + b) * a / (a + b) = a`, the louder
+/// side's recent peak.
+pub struct Downmix {
+    sides: [Envelope; 2],
+}
+
+impl Default for Downmix {
+    fn default() -> Self {
+        Self {
+            sides: [Envelope::new(0.3), Envelope::new(0.3)],
+        }
+    }
+}
+
+impl Downmix {
+    /// One stereo sample pair in, the centred sample out.
+    pub fn step(&mut self, l: f32, r: f32) -> f32 {
+        let (a, b) = (self.sides[0].step(l.abs()), self.sides[1].step(r.abs()));
+        let (quiet, loud) = (a.min(b), a.max(b));
+        let ratio = if loud > 1.0 { quiet / loud } else { 1.0 };
+        (l + r) / (1.0 + ratio)
+    }
+
+    /// Interleaved stereo in place: both sides get the centred sound.
+    pub fn process(&mut self, pcm: &mut [i16]) {
+        for pair in pcm.chunks_exact_mut(2) {
+            let centre = self.step(f32::from(pair[0]), f32::from(pair[1]));
+            let value = centre.round().clamp(-32768.0, 32767.0) as i16;
+            pair[0] = value;
+            pair[1] = value;
+        }
+    }
+}
+
 /// Dead band above the measured noise, in dB. Chosen with the tests below: 3 s of white or
 /// low-passed noise measured, then 10 s more of it (other seeds, several levels) stays shut.
 const FLOOR_MARGIN_DB: f32 = 6.0;
@@ -258,7 +302,7 @@ pub struct VoiceChain {
     gain: f32,
     high_pass: Option<[HighPass; 2]>,
     suppressor: Option<Box<Suppressor>>,
-    side_levels: [Envelope; 2],
+    downmix: Downmix,
     gate: Option<Gate>,
     limiter: Option<Limiter>,
 }
@@ -277,7 +321,7 @@ impl VoiceChain {
             suppressor: settings
                 .noise_suppression
                 .then(|| Box::new(Suppressor::new())),
-            side_levels: [Envelope::new(0.3), Envelope::new(0.3)],
+            downmix: Downmix::default(),
             gate: settings.gate.then(|| Gate::new(settings.gate_open_db)),
             limiter: limit.then(Limiter::new),
         }
@@ -308,14 +352,8 @@ impl VoiceChain {
             l *= self.gain;
             r *= self.gain;
             if let Some(s) = &mut self.suppressor {
-                // Equal sides average; a mic on one side only keeps its level (no 6 dB loss).
-                let (a, b) = (
-                    self.side_levels[0].step(l.abs()),
-                    self.side_levels[1].step(r.abs()),
-                );
-                let (quiet, loud) = (a.min(b), a.max(b));
-                let ratio = if loud > 1.0 { quiet / loud } else { 1.0 };
-                l = s.step((l + r) / (1.0 + ratio));
+                // RNNoise works on one side; a mic on one side only keeps its level.
+                l = s.step(self.downmix.step(l, r));
                 r = l;
             }
             if let Some(g) = &mut self.gate {
@@ -690,6 +728,60 @@ mod tests {
         let b = rms_db(&run(&suppress(), &left, 1024)[tail..]);
         println!("both sides {a:.1} dB, left only {b:.1} dB");
         assert!((a - b).abs() < 1.0, "{a} vs {b}");
+    }
+
+    fn mono(input: &[i16]) -> Vec<i16> {
+        let mut out = input.to_vec();
+        Downmix::default().process(&mut out);
+        assert!(out.chunks_exact(2).all(|p| p[0] == p[1]), "both ears");
+        out
+    }
+
+    fn side(pcm: &[i16], n: usize) -> Vec<i16> {
+        pcm.chunks_exact(2).map(|p| p[n]).collect()
+    }
+
+    fn peak(pcm: &[i16]) -> u16 {
+        pcm.iter().map(|v| v.unsigned_abs()).max().unwrap()
+    }
+
+    #[test]
+    fn mono_keeps_a_one_sided_mic_at_its_level_in_both_ears() {
+        let voice = speech(48_000, 16_000.0, 100.0, 4);
+        for (silent, loud) in [(1, 0), (0, 1)] {
+            let mut one = voice.clone();
+            for pair in one.chunks_exact_mut(2) {
+                pair[silent] = 0;
+            }
+            let out = mono(&one);
+            // Exactly the side that had the voice: no 6 dB loss.
+            assert_eq!(side(&out, 0), side(&one, loud));
+        }
+    }
+
+    #[test]
+    fn mono_of_equal_sides_is_unchanged() {
+        let voice = speech(48_000, 30_000.0, 100.0, 5);
+        assert_eq!(mono(&voice), voice);
+    }
+
+    #[test]
+    fn mono_of_a_real_stereo_mic_is_not_louder_and_does_not_clip() {
+        // Two different loud signals, one per side.
+        let (a, b) = (noise(48_000, 30_000.0, 11), noise(48_000, 30_000.0, 12));
+        let both: Vec<i16> = side(&a, 0)
+            .into_iter()
+            .zip(side(&b, 0))
+            .flat_map(|(l, r)| [l, r])
+            .collect();
+        let out = mono(&both);
+        assert!(peak(&out) <= peak(&both), "louder than the input");
+        assert!(peak(&out) < i16::MAX as u16, "clipped");
+        let (out_db, in_db) = (rms_db(&out), rms_db(&both));
+        assert!(
+            out_db <= in_db && out_db > in_db - 4.0,
+            "{out_db} vs {in_db}"
+        );
     }
 
     /// `cargo test --release -p naddle-core cpu_cost -- --ignored --nocapture`

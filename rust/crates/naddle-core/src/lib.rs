@@ -68,7 +68,7 @@ pub use storage::{Document, LocalStore};
 pub use storage_limit::{Recycled, clips_to_recycle, enforce_storage_limit};
 pub use storage_policy::{StorageDecision, decide_storage};
 pub use v2_import::{V2Import, import_v2};
-pub use voice::{VoiceChain, VoiceSettings, gate_for_floor};
+pub use voice::{Downmix, VoiceChain, VoiceSettings, gate_for_floor};
 
 pub const PRODUCT_GENERATION: u32 = 3;
 pub const PRODUCT_NAME: &str = "Naddle";

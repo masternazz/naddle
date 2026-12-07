@@ -63,13 +63,15 @@ impl HostApp {
     /// `tray` receives what the tray shows, changed or not, and, for a finished save, a message to pop up.
     /// `register` replaces the system hotkeys, one of which may be the overlay's, and returns the
     /// indexes another program holds.
-    /// `sound` plays the confirmation after a save, when the settings ask for it.
+    /// `sound` plays the confirmation (volume, and whether it is the person's own sound) when the
+    /// settings ask for it: as soon as a save from a hotkey, the tray or the overlay is accepted,
+    /// and when a session is saved.
     pub async fn run(
         self,
         mut events: Receiver<ShellEvent>,
         tray: impl Fn(TrayView, Option<&str>),
         register: impl Fn(&[Chord], Option<usize>) -> Vec<usize>,
-        sound: impl Fn(),
+        sound: fn(u8, bool),
     ) -> Result<&'static str, Box<dyn Error>> {
         let Self { service, server } = self;
         check_health(&service);
@@ -93,11 +95,11 @@ impl HostApp {
                     Some(ShellEvent::Tray(TrayAction::Quit)) => break Ok("Quit in the tray menu"),
                     Some(ShellEvent::Hotkey(index)) => {
                         if let Some((_, action)) = applied.get(index) {
-                            actions.spawn(dispatch(service.clone(), action.clone()));
+                            actions.spawn(dispatch(service.clone(), action.clone(), sound));
                         }
                     }
                     Some(ShellEvent::Tray(TrayAction::Run(action))) => {
-                        actions.spawn(dispatch(service.clone(), Some(action)));
+                        actions.spawn(dispatch(service.clone(), Some(action), sound));
                     }
                     Some(ShellEvent::Tray(TrayAction::OpenClips)) => {
                         let root = service.lifecycle().clip_root().to_path_buf();
@@ -122,12 +124,9 @@ impl HostApp {
                 },
                 Some(done) = actions.join_next() => {
                     let result = done.and_then(|result| result).unwrap_or_else(|_| {
-                        Some(("That did not work because of an internal error.".into(), false))
+                        Some("That did not work because of an internal error.".into())
                     });
-                    if let Some((message, saved)) = result {
-                        if saved && service.lifecycle().save_sound() {
-                            sound();
-                        }
+                    if let Some(message) = result {
                         tray(view_now(&service), Some(&message));
                     }
                 }
@@ -148,8 +147,8 @@ impl HostApp {
                     let Ok((status, view, finished)) = checked else { continue };
                     // A session that ended by itself (the reserve, a closed game) is saved too.
                     if let Some(with_sound) = finished {
-                        if with_sound {
-                            sound();
+                        if let Some((volume, own)) = with_sound {
+                            sound(volume, own);
                         }
                         tray(view.clone(), Some("Recording saved"));
                     }
@@ -242,50 +241,58 @@ fn trouble_message(before: Option<RecorderPhase>, status: &HostStatus) -> Option
     }
 }
 
-/// Carries out a hotkey or tray action. A save returns the message that confirms it, and whether
-/// the clip was saved.
+/// Carries out a hotkey or tray action, and returns the message to show. A save plays `sound`
+/// as soon as the clip is frozen, before it is written; a failed write says so in the message.
 async fn dispatch(
     service: Arc<HostService>,
     action: Option<HotkeyAction>,
-) -> Result<Option<(String, bool)>, tokio::task::JoinError> {
+    sound: fn(u8, bool),
+) -> Result<Option<String>, tokio::task::JoinError> {
     tokio::task::spawn_blocking(move || {
         let action = action?;
         let before = service.status_now();
         let was_recording = before.recording_seconds.is_some();
-        let code = service.perform(&action);
+        let code = match action {
+            HotkeyAction::SaveReplay { seconds } => {
+                let with_sound = service.lifecycle().save_sound();
+                service.save(seconds, || {
+                    if let Some((volume, own)) = with_sound {
+                        sound(volume, own);
+                    }
+                })
+            }
+            _ => service.perform(&action),
+        };
         match action {
             HotkeyAction::SaveReplay { seconds } if code == ReplyCode::Ok => {
                 // A replay that has just begun is shorter than what was asked for.
                 let saved = length(seconds.min(before.buffered_seconds.max(1)));
-                Some((format!("Clip saved, last {saved}"), true))
+                Some(format!("Clip saved, last {saved}"))
             }
-            HotkeyAction::SaveReplay { .. } => Some((
+            HotkeyAction::SaveReplay { .. } => Some(
                 service
                     .status_now()
                     .detail
                     .unwrap_or_else(|| "There is nothing to save yet.".into()),
-                false,
-            )),
-            HotkeyAction::Marker if code == ReplyCode::Ok => Some(("Marker added".into(), false)),
-            HotkeyAction::Marker => Some((
+            ),
+            HotkeyAction::Marker if code == ReplyCode::Ok => Some("Marker added".into()),
+            HotkeyAction::Marker => Some(
                 service
                     .status_now()
                     .detail
                     .unwrap_or_else(|| "No marker: nothing is being recorded.".into()),
-                false,
-            )),
+            ),
             HotkeyAction::ToggleRecording if code == ReplyCode::Ok => {
                 // A stopped recording is announced, with its sound, by the loop's tick, which
                 // sees it finish; this only confirms a start.
-                (!was_recording).then(|| ("Recording started".into(), false))
+                (!was_recording).then(|| "Recording started".into())
             }
-            HotkeyAction::ToggleRecording => Some((
+            HotkeyAction::ToggleRecording => Some(
                 service
                     .status_now()
                     .detail
                     .unwrap_or_else(|| "The recording did not start.".into()),
-                false,
-            )),
+            ),
             _ => None,
         }
     })
@@ -296,11 +303,11 @@ async fn dispatch(
 async fn open(
     what: &str,
     open: impl FnOnce() -> std::io::Result<()> + Send + 'static,
-) -> Result<Option<(String, bool)>, tokio::task::JoinError> {
+) -> Result<Option<String>, tokio::task::JoinError> {
     let outcome = tokio::task::spawn_blocking(open).await?;
     Ok(outcome
         .err()
-        .map(|error| (format!("{what} could not be opened: {error}"), false)))
+        .map(|error| format!("{what} could not be opened: {error}")))
 }
 
 /// Studio is a separate process; the Host neither waits for it nor depends on it.

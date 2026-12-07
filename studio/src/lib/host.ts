@@ -24,7 +24,7 @@ export interface Api {
   restore(path: string): Promise<void>;
   reveal(path: string): Promise<void>;
   clipDetails(path: string): Promise<ClipDetails>;
-  trackPreview(path: string, track: number, cleanVoice: boolean): Promise<TrackPreview>;
+  trackPreview(path: string, track: number, cleanVoice: boolean, mono: boolean): Promise<TrackPreview>;
   /** Writes a new clip and gives its path. Progress runs from 0 to 1. */
   exportEdit(path: string, request: EditRequest, onProgress: (done: number) => void): Promise<string>;
   cancelEdit(): Promise<void>;
@@ -39,6 +39,10 @@ export interface Api {
   measureNoise(device: string | null, voice: VoiceSettings): Promise<number>;
   getAutostart(): Promise<boolean>;
   setAutostart(on: boolean): Promise<void>;
+  /** Plays the sound of a saved clip: the person's own (`own`) or the built-in one. */
+  playSaveSound(volumePercent: number, own: boolean): Promise<void>;
+  /** Checks a WAV file and keeps a copy beside the settings. Rejects with a plain message. */
+  chooseSaveSound(bytes: Uint8Array): Promise<void>;
   mediaUrl(path: string): string;
 }
 
@@ -62,7 +66,7 @@ const tauriApi: Api = {
   restore: (path) => invoke("restore_clip", { path }),
   reveal: (path) => invoke("reveal_clip", { path }),
   clipDetails: (path) => invoke("clip_details", { path }),
-  trackPreview: (path, track, cleanVoice) => invoke("track_preview", { path, track, cleanVoice }),
+  trackPreview: (path, track, cleanVoice, mono) => invoke("track_preview", { path, track, cleanVoice, mono }),
   exportEdit: (path, request, onProgress) => {
     const channel = new Channel<number>();
     channel.onmessage = onProgress;
@@ -78,6 +82,8 @@ const tauriApi: Api = {
   measureNoise: (device, voice) => invoke("measure_noise", { device, voice }),
   getAutostart: () => invoke("get_autostart"),
   setAutostart: (on) => invoke("set_autostart", { on }),
+  playSaveSound: (volumePercent, own) => invoke("play_save_sound", { volumePercent, own }),
+  chooseSaveSound: (bytes) => invoke("choose_save_sound", { bytes: Array.from(bytes) }),
   mediaUrl: (path) => convertFileSrc(path),
 };
 

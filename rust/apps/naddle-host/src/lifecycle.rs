@@ -340,9 +340,13 @@ impl HostLifecycle {
         &self.group
     }
 
-    /// Whether a finished save plays the confirmation sound.
-    pub fn save_sound(&self) -> bool {
-        self.config.save_sound
+    /// The confirmation sound of a save, when it is on: its volume, and whether it is the one the
+    /// person chose.
+    pub fn save_sound(&self) -> Option<(u8, bool)> {
+        let config = &self.config;
+        config
+            .save_sound
+            .then_some((config.save_sound_volume, config.own_save_sound))
     }
 
     /// The hotkeys as saved. The app registers them and reports back with `set_unavailable_hotkeys`.

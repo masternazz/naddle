@@ -46,11 +46,20 @@ async fn run(data: PathBuf, history: &RunHistory) -> Result<&'static str, Box<dy
             events,
             move |view, balloon| notifier.show(view, balloon),
             move |chords, panel| notifier.set_hotkeys(chords, panel),
-            naddle_windows::play_save_sound,
+            play_save_sound,
         )
         .await;
     drop(shell);
     outcome
+}
+
+/// The person's own sound is the copy Studio keeps beside the settings.
+fn play_save_sound(volume: u8, own: bool) {
+    let file = own
+        .then(|| naddle_ipc::data_dir().ok())
+        .flatten()
+        .map(|data| data.join(naddle_windows::OWN_SAVE_SOUND));
+    naddle_windows::play_save_sound(volume, file.as_deref());
 }
 
 /// Runs the recorder. Nobody watches it, so whatever ends it is written down, and shown if the

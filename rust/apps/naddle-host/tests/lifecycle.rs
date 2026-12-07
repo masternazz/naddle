@@ -25,6 +25,28 @@ async fn studio_disconnect_does_not_stop_buffering() {
 }
 
 #[test]
+fn a_save_is_confirmed_once_it_is_frozen_before_its_file_is_written() {
+    let rig = Rig::new("accepted");
+    let service = HostService::new(rig.lifecycle());
+    // Nothing to save before capture starts: no confirmation.
+    let mut heard = 0;
+    assert_eq!(service.save(30, || heard += 1), ReplyCode::Rejected);
+    assert_eq!(heard, 0);
+    service.lifecycle().start();
+    let mut files_then = None;
+    assert_eq!(
+        service.save(30, || files_then = Some(rig.files())),
+        ReplyCode::Ok
+    );
+    assert_eq!(files_then, Some(Vec::new()), "heard before the file exists");
+    assert!(!rig.files().is_empty());
+    // A write that fails was still accepted; the failure message says the rest.
+    rig.capture.lock().unwrap().fail_save = true;
+    assert_eq!(service.save(30, || heard += 1), ReplyCode::Rejected);
+    assert_eq!(heard, 1);
+}
+
+#[test]
 fn manual_pause_survives_a_restart_and_starts_paused() {
     let rig = Rig::new("pause");
     let mut host = rig.lifecycle();

@@ -63,7 +63,9 @@ pub use recycle::recycle;
 pub use screen::SourceHandle;
 pub use session::{SessionEnd, SessionEnding};
 pub use single_window::show_running_copy;
-pub use sound::play_save_sound;
+pub use sound::{
+    OWN_SAVE_SOUND, OWN_SOUND_MAX_BYTES, own_save_sound, play_save_sound, save_sound_wav,
+};
 pub use thumbnail::write_thumbnail;
 pub use time::local_timestamp;
 pub use tray::{MenuLine, Notifier, Shell, ShellEvent, TrayAction, TrayView};

@@ -160,7 +160,7 @@ async fn the_panels_key_is_registered_for_the_shell_and_its_volumes_reach_the_fi
         Vec::new()
     };
     let tray = |_: TrayView, _: Option<&str>| {};
-    app.run(receiver, tray, register, || {}).await.unwrap();
+    app.run(receiver, tray, register, |_, _| {}).await.unwrap();
     let panel = Some((3, "Ctrl+Shift+F7".into()));
     assert_eq!(*registered.lock().unwrap(), [(4, panel)]);
     let saved: V3Config = LocalStore::load(&file).unwrap();

@@ -96,7 +96,7 @@ describe("full quality copy", () => {
 
 describe("request", () => {
   it("merges parts that touch and carries tracks and output", () => {
-    const tracks = [{ volume_percent: 100, in_mix: true, muted: false, clean_voice: false }];
+    const tracks = [{ volume_percent: 100, in_mix: true, muted: false, clean_voice: false, mono: false, balance: 0 }];
     const request = buildRequest([{ start: 0, end: 5 }, { start: 5, end: 8 }, { start: 12, end: 14 }], tracks, "Copy");
     expect(request).toEqual({ keep: [{ start: 0, end: 8 }, { start: 12, end: 14 }], tracks, output: "Copy" });
     expect(mergeTouching([])).toEqual([]);

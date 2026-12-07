@@ -26,6 +26,26 @@ impl HostService {
         let command = hotkeys::command(action, &self.status_now());
         self.execute(&command)
     }
+
+    /// Saves the last `seconds`. `accepted` runs once the clip is frozen, before the slow write,
+    /// and not at all when there is nothing to save.
+    pub fn save(&self, seconds: u32, accepted: impl FnOnce()) -> ReplyCode {
+        let pending = self.lifecycle().begin_save(seconds);
+        match pending {
+            Ok(pending) => {
+                accepted();
+                // Writing happens unlocked, so status and hotkeys keep answering.
+                let (partial, written) = pending.write();
+                let code = self.lifecycle().finish_save(&partial, written);
+                if code == ReplyCode::Ok {
+                    // The thumbnail is a convenience: a failure never fails the save.
+                    let _ = naddle_windows::write_thumbnail(&partial.with_extension(""));
+                }
+                code
+            }
+            Err(code) => code,
+        }
+    }
 }
 
 impl HostHandler for HostService {
@@ -35,20 +55,7 @@ impl HostHandler for HostService {
 
     fn execute(&self, command: &HostCommand) -> ReplyCode {
         if let HostCommand::SaveReplay { seconds } = *command {
-            let pending = self.lifecycle().begin_save(seconds);
-            return match pending {
-                Ok(pending) => {
-                    // Writing happens unlocked, so status and hotkeys keep answering.
-                    let (partial, written) = pending.write();
-                    let code = self.lifecycle().finish_save(&partial, written);
-                    if code == ReplyCode::Ok {
-                        // The thumbnail is a convenience: a failure never fails the save.
-                        let _ = naddle_windows::write_thumbnail(&partial.with_extension(""));
-                    }
-                    code
-                }
-                Err(code) => code,
-            };
+            return self.save(seconds, || {});
         }
         let mut host = self.lifecycle();
         match *command {
