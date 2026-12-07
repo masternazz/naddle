@@ -54,8 +54,10 @@ try {
   Shot 'overlay-dot'
   $before = (Get-Process -Id $host_.Id).PrivateMemorySize64
 
-  Chord 0x78; Start-Sleep 2   # Ctrl+Shift+F9, a save in the copied settings
-  Write-Output "after save: $(Overlays)"
+  Chord 0x78   # Ctrl+Shift+F9, a save in the copied settings
+  # The message comes when the clip is written: a few seconds with the VM's processor encoder.
+  for ($n = 0; $n -lt 16 -and -not ((Overlays) -match ' [1-9][0-9]{2}x'); $n++) { Start-Sleep -Milliseconds 500 }
+  Write-Output "after save: $(Overlays) ($($n / 2) s)"
   Check 'message shows after a save' ((Overlays) -match ' [1-9][0-9]{2}x')
   Shot 'overlay-saved'
   Check 'game keeps the focus after a save' ((Front) -eq 'Notepad')

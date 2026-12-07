@@ -37,7 +37,8 @@ function Publish($tag, $hash) {
     @{ name = 'SHA256SUMS.txt'; size = 90; browser_download_url = 'http://localhost:8765/sums' }
   )
   $release = @{ tag_name = $tag; draft = $false; prerelease = $true; body = "Test notes <b>not bold</b>`n- line two"; assets = $assets }
-  Set-Content "$site\releases" (ConvertTo-Json @($release) -Depth 5) -Encoding UTF8
+  # Without a byte order mark, as GitHub sends it (PowerShell 5 adds one with -Encoding UTF8).
+  [IO.File]::WriteAllText("$site\releases", (ConvertTo-Json @($release) -Depth 5), (New-Object Text.UTF8Encoding $false))
   Set-Content "$site\sums" "$hash  $name" -Encoding ASCII
 }
 # Studio from the install folder, told to ask the fake GitHub.

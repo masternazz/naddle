@@ -7,6 +7,22 @@ mod edit_commands;
 /// The same name as in tauri.conf.json.
 const WINDOW_CLASS: &str = "NaddleStudio";
 
+/// On a small screen (1366x768, 1280x800) the window is taller than the space above the taskbar,
+/// and its bottom would be cut off: it opens maximized there instead.
+fn fit_screen(app: &tauri::App) {
+    use tauri::Manager;
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let (Ok(size), Ok(Some(monitor))) = (window.outer_size(), window.current_monitor()) else {
+        return;
+    };
+    let area = monitor.work_area().size;
+    if size.width > area.width || size.height > area.height {
+        let _ = window.maximize();
+    }
+}
+
 fn main() {
     // One window, however Naddle is opened.
     if naddle_windows::show_running_copy(WINDOW_CLASS) {
@@ -17,6 +33,7 @@ fn main() {
             // Unreadable settings are reported by the window, so they must not stop it opening.
             let _ = commands::allow_clip_folder(app.handle());
             let _ = edit_commands::prepare_previews(app.handle());
+            fit_screen(app);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

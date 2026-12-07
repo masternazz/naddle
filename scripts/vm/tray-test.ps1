@@ -40,12 +40,14 @@ function Click($element, [switch]$Right) {
 function Tray-Icon {
   $desktop = [Windows.Automation.AutomationElement]::RootElement
   foreach ($try in 1, 2) {
+    $arrow = $null
     foreach ($bar in $desktop.FindAll('Children', $true_)) {
       if ($bar.Current.ClassName -notin 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland') { continue }
       $all = $bar.FindAll('Descendants', $true_)
       $icon = $all | Where-Object { $_.Current.Name -like '*Naddle:*' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } | Select-Object -First 1
       if ($icon -and -not $icon.Current.BoundingRectangle.IsEmpty) { return $icon }
-      $arrow = $all | Where-Object { $_.Current.Name -like '*hidden icons*' } | Select-Object -First 1
+      # Kept from whichever taskbar window has it; the windows come in no fixed order.
+      if (-not $arrow) { $arrow = $all | Where-Object { $_.Current.Name -like '*hidden icons*' } | Select-Object -First 1 }
     }
     if ($try -eq 1 -and $arrow) { Click $arrow; Start-Sleep 2 }
   }
