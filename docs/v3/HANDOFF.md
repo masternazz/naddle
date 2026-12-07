@@ -35,7 +35,7 @@ All under `H:\vscode\_archive\`. `main` and `feat/naddle-v3` are pushed and the 
 | `naddle` | base checkout | has an uncommitted `apps/recorder-host/main.cpp`; leave it alone |
 
 GitHub `masternazz/naddle` is public (since 2026-12-04). Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 and
-v0.4.0-alpha.1 and v0.5.0-alpha.1 (V3, the first with a setup and an updater).
+v0.4.0-alpha.1, v0.5.0-alpha.1 (V3, the first with a setup and an updater) and v0.5.1-alpha.1 (the long-recording key).
 
 **Installed on the owner's PC on 2026-12-03** (updated to 0.4.0 the same evening with their yes, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
 default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
@@ -126,3 +126,9 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - The owner's installed V3 may be recording: ask before closing or updating it.
 - Do not replace the installed V2 copy at `I:\Downloads\Naddle-0.1.0`, or touch real
   `Videos\Naddle` data in tests.
+
+**Long-recording key (0.5.1, 2026-12-07).** Ctrl+Shift+F11 starts and stops a session recording of whatever source Settings
+uses (F12 is reserved by Windows). Older settings get it once when loaded, if no key records yet and the chord is free
+(`record_key_offered`); it is written only with the next normal save. While a game or chosen window is recorded, the
+overlay dot shows "REC 12:34". On Auto Game with no game the key says why nothing is recorded. VM check:
+`scripts/vm/record-test.ps1`.

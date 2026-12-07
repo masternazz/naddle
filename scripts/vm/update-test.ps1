@@ -6,8 +6,9 @@
 #
 # Needs in C:\naddle (with studio-common.ps1 and this script):
 #   Naddle-Setup-<version>.exe   from scripts\package-v3.ps1; installed first.
-#   update\Naddle-Setup-0.5.1.exe the "new version": the same programs, packaged as 0.5.1, made with
-#     ISCC /DAppVersion=0.5.1 /DVersionNumber=0.5.1.0 /DStageDir=out\package\Naddle-V3-<version>
+#   update\Naddle-Setup-<newer>.exe the "new version" (only one there): the same programs, packaged with a
+#     higher version, made with
+#     ISCC /DAppVersion=<newer> /DVersionNumber=<newer>.0 /DStageDir=out\package\Naddle-V3-<version>
 #          /DOutDir=out\vm-update scripts\setup\naddle.iss
 # Start it like run-test.sh does, in the desktop session:
 #   schtasks /create /f /tn naddle-update /sc once /st 23:59 /it /ru naddle /tr "powershell -NoProfile
@@ -21,7 +22,8 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 $target = "$env:LOCALAPPDATA\Programs\Naddle V3"
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{4AB36758-95EC-4646-806E-63EECF417078}_is1'
 $old = (Get-ChildItem C:\naddle\Naddle-Setup-*.exe | Select-Object -First 1).FullName
-$new = 'C:\naddle\update\Naddle-Setup-0.5.1.exe'
+$new = (Get-ChildItem C:\naddle\update\Naddle-Setup-*.exe | Select-Object -First 1).FullName
+$v = [IO.Path]::GetFileNameWithoutExtension($new) -replace '^Naddle-Setup-', ''
 $site = 'C:\naddle\update\site'
 $url = 'http://localhost:8765/releases'
 function Check($name, $ok) { Write-Output ("{0}: {1}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name) }
@@ -30,7 +32,7 @@ function Studios { @(Get-Process naddle-studio -ErrorAction SilentlyContinue) }
 
 # What the fake GitHub lists: one release with the setup and SHA256SUMS.txt.
 function Publish($tag, $hash) {
-  $name = 'Naddle-Setup-0.5.1.exe'
+  $name = "Naddle-Setup-$v.exe"
   $size = (Get-Item "$site\setup").Length
   $assets = @(
     @{ name = $name; size = $size; browser_download_url = 'http://localhost:8765/setup' },
@@ -82,7 +84,7 @@ try {
   $p = Start-Process $old -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
   $null = $p.Handle; $p.WaitForExit()
   $before = Installed
-  Check "old version installed ($before)" ($p.ExitCode -eq 0 -and $before -and $before -ne '0.5.1')
+  Check "old version installed ($before)" ($p.ExitCode -eq 0 -and $before -and $before -ne $v)
   Start-Sleep 4
   Studios | Stop-Process -Force
 
@@ -115,20 +117,20 @@ try {
   Check 'fake GitHub runs' ($server.State -eq 'Running')
 
   # 1. Nothing is asked until the button is pressed; then it is offered, with the notes as plain text.
-  Publish 'v0.5.1-alpha.1' $good
+  Publish "v$v-alpha.1" $good
   $studio = Open-Updater
   Open-Updates
   Start-Sleep 5
   Check 'no request before the button' ((Asked) -eq 0)
   Check 'current version shown' (Shows 'Naddle 0.5.*')
   Press 'Check for updates'
-  Check 'update offered' (Shows 'Naddle 0.5.1-alpha.1 is available.')
+  Check 'update offered' (Shows "Naddle $v-alpha.1 is available.")
   Check 'notes shown as text' (Shows '*<b>not bold</b>*')
   Shot 'update-offered'
   Check 'asked with the User-Agent' ((Get-Content "$site\requests.log") -match '^releases Naddle/')
 
   # 2. A wrong checksum is refused and nothing is installed.
-  Publish 'v0.5.1-alpha.1' ('0' * 64)
+  Publish "v$v-alpha.1" ('0' * 64)
   Press 'Update now'
   Check 'wrong checksum refused' (Shows 'Not updated:*checksum*')
   Shot 'update-refused'
@@ -136,12 +138,12 @@ try {
   Check 'setup was downloaded to compare' (@(Get-Content "$site\requests.log" | Where-Object { $_ -like 'setup *' }).Count -eq 1)
 
   # 3. Update now installs it, and Naddle opens again on the new version.
-  Publish 'v0.5.1-alpha.1' $good
+  Publish "v$v-alpha.1" $good
   $clicked = Get-Date
   Press 'Update now'
-  for ($n = 0; $n -lt 180 -and -not ((Installed) -eq '0.5.1' -and (Studios | Where-Object { $_.StartTime -gt $clicked })); $n++) { Start-Sleep 1 }
+  for ($n = 0; $n -lt 180 -and -not ((Installed) -eq $v -and (Studios | Where-Object { $_.StartTime -gt $clicked })); $n++) { Start-Sleep 1 }
   Check 'old Studio closed' ($studio.HasExited)
-  Check 'new version installed' ((Installed) -eq '0.5.1')
+  Check 'new version installed' ((Installed) -eq $v)
   $reopened = @(Studios | Where-Object { $_.StartTime -gt $clicked })
   $asked = Asked
   Check 'Naddle opened again from the install folder' ($reopened.Count -eq 1 -and $reopened[0].Path -eq "$target\naddle-studio.exe")

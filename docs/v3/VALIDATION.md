@@ -114,3 +114,11 @@ On VM 159 with `Naddle-Setup-0.5.0.exe` (`scripts/vm/*-test.ps1`, on the VM only
 Covered by tests only, not by ear or on a real PC: Mono and balance in the editor (a left-only test microphone
 comes out in both ears in the copy, the sharing export and the mix), the save sound and choosing a WAV file.
 The save sound can be heard in the next clip when a channel records System sound or an output device.
+
+## 0.5.1, 2026-12-07
+
+All automated checks pass (Studio 88). On VM 159 with `Naddle-Setup-0.5.1.exe`: setup 29, updater 18 (0.5.1 to a
+stand-in 0.5.2), tray and window 13, overlay 10, and the long-recording key 4 (`record-test.ps1`): from settings
+without a recording key the key is added, Ctrl+Shift+F11 over Notepad shows "REC 0:04" on the overlay, a second press
+saves the recording, and the settings file is not rewritten. A frame of that recording shows only the Notepad window,
+without the overlay. Not tried with a real game.
