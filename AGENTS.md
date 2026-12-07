@@ -2,7 +2,7 @@
 
 Windows-first instant replay / game-clipping app.
 
-> **Status: alpha (0.4.0), usable, unsigned.** V3 is the current version: a Rust recorder in `rust/` and a
+> **Status: alpha (0.5.0), usable, unsigned.** V3 is the current version: a Rust recorder in `rust/` and a
 > Tauri/React desktop app in `studio/`. V2, the older C++ version, is still in `engine/` and `apps/`.
 > Don't claim more than `docs/v3/VALIDATION.md` says was tested.
 

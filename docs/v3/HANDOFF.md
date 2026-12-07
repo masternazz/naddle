@@ -35,7 +35,7 @@ All under `H:\vscode\_archive\`. `main` and `feat/naddle-v3` are pushed and the 
 | `naddle` | base checkout | has an uncommitted `apps/recorder-host/main.cpp`; leave it alone |
 
 GitHub `masternazz/naddle` is public (since 2026-12-04). Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 and
-v0.4.0-alpha.1 (V3).
+v0.4.0-alpha.1 and v0.5.0-alpha.1 (V3, the first with a setup and an updater).
 
 **Installed on the owner's PC on 2026-12-03** (updated to 0.4.0 the same evening with their yes, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
 default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
@@ -68,9 +68,15 @@ different scaling and the recording behind the open panel still need the VM or t
 **Updater (2026-12-07, branch `feat/updater`).** Only under Settings, Advanced, Updates, and only on a button press: Check
 for updates asks GitHub (test versions included by default), and Update now downloads the setup, checks it against the
 release's `SHA256SUMS.txt` and runs it silently, and Naddle opens again. No automatic checks or prompts, by the owner's
-choice. How it works, the release steps and its limits: `DEVELOPMENT.md`, Updates. Unit tests and a download from a local test server pass; the whole flow
-(`scripts/vm/update-test.ps1`) has not been run in the VM yet, and nothing was installed or started on the owner's PC.
-The first release that can update itself is the first one with this code: 0.4.0 has no updater.
+choice. How it works, the release steps and its limits: `DEVELOPMENT.md`, Updates. The whole flow passes in the VM against a
+fake GitHub (`scripts/vm/update-test.ps1`). 0.4.0 has no updater, so its users install 0.5.0 by hand once. Each
+release needs a higher program version: a test release with the same version is never offered.
+
+**Editor Mono and balance, save sound (2026-12-07).** Recording is unchanged. In the editor each track has Stereo /
+Mono and a balance; Mono uses `naddle_core::Downmix`, which keeps a one-sided microphone at its level in both ears.
+They apply to the copy, the sharing export and the rebuilt mix. The save sound is Naddle's own (170 ms, made in
+code, played from memory, so it is heard with Windows sounds off) or the user's WAV, with a volume. Only tests cover
+these; the owner has not heard them yet.
 
 ## Next steps
 

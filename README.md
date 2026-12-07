@@ -35,6 +35,9 @@ Naddle in 100 seconds (voice: elevenlabs.io) · [1080p file](https://github.com/
 
 Open **Naddle V3** from the Start menu for your clips and settings. Uninstalling keeps your clips.
 
+To update, open Settings, Advanced and press **Check for updates**. Naddle never checks by itself. 0.4.0 has no
+updater, so install 0.5.0 from Releases once by hand.
+
 Windows may warn you because the files are not signed. If Smart App Control is on, it can block Naddle, and Windows
 has no way to allow a single app.
 
@@ -46,12 +49,14 @@ has no way to allow a single app.
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F9</kbd> | 60 seconds |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F10</kbd> | 2 minutes |
 
-You can change the keys, and set the lengths from 5 seconds to 20 minutes. There are optional keys for pausing,
+A short sound tells you the clip was taken. You can turn it down or off, or pick your own WAV file. You can change
+the keys, and set the lengths from 5 seconds to 20 minutes. There are optional keys for pausing,
 for markers and for recording a whole session.
 
 ## Cut it
 
-Trim the ends, take out the boring middle and turn each track up or down. A full-quality copy does not re-encode the
+Trim the ends, take out the boring middle and turn each track up or down. Each track also has a left/right balance
+and a Mono switch, so a microphone that only plays in one ear comes out in both. A full-quality copy does not re-encode the
 picture, and your original is never changed.
 
 ![The editor with the middle of a clip cut out and a volume for game, voice chat and microphone](docs/images/editor.png)

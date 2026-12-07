@@ -86,7 +86,6 @@ recording; V2 settings import and undo. All on the desktop.
   Settings says so.
 - MP4 sound tracks have no names, so players show them by number; each channel is its own track.
 - Store apps are recorded with the whole output's sound.
-- No update screen.
 
 ## Release package 0.4.0-alpha.1, 2026-12-04
 
@@ -94,3 +93,24 @@ recording; V2 settings import and undo. All on the desktop.
 - Package built without a user name or build path in the programs; same nine files as before.
 - On VM 159 with this package: all 17 installer checks pass; after a reboot and sign-in the recorder starts
   from the Run entry and `recorder.log` shows the start; uninstall removes everything and keeps settings.
+
+## 0.5.0, 2026-12-07
+
+Automated: `cargo fmt --check`, `clippy -D warnings`, the Rust workspace and src-tauri tests (2), `tsc`, Studio
+(86) and `scripts/check-anticheat.ps1` all pass.
+
+On VM 159 with `Naddle-Setup-0.5.0.exe` (`scripts/vm/*-test.ps1`, on the VM only):
+
+- Setup, 29 checks: install, upgrade over the zip install and with Naddle running, the sign-in choice kept,
+  uninstall. A VM that once had Naddle installed from an elevated shell asked for administrator rights on
+  uninstall; from a clean state it does not.
+- Updater, 18 checks against a fake GitHub on localhost: nothing is asked before Check for updates; a test
+  version is offered with its notes as plain text; a wrong checksum is refused and nothing is installed; Update
+  now installs it and Naddle opens again on the new version; up to date says so. The real GitHub is not used.
+- Tray and one window, 12 checks; the overlay over Notepad, 10 checks.
+- Fixed on the way: Studio was taller than a 1280x800 screen and covered the taskbar; it now opens maximized
+  when it does not fit.
+
+Covered by tests only, not by ear or on a real PC: Mono and balance in the editor (a left-only test microphone
+comes out in both ears in the copy, the sharing export and the mix), the save sound and choosing a WAV file.
+The save sound can be heard in the next clip when a channel records System sound or an output device.
