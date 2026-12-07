@@ -68,3 +68,41 @@ The setup closes the running Naddle in the install folder (WM_CLOSE, then a forc
 Run value `Naddle V3` as the person left it, can turn off V2's sign-in entry (restored on uninstall), and refuses to
 run when started from a packaged (Store) app, whose registry writes stay private. Silent: `/VERYSILENT
 /SUPPRESSMSGBOXES /NORESTART /TASKS=autostart,desktopicon,v2off`. Test it in the VM with `scripts/vm/install-test.ps1`.
+`/REOPEN` opens Naddle when a silent setup is done; the updater passes it.
+
+## Updates
+
+Studio looks at `https://api.github.com/repos/masternazz/naddle/releases` when it opens and once a day while it is open;
+the recorder once a day, first 5 minutes after it starts and never while a clip is written, and it pops up
+"Naddle <version> is available. Open Naddle to update." once per version, plus a line in its tray menu. The request is a
+plain GET with `User-Agent: Naddle/<version>`. Settings, Advanced: "Check for updates" and "Include test versions
+(alpha, beta)", both on by default (`updates` in `config.json`). The recorder keeps its last check and the versions it
+announced in `update.json` beside the settings. A failed check only writes a line to `recorder.log`.
+
+- Version choice (`naddle-core` `update.rs`): drafts are skipped; the tag without its `v` is compared by semver rules, so
+  `0.5.0-alpha.1` < `0.5.0-alpha.2` < `0.5.0` < `0.5.1-alpha.1`; a pre-release tag, or a release marked pre-release on
+  GitHub, is a test version. The highest one above the running version wins. The running version is the program's
+  version (`0.5.0`), not the tag it was released as, so `v0.5.0-alpha.2` is not offered to someone on 0.5.0: give every
+  release its own program version.
+- Update now (Studio): reads the list again, takes that release's `Naddle-Setup-<version>.exe` (the tag's version, or
+  the program version the packaging script uses) and `SHA256SUMS.txt`, downloads the setup into a new folder under
+  `%TEMP%` (GitHub's redirect to its download host is followed, never from https to http), checks its size against the
+  list and its SHA-256 against the line for that file, and stops with a message if anything is missing or does not
+  match. Then it starts the setup with `/SILENT /SUPPRESSMSGBOXES /NORESTART /REOPEN` and quits. The setup closes the
+  recorder, installs, starts the recorder and opens Studio again.
+- Testing: `NADDLE_UPDATE_URL` replaces the list's address, and only while it is set `http://localhost` and
+  `http://127.0.0.1` are allowed besides https. `cargo test` covers the version choice, the checksum file and a download
+  from a local server; `cargo test -p naddle-windows -- --ignored real_github` asks the real GitHub.
+  `scripts/vm/update-test.ps1` checks the whole flow in the VM against a fake GitHub on localhost (its header says how
+  to run it).
+- Security: the setup is not signed, and the checksum comes from the same release. It catches a broken or cut-off
+  download, not a compromised GitHub account, which could replace both files. Code signing (and checking the signature
+  before starting the setup) is the real fix.
+
+### Making a release
+
+1. Set the new version everywhere (above) and run `scripts\package-v3.ps1`. It writes `out\package\Naddle-Setup-<version>.exe`
+   and `out\package\SHA256SUMS.txt`.
+2. Tag the commit `v<version>`, with `-alpha.N` or `-beta.N` for a test version: `v0.5.0-alpha.1`.
+3. Make the GitHub release from that tag, attach both files, and tick "Set as a pre-release" for a test version.
+   Publish it; drafts are not offered. Without both files Update now refuses to install.

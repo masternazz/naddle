@@ -129,7 +129,9 @@ any anti-cheat, so there is no promise.
 
 **Privacy.** No account, no cloud, no upload. When you switch away from the game, the picture goes black and only your
 microphone is kept, so your desktop stays out of the clip. You can change that. One small log on your PC holds the times
-the recorder started and why it stopped.
+the recorder started and why it stopped. Once a day, and when you open it, Naddle asks GitHub whether there is a newer
+version: a plain request for the list of releases that names only Naddle's version, while GitHub sees your IP address as
+with any website. Nothing is installed until you click Update now. Settings, Advanced, turns the check off.
 
 **Which games.** Full-screen and borderless games are found by themselves. Add a profile for a windowed game, or to
 give one game its own quality. HDR games are saved as normal SDR video.

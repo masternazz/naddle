@@ -65,6 +65,13 @@ built and what it cannot do. Its drawing, its keys, its sliders and its settings
 windows on a desktop that is never shown. Nobody has seen it over a game yet: the focus, the mouse, two displays with
 different scaling and the recording behind the open panel still need the VM or the owner.
 
+**Updater (2026-12-07, branch `feat/updater`).** Studio and the recorder look for a newer release on GitHub once a day
+(test versions included by default; both switches under Settings, Advanced); Studio's Update now downloads the setup,
+checks it against the release's `SHA256SUMS.txt` and runs it silently, and Naddle opens again. How it works, the release
+steps and its limits: `DEVELOPMENT.md`, Updates. Unit tests and a download from a local test server pass; the whole flow
+(`scripts/vm/update-test.ps1`) has not been run in the VM yet, and nothing was installed or started on the owner's PC.
+The first release that can update itself is the first one with this code: 0.4.0 has no updater.
+
 ## Next steps
 
 1. With the owner, optional: one Discord call while recording, and one evening of normal play. Everything else in
