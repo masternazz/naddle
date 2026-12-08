@@ -9,6 +9,7 @@ import { Viewer } from "./library/Viewer";
 type Shelf = "All" | "Favorites" | "Trash";
 
 const AGES: [number, string][] = [[7, "a week"], [30, "a month"], [90, "3 months"], [365, "a year"]];
+type Sort = "Newest" | "Biggest";
 const count = (n: number) => `${n} ${n === 1 ? "clip" : "clips"}`;
 
 export function filterClips(clips: Clip[], shelf: Shelf, game: string, search: string): Clip[] {
@@ -136,12 +137,18 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
   const [anchor, setAnchor] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [sort, setSort] = useState<Sort>("Newest");
+  const [emptying, setEmptying] = useState(false);
   const games = useMemo(() => [...new Set(clips.map((c) => c.game))].sort(), [clips]);
   const shown = filterClips(clips, shelf, game, search);
   const current = shown.find((clip) => clip.path === selected) ?? null;
-  const groups = sessions(nestEdits(shown));
+  const groups = sort === "Newest" ? sessions(nestEdits(shown)) : null;
   // Every card in the order it is shown: for the arrow keys and Shift-click.
-  const order = groups.flatMap((s) => s.items.flatMap((item) => [item.clip, ...item.edits]));
+  const order = groups
+    ? groups.flatMap((s) => s.items.flatMap((item) => [item.clip, ...item.edits]))
+    : [...shown].sort((a, b) => b.bytes - a.bytes);
+  const trashed = clips.filter((clip) => clip.trashed);
+  const trashBytes = trashed.reduce((sum, clip) => sum + clip.bytes, 0);
   // Picked clips still shown; a filter may have hidden some since.
   const chosen = order.filter((clip) => picked.has(clip.path)).map((clip) => clip.path);
   const click = (clip: Clip, e: MouseEvent) => {
@@ -194,7 +201,7 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
     setNote(null);
   };
   const card = (clip: Clip, edit = false) => (
-    <Card key={clip.path} clip={clip} edit={edit} withGame={false} pressed={selected === clip.path || picked.has(clip.path)}
+    <Card key={clip.path} clip={clip} edit={edit} withGame={groups === null} pressed={selected === clip.path || picked.has(clip.path)}
       onClick={(e) => click(clip, e)} onOpen={() => !clip.trashed && onEdit(clip)} />
   );
 
@@ -249,6 +256,10 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
               <option key={name}>{name}</option>
             ))}
           </select>
+          <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+            <option value="Newest">Newest</option>
+            <option value="Biggest">Biggest</option>
+          </select>
           <input type="search" aria-label="Search clips" placeholder="Search clips" value={search}
             onChange={(e) => setSearch(e.target.value)} />
           <button aria-pressed={choosing} onClick={() => setChoosing((on) => !on)}>Select</button>
@@ -284,6 +295,27 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
         </div>
       )}
 
+      {shelf === "Trash" && trashed.length > 0 && (
+        <div className="actions">
+          <span className="note">{count(trashed.length)}, {size(trashBytes)}</span>
+          <button onClick={() => setEmptying(true)}>Empty trash</button>
+        </div>
+      )}
+      {emptying && (
+        <div className="leave" role="alertdialog" aria-label="Empty the trash?">
+          <p>Move {count(trashed.length)} ({size(trashBytes)}) to the Windows Recycle Bin? You can still get them back from there.</p>
+          <div className="actions">
+            <button onClick={() => setEmptying(false)}>Cancel</button>
+            <button className="primary" onClick={() => {
+              setEmptying(false);
+              void run(() => api.emptyTrash(), "The trash is empty. The clips are in the Windows Recycle Bin.");
+            }}>
+              Move to the Recycle Bin
+            </button>
+          </div>
+        </div>
+      )}
+
       {current && <Viewer key={current.path} clip={current} run={run} onEdit={onEdit} onRenamed={setSelected} />}
 
       {shown.length === 0 ? (
@@ -291,14 +323,14 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
           {shelf === "Trash" ? "The trash is empty." : "No clips here yet. Save a replay with Ctrl+Shift+F8."}
         </p>
       ) : (
-        groups.map((session) => (
+        groups ? groups.map((session) => (
           <section key={`${session.game} ${session.startMs}`} className="session">
             <h2>{sessionTitle(session)}</h2>
             <ul className="grid">
               {session.items.flatMap((item) => [card(item.clip), ...item.edits.map((e) => card(e, true))])}
             </ul>
           </section>
-        ))
+        )) : <ul className="grid">{order.map((clip) => card(clip))}</ul>
       )}
     </div>
   );

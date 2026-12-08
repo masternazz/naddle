@@ -68,6 +68,7 @@ fn main() {
             commands::set_favorite,
             commands::trash_clip,
             commands::restore_clip,
+            commands::empty_trash,
             commands::rename_clip,
             commands::reveal_clip,
             commands::thumbnail,

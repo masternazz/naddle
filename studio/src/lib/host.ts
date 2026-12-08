@@ -24,6 +24,8 @@ export interface Api {
   setFavorite(path: string, favorite: boolean): Promise<void>;
   trash(path: string): Promise<void>;
   restore(path: string): Promise<void>;
+  /** Moves everything in the trash to the Windows Recycle Bin. */
+  emptyTrash(): Promise<void>;
   /** Gives the clip a new name and returns its new path. */
   rename(path: string, name: string): Promise<string>;
   reveal(path: string): Promise<void>;
@@ -75,6 +77,7 @@ const tauriApi: Api = {
   setFavorite: (path, favorite) => invoke("set_favorite", { path, favorite }),
   trash: (path) => invoke("trash_clip", { path }),
   restore: (path) => invoke("restore_clip", { path }),
+  emptyTrash: () => invoke("empty_trash"),
   rename: (path, name) => invoke("rename_clip", { path, name }),
   reveal: (path) => invoke("reveal_clip", { path }),
   clipDetails: (path) => invoke("clip_details", { path }),

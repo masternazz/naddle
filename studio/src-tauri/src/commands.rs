@@ -549,3 +549,21 @@ pub async fn install_update(
     app.exit(0);
     Ok(())
 }
+
+/// Moves everything in the trash to the Windows Recycle Bin, from where it can still be restored.
+#[tauri::command]
+pub async fn empty_trash() -> Outcome<()> {
+    let root = load_config()?.clip_root;
+    let done = tauri::async_runtime::spawn_blocking(move || {
+        naddle_core::empty_trash(&root, |path| naddle_windows::recycle(path).map_err(text))
+    })
+    .await
+    .map_err(text)?;
+    match done.left.first() {
+        None => Ok(()),
+        Some((_, why)) => Err(format!(
+            "{} of the clips could not be moved to the Recycle Bin and stay in the trash: {why}",
+            done.left.len()
+        )),
+    }
+}

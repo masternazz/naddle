@@ -168,6 +168,7 @@ export function demoApi(): Api {
     setFavorite: async (path, favorite) => change(path, { favorite }),
     trash: async (path) => change(path, { trashed: true }),
     restore: async (path) => change(path, { trashed: false }),
+    emptyTrash: async () => { clips = clips.filter((clip) => !clip.trashed); },
     rename: async (path, name) => {
       const next = `${path.slice(0, path.lastIndexOf("\\") + 1)}${name}.mp4`;
       change(path, { path: next, name });

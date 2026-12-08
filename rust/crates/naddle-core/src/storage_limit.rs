@@ -60,6 +60,35 @@ impl Recycled {
     }
 }
 
+/// Moves one clip, then its thumbnail and info file, with `recycle`. The clip failing is the
+/// error; a companion that stays behind is harmless.
+fn recycle_clip(
+    path: &Path,
+    recycle: &mut impl FnMut(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    recycle(path)?;
+    for companion in companion_paths(path).iter().filter(|p| p.is_file()) {
+        let _ = recycle(companion);
+    }
+    Ok(())
+}
+
+/// Moves every clip in the trash, favorites too, to the Recycle Bin. `recycle` must fail rather
+/// than delete for good; a clip it refuses stays in the trash.
+pub fn empty_trash(root: &Path, mut recycle: impl FnMut(&Path) -> Result<(), String>) -> Recycled {
+    let mut done = Recycled::default();
+    let Ok(clips) = scan(root, &Favorites::default()) else {
+        return done;
+    };
+    for clip in clips.into_iter().filter(|clip| clip.trashed) {
+        match recycle_clip(&clip.path, &mut recycle) {
+            Ok(()) => done.moved += 1,
+            Err(why) => done.left.push((clip.path, why)),
+        }
+    }
+    done
+}
+
 /// Brings the clip folder under `limit_bytes`. `recycle` moves one file to the Recycle Bin, and
 /// must fail rather than delete for good. A clip it refuses stays, still counts toward the
 /// total, and the next oldest is tried instead. Thumbnails and marker files follow their clip,
@@ -81,12 +110,9 @@ pub fn enforce_storage_limit(
             return done;
         }
         for path in plan {
-            match recycle(&path) {
+            match recycle_clip(&path, &mut recycle) {
                 Ok(()) => {
                     done.moved += 1;
-                    for companion in companion_paths(&path).iter().filter(|p| p.is_file()) {
-                        let _ = recycle(companion);
-                    }
                     clips.retain(|c| c.path != path);
                 }
                 Err(why) => {
@@ -238,6 +264,37 @@ mod tests {
         });
         assert_eq!(outcome, Recycled::default());
         assert!(outcome.notice().is_none());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn emptying_the_trash_recycles_each_trashed_clip_with_its_companions() {
+        let root = folder("empty");
+        let kept = write(&root, "kept", 10, 100);
+        let binned = write(&root, "binned", 10, 200);
+        let refused = write(&root, "refused", 10, 300);
+        let info = ClipInfo {
+            markers: vec![std::time::Duration::from_secs(1)],
+            ..ClipInfo::default()
+        };
+        write_info(&binned, &info).unwrap();
+        let binned = crate::trash(&root, &binned).unwrap();
+        let refused = crate::trash(&root, &refused).unwrap();
+        let mut seen = Vec::new();
+        // Nothing is ever deleted here: the fake only records what it was asked to move.
+        let done = empty_trash(&root, |p| {
+            seen.push(p.to_path_buf());
+            if p == refused {
+                Err("no bin".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(done.moved, 1);
+        assert_eq!(done.left, [(refused.clone(), "no bin".to_string())]);
+        assert!(seen.contains(&binned) && seen.contains(&crate::marker_path(&binned).unwrap()));
+        assert!(!seen.contains(&kept));
+        assert!(kept.is_file() && binned.is_file() && refused.is_file());
         fs::remove_dir_all(&root).unwrap();
     }
 }

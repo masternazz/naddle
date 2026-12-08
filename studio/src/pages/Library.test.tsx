@@ -169,3 +169,27 @@ describe("picking, fixes", () => {
     expect(screen.getByText("1 selected")).toBeTruthy();
   });
 });
+
+describe("cleaning up", () => {
+  it("empties the trash to the Recycle Bin after saying how much", async () => {
+    const list = (await api.clips()).map((clip, i) => ({ ...clip, trashed: i < 2 }));
+    vi.spyOn(api, "clips").mockResolvedValue(list);
+    const empty = vi.spyOn(api, "emptyTrash").mockResolvedValue();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Trash" }));
+    fireEvent.click(screen.getByRole("button", { name: "Empty trash" }));
+    const ask = screen.getByRole("alertdialog", { name: "Empty the trash?" });
+    expect(within(ask).getByText(/^Move 2 clips \(\d+ MB\) to the Windows Recycle Bin\?/)).toBeTruthy();
+    fireEvent.click(within(ask).getByRole("button", { name: "Move to the Recycle Bin" }));
+    await screen.findByText("The trash is empty. The clips are in the Windows Recycle Bin.");
+    expect(empty).toHaveBeenCalled();
+  });
+
+  it("sorts the biggest first, with the game on each card", async () => {
+    await page();
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort" }), { target: { value: "Biggest" } });
+    const cards = [...document.querySelectorAll<HTMLElement>("[data-path]")].map((card) => card.textContent ?? "");
+    expect(cards[0]).toContain("Desktop");
+    expect(screen.queryByRole("heading", { name: /clips?$/ })).toBeNull();
+  });
+});
