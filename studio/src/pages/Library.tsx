@@ -3,7 +3,7 @@ import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip } from "../lib/contracts";
 import { clock, size, when } from "../lib/format";
-import { cardName, nestEdits } from "../lib/library";
+import { cardName, nestEdits, sessions, sessionTitle } from "../lib/library";
 import { Viewer } from "./library/Viewer";
 
 type Shelf = "All" | "Favorites" | "Trash";
@@ -121,6 +121,13 @@ export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdi
   const games = useMemo(() => [...new Set(clips.map((c) => c.game))].sort(), [clips]);
   const shown = filterClips(clips, shelf, game, search);
   const current = shown.find((clip) => clip.path === selected) ?? null;
+  const groups = sessions(nestEdits(shown));
+  // Every card in the order it is shown: for the arrow keys and Shift-click.
+  const order = groups.flatMap((s) => s.items.flatMap((item) => [item.clip, ...item.edits]));
+  const card = (clip: Clip, edit = false) => (
+    <Card key={clip.path} clip={clip} edit={edit} withGame={false} pressed={selected === clip.path}
+      onClick={() => setSelected(clip.path)} />
+  );
 
   return (
     <div className="library">
@@ -152,12 +159,14 @@ export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdi
           {shelf === "Trash" ? "The trash is empty." : "No clips here yet. Save a replay with Ctrl+Shift+F8."}
         </p>
       ) : (
-        <ul className="grid">
-          {nestEdits(shown).flatMap(({ clip, edits }) => [clip, ...edits].map((one, i) => (
-            <Card key={one.path} clip={one} edit={i > 0} withGame pressed={selected === one.path}
-              onClick={() => setSelected(one.path)} />
-          )))}
-        </ul>
+        groups.map((session) => (
+          <section key={`${session.game} ${session.startMs}`} className="session">
+            <h2>{sessionTitle(session)}</h2>
+            <ul className="grid">
+              {session.items.flatMap((item) => [card(item.clip), ...item.edits.map((e) => card(e, true))])}
+            </ul>
+          </section>
+        ))
       )}
     </div>
   );

@@ -38,6 +38,12 @@ export function when(ms: number, now = Date.now()): string {
   return `${day} ${hourMinute(ms)}`;
 }
 
+/** A play session's day: "Tuesday 8 Dec". */
+export function longDay(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  return `${DAY_NAMES[d.getDay()]} ${date(d, now)}`;
+}
+
 /** What each state means and what the user can do about it. */
 export const PHASES: Record<Phase | "Offline", { title: string; help: string; tone: "ready" | "hold" | "fault" }> = {
   Offline: { title: "Recorder is not running", help: "Start it to keep a replay buffer.", tone: "fault" },

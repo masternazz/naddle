@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Clip } from "./contracts";
-import { cardName, nestEdits } from "./library";
+import { cardName, nestEdits, sessions, sessionTitle } from "./library";
 
 const base: Clip = {
   path: "C:\\c\\Valorant\\x.mp4", name: "", game: "Valorant", bytes: 1, modifiedMs: 0,
@@ -63,5 +63,23 @@ describe("edits", () => {
     ];
     const out = nestEdits(list).flatMap(({ clip, edits }) => [clip, ...edits]);
     expect(out.map((c) => c.path).sort()).toEqual(list.map((c) => c.path).sort());
+  });
+});
+
+describe("sessions", () => {
+  it("groups clips of one game less than 30 minutes apart, newest first", () => {
+    const now = new Date(2026, 11, 8, 23, 59).getTime();
+    const list = [at("Valorant", 23, 40), at("Deadlock", 23, 30), at("Valorant", 23, 15), at("Valorant", 21, 2), at("Valorant", 20, 40)];
+    const found = sessions(nestEdits(list));
+    expect(found.map((s) => [s.game, s.items.length])).toEqual([["Valorant", 2], ["Deadlock", 1], ["Valorant", 2]]);
+    expect(sessionTitle(found[0], now)).toBe("Tuesday 8 Dec · Valorant · 23:15-23:40 · 2 clips");
+    expect(sessionTitle(found[1], now)).toBe("Tuesday 8 Dec · Deadlock · 23:30 · 1 clip");
+  });
+
+  it("counts edits in their original's session", () => {
+    const original = at("Valorant", 21, 0);
+    const edit = at("Valorant", 23, 0, { name: "best bit", path: "C:\\c\\Valorant\\best bit.mp4", editedFrom: "21-0.mp4" });
+    const [only] = sessions(nestEdits([edit, original]));
+    expect(sessionTitle(only, new Date(2026, 11, 8, 23, 59).getTime())).toBe("Tuesday 8 Dec · Valorant · 21:00 · 2 clips");
   });
 });

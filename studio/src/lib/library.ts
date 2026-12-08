@@ -1,5 +1,6 @@
 // What the Library shows, worked out from the clip list alone.
 import type { Clip } from "./contracts";
+import { hourMinute, longDay } from "./format";
 
 /** A clip with the edits made from it. */
 export interface Item {
@@ -30,4 +31,41 @@ const SAVED_AT = /^(session )?\d{4}-\d\d-\d\d \d\d-\d\d-\d\d/;
 export function cardName(clip: Clip): string {
   const rest = clip.name.startsWith(`${clip.game} `) ? clip.name.slice(clip.game.length + 1) : clip.name;
   return rest.replace(SAVED_AT, (_saved, session?: string) => (session ? "Recording" : "Replay"));
+}
+
+/** Clips of one game less than this far apart are one play session. */
+const SESSION_GAP_MS = 30 * 60_000;
+
+export interface Session {
+  game: string;
+  startMs: number;
+  endMs: number;
+  items: Item[];
+}
+
+/** Play sessions, newest first. Edits count where their original is. */
+export function sessions(items: Item[]): Session[] {
+  const all: Session[] = [];
+  const open = new Map<string, Session>();
+  for (const item of [...items].sort((a, b) => b.clip.modifiedMs - a.clip.modifiedMs)) {
+    const { game, modifiedMs } = item.clip;
+    const last = open.get(game);
+    if (last && last.startMs - modifiedMs < SESSION_GAP_MS) {
+      last.items.push(item);
+      last.startMs = modifiedMs;
+    } else {
+      const session = { game, startMs: modifiedMs, endMs: modifiedMs, items: [item] };
+      open.set(game, session);
+      all.push(session);
+    }
+  }
+  return all;
+}
+
+/** "Tuesday 8 Dec · Valorant · 21:02-23:40 · 14 clips". */
+export function sessionTitle(session: Session, now = Date.now()): string {
+  const count = session.items.reduce((n, item) => n + 1 + item.edits.length, 0);
+  const [from, to] = [hourMinute(session.startMs), hourMinute(session.endMs)];
+  const times = from === to ? from : `${from}-${to}`;
+  return `${longDay(session.startMs, now)} · ${session.game} · ${times} · ${count} ${count === 1 ? "clip" : "clips"}`;
 }

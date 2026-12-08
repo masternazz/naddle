@@ -46,3 +46,12 @@ describe("edits", () => {
     expect(cards[edit]).toContain("Edited");
   });
 });
+
+describe("sessions", () => {
+  it("puts a header over each play session", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Library" }));
+    expect(await screen.findByRole("heading", { name: /· Deadlock · \d\d:\d\d · 2 clips$/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /· Rocket League · \d\d:\d\d · 1 clip$/ })).toBeTruthy();
+  });
+});
