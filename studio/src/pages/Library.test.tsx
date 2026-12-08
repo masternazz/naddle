@@ -59,7 +59,7 @@ describe("sessions", () => {
 
 const run: Run = async (action) => (await action(), true);
 async function page(props: Partial<Parameters<typeof Library>[0]> = {}) {
-  render(<Library clips={await api.clips()} run={run} onEdit={() => undefined} want={null} onWanted={() => undefined} {...props} />);
+  render(<Library clips={await api.clips()} run={run} onEdit={() => undefined} want={null} onWanted={() => undefined} saveKey="Ctrl+Shift+F8" {...props} />);
 }
 
 describe("moving around", () => {
@@ -191,5 +191,15 @@ describe("cleaning up", () => {
     const cards = [...document.querySelectorAll<HTMLElement>("[data-path]")].map((card) => card.textContent ?? "");
     expect(cards[0]).toContain("Desktop");
     expect(screen.queryByRole("heading", { name: /clips?$/ })).toBeNull();
+  });
+});
+
+describe("empty", () => {
+  it("names the real save key, or says to set one", async () => {
+    await page({ clips: [], saveKey: "Alt+F5" });
+    expect(screen.getByText("No clips here yet. Save a replay with Alt+F5.")).toBeTruthy();
+    cleanup();
+    await page({ clips: [], saveKey: null });
+    expect(screen.getByText("No clips here yet. Set a save key in Settings.")).toBeTruthy();
   });
 });

@@ -71,16 +71,28 @@ export function Timeline({ duration, parts, markers, copyLines, playhead, follow
     const box = inner.current?.getBoundingClientRect();
     return Math.min(duration, Math.max(0, (clientX - (box?.left ?? 0)) / pps));
   };
-  const seekFrom = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest("[data-handle], [data-marker]")) return;
-    onSeek(timeAt(e.clientX));
+  // Pressing on the ruler, the lane or a strip seeks, and dragging keeps seeking. The playhead
+  // lets the pointer through, so it is dragged the same way.
+  const scrubbing = useRef(false);
+  const scrub = {
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      if ((e.target as HTMLElement).closest("[data-handle], [data-marker]")) return;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      scrubbing.current = true;
+      onSeek(timeAt(e.clientX));
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (scrubbing.current) onSeek(timeAt(e.clientX));
+    },
+    onPointerUp: () => void (scrubbing.current = false),
+    onPointerCancel: () => void (scrubbing.current = false),
   };
   const current = partIndexAt(parts, playhead);
 
   return (
     <div className="tl" ref={scroller} style={{ overflowX: zoom === 1 ? "hidden" : "auto" }} onScroll={(e) => setLeft(e.currentTarget.scrollLeft)}>
       <div className="tl-in" ref={inner} style={{ width: content }}>
-        <div className="ruler" onPointerDown={seekFrom}>
+        <div className="ruler" {...scrub}>
           {ticks.map((t) => (
             <span key={t} className="tick-label" style={{ left: t * pps }}>{pps >= 8 && t % 1 !== 0 ? preciseClock(t) : clock(t)}</span>
           ))}
@@ -89,7 +101,7 @@ export function Timeline({ duration, parts, markers, copyLines, playhead, follow
               style={{ left: at * pps }} onClick={() => onSeek(at)} />
           ))}
         </div>
-        <div className="lane" onPointerDown={seekFrom}>
+        <div className="lane" {...scrub}>
           {removed.map((gap) => (
             <span key={gap.start} className="gap" title="Removed" style={{ left: gap.start * pps, width: (gap.end - gap.start) * pps }} />
           ))}
@@ -108,7 +120,7 @@ export function Timeline({ duration, parts, markers, copyLines, playhead, follow
         </div>
         {rows.map((row) => (
           <div key={row.key} className="trow" role="group" aria-label={row.name}>
-            <div className="strip" style={{ width: view, height: ROW_HEIGHT }} onPointerDown={seekFrom}>
+            <div className="strip" style={{ width: view, height: ROW_HEIGHT }} {...scrub}>
               <Waveform peaks={row.peaks} from={from} pxPerSecond={pps} width={view} height={ROW_HEIGHT} removed={removed}
                 dim={row.dim} label={`${row.name} sound`} />
               {row.status && <span className="strip-status">{row.status}</span>}

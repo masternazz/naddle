@@ -1,5 +1,5 @@
 // What the Library shows, worked out from the clip list alone.
-import type { Clip } from "./contracts";
+import type { Clip, HotkeyBinding } from "./contracts";
 import { hourMinute, longDay } from "./format";
 
 /** A clip with the edits made from it. */
@@ -81,4 +81,9 @@ const DAY_MS = 86_400_000;
 /** Paths of the clips saved more than `days` ago, favorites left out. */
 export function olderThan(clips: Clip[], days: number, now: number): string[] {
   return clips.filter((clip) => !clip.favorite && now - clip.modifiedMs > days * DAY_MS).map((clip) => clip.path);
+}
+
+/** The keys of the first save key, for hints; null when none saves a replay. */
+export function saveKey(hotkeys: HotkeyBinding[]): string | null {
+  return hotkeys.find(({ action }) => typeof action === "object" && "SaveReplay" in action)?.keys ?? null;
 }

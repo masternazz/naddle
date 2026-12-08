@@ -120,9 +120,11 @@ function Card({ clip, pressed, withGame, edit, onClick, onOpen }: {
   );
 }
 
-export function Library({ clips, run, onEdit, want, onWanted }: {
+export function Library({ clips, run, onEdit, want, onWanted, saveKey }: {
   clips: Clip[];
   run: Run;
+  /** The chord that saves a replay, or null. */
+  saveKey: string | null;
   onEdit: (clip: Clip) => void;
   /** A clip to show as soon as it is listed. */
   want: string | null;
@@ -320,7 +322,9 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
 
       {shown.length === 0 ? (
         <p className="empty">
-          {shelf === "Trash" ? "The trash is empty." : "No clips here yet. Save a replay with Ctrl+Shift+F8."}
+          {shelf === "Trash" ? "The trash is empty."
+            : saveKey ? `No clips here yet. Save a replay with ${saveKey}.`
+              : "No clips here yet. Set a save key in Settings."}
         </p>
       ) : (
         groups ? groups.map((session) => (

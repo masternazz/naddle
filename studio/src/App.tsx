@@ -4,6 +4,7 @@ import type { Clip, Snapshot } from "./lib/contracts";
 import { PHASES } from "./lib/format";
 import { Editor } from "./pages/Editor";
 import { Library } from "./pages/Library";
+import { saveKey } from "./lib/library";
 import { Profiles } from "./pages/Profiles";
 import { Replay } from "./pages/Replay";
 import { SettingsPage } from "./pages/Settings";
@@ -158,7 +159,7 @@ export function App() {
           </>
         )}
         {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
-        {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} />}
+        {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} saveKey={saveKey(snapshot.hotkeys)} />}
         {!editing && page === "Profiles" && <Profiles run={run} />}
         {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} />}
       </main>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Clip } from "./contracts";
-import { between, olderThan, cardName, nestEdits, sessions, sessionTitle } from "./library";
+import { saveKey, between, olderThan, cardName, nestEdits, sessions, sessionTitle } from "./library";
 
 const base: Clip = {
   path: "C:\\c\\Valorant\\x.mp4", name: "", game: "Valorant", bytes: 1, modifiedMs: 0,
@@ -99,4 +99,9 @@ describe("picking", () => {
     const recent = { ...base, path: "recent", modifiedMs: now - 2 * 86_400_000 };
     expect(olderThan([old, loved, recent], 30, now)).toEqual(["old"]);
   });
+});
+
+it("names the first key that saves a replay", () => {
+  expect(saveKey([{ keys: "Ctrl+Shift+F11", action: "ToggleRecording" }, { keys: "Alt+F5", action: { SaveReplay: { seconds: 30 } } }])).toBe("Alt+F5");
+  expect(saveKey([{ keys: "Ctrl+Shift+F11", action: "ToggleRecording" }])).toBeNull();
 });

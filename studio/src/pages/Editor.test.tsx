@@ -28,6 +28,17 @@ const row = (name: string) => within(screen.getByRole("group", { name }));
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save as a new clip" }));
 
 describe("editor", () => {
+  it("scrubs while the ruler is dragged, and only while it is held", async () => {
+    await open();
+    const ruler = document.querySelector(".ruler") as HTMLElement;
+    // jsdom: the timeline is 200 px wide for the 94.3 s demo clip, starting at x = 0.
+    fireEvent.pointerDown(ruler, { clientX: 20, pointerId: 1 });
+    fireEvent.pointerMove(ruler, { clientX: 50, pointerId: 1 });
+    expect(screen.getByText("0:23.6 / 1:34.3")).toBeTruthy();
+    fireEvent.pointerUp(ruler, { pointerId: 1 });
+    fireEvent.pointerMove(ruler, { clientX: 150, pointerId: 1 });
+    expect(screen.getByText("0:23.6 / 1:34.3")).toBeTruthy();
+  });
   it("starts from the clip's own settings and sends mute, mix and volume in the export request", async () => {
     const send = vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edit.mp4");
     await open();
