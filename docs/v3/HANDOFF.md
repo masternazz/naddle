@@ -136,3 +136,12 @@ overlay dot shows "REC 12:34". On Auto Game with no game the key says why nothin
 **Panel over games that keep the focus (0.5.2, 2026-12-07).** Over Valorant Windows refuses the panel the focus, so it
 closed at once and looked like a flash. Now it stays shut and the dot says the game keeps the focus and the keys still
 work. Naddle does not try to force the focus. VM check: `scripts/vm/panel-test.ps1` (stand-in game `locked-game.ps1`).
+
+**Voice clipping (2026-12-08, contributed, off by default).** Settings, General: spoken phrases such as "clip that"
+save the last N seconds, and with auto-naming on, what is said next names the clip. It uses Windows' own offline
+recognizer, SAPI 5 (`SpInprocRecognizer`, `naddle_windows::speech`), which Microsoft has deprecated. While the feature
+is on, the microphone is listened to for the trigger phrases only; dictation is switched on just while a clip is
+being named (ended by the stop phrase, the character limit or the timeout) and is never loaded without auto-naming.
+The engine's voice learning (`AdaptationOn` and the persisted adaptation properties) is set to 0; if Windows refuses,
+the status line says so. The listener starts the engine on its own thread and, after a failure, tries again after
+5 s, 30 s, then every minute, so a microphone plugged in later is picked up. Tests only; see `VALIDATION.md`.

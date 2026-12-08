@@ -54,6 +54,9 @@ A short sound tells you the clip was taken. You can turn it down or off, or pick
 the keys, and set the lengths from 5 seconds to 20 minutes. There are optional keys for pausing,
 for markers and for recording a whole session.
 
+You can also save a clip by saying a phrase such as "clip that". It is off until you turn it on, uses Windows' own
+speech recognition on your PC, and has not been tried with a real microphone yet.
+
 ## Cut it
 
 Trim the ends, take out the boring middle and turn each track up or down. Each track also has a left/right balance
