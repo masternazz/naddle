@@ -191,6 +191,8 @@ impl HostApp {
                 },
                 Some(voice_event) = voice_rx.recv() => match voice_event {
                     VoiceEvent::Triggered { id, seconds, auto_name, .. } => {
+                        // The microphone works, so a later failure is news again.
+                        last_voice_error = None;
                         if auto_name {
                             pending_names.register(id);
                         }
