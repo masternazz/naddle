@@ -40,10 +40,13 @@ cargo run -p naddle-doctor -- audio --list
 cargo run -p naddle-doctor -- encoder
 cargo run -p naddle-doctor -- overlay <new file.png>
 cargo run -p naddle-doctor -- save-sound <new file.wav>
+cargo run -p naddle-doctor -- voice
 ```
 
 They report metadata only. The frame probe drops its one frame unread and no audio stream is
 opened. A listed encoder has not been test-encoded.
+
+`voice` lists the installed Windows speech recognizers (SAPI 5) for voice clipping. It does not open the microphone.
 
 `overlay` draws the overlay's dot, messages and panel at 100 and 150 %, on a dark and a bright picture, into a PNG. It
 shows nothing on the screen.

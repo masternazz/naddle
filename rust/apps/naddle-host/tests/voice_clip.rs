@@ -282,3 +282,56 @@ async fn rejected_save_cancels_auto_naming() {
     sent.unwrap();
     assert_eq!(*cancelled.lock().unwrap(), vec![99]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retried_voice_problem_is_shown_once_until_listening_works_again() {
+    let rig = Rig::new("voice-retry");
+    let mut config = rig.settings.0.lock().unwrap().clone();
+    config.voice_clip.enabled = true;
+    let app = setup_host(&rig, &config, "retry");
+
+    let tx_holder: Arc<Mutex<Option<tokio::sync::mpsc::Sender<VoiceEvent>>>> = Arc::default();
+    let tx_clone = Arc::clone(&tx_holder);
+    let factory: VoiceFactory = Box::new(move |_, tx| {
+        *tx_clone.lock().unwrap() = Some(tx);
+        Ok(Box::new(TestVoice {
+            cancelled: Arc::default(),
+        }))
+    });
+
+    let (events, receiver) = tokio::sync::mpsc::channel(8);
+    let messages: Arc<Mutex<Vec<String>>> = Arc::default();
+    let messages_clone = Arc::clone(&messages);
+    let tray = move |_: naddle_windows::TrayView, text: Option<&str>| {
+        if let Some(t) = text {
+            messages_clone.lock().unwrap().push(t.to_string());
+        }
+    };
+
+    let script = async move {
+        while tx_holder.lock().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let tx = tx_holder.lock().unwrap().clone().unwrap();
+        let no_mic = || VoiceEvent::Error("no microphone".into());
+        for event in [
+            no_mic(),
+            no_mic(),
+            VoiceEvent::Listening { note: None },
+            no_mic(),
+        ] {
+            tx.send(event).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        events.send(ShellEvent::Tray(TrayAction::Quit)).await
+    };
+
+    let (outcome, sent) = tokio::join!(
+        app.run_with_voice(receiver, tray, |_, _| Vec::new(), |_, _| {}, factory),
+        script
+    );
+    assert_eq!(outcome.unwrap(), "Quit in the tray menu");
+    sent.unwrap();
+    let shown = messages.lock().unwrap();
+    assert_eq!(shown.iter().filter(|m| *m == "no microphone").count(), 2);
+}

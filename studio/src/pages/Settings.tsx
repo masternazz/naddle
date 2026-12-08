@@ -11,7 +11,8 @@ import { useConfig } from "./useConfig";
 
 const TABS = ["General", "Sound", "Advanced"] as const;
 
-export function SettingsPage({ run }: { run: Run }) {
+/** `voiceClipError` comes from the status the app polls, so it stays current while Settings is open. */
+export function SettingsPage({ run, voiceClipError = null }: { run: Run; voiceClipError?: string | null }) {
   const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
   const [tab, setTab] = useState<(typeof TABS)[number]>("General");
   const [displays, setDisplays] = useState<Display[]>([]);
@@ -21,21 +22,11 @@ export function SettingsPage({ run }: { run: Run }) {
   // The switches of Automatic, for the way back from own channels.
   const keptSwitches = useRef<SoundSwitches | null>(null);
   const [taken, setTaken] = useState<string[]>([]);
-  const [voiceClipError, setVoiceClipError] = useState<string | null>(null);
   useEffect(() => {
     api.displays().then(setDisplays, () => setDisplays([]));
     // On failure the list stays unknown, so saved devices are not marked as unplugged.
     api.audioDevices().then(setDevices, () => undefined);
-    api.status().then(
-      (snapshot) => {
-        setTaken(snapshot.status?.unavailable_hotkeys ?? []);
-        setVoiceClipError(snapshot.status?.voice_clip_error ?? null);
-      },
-      () => {
-        setTaken([]);
-        setVoiceClipError(null);
-      },
-    );
+    api.status().then((snapshot) => setTaken(snapshot.status?.unavailable_hotkeys ?? []), () => setTaken([]));
   }, []);
   if (!draft) return <p className="empty">Loading settings…</p>;
 

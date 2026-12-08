@@ -132,3 +132,9 @@ key 4, and the panel 6 (`panel-test.ps1`): the panel opens and stays open over N
 press, also with Notepad borderless over the whole screen; over a stand-in game that locks the foreground it stays
 shut, the game keeps the focus and the dot shows the message. The new behaviour has not been seen in Valorant itself
 yet.
+
+## Voice clipping, 2026-12-08
+
+Covered by automated tests only: phrase matching, naming, which grammars are live while waiting and while naming, the
+retry schedule, and the Host saving and renaming clips from stand-in voice events. Not tried with a real microphone,
+in a game, or with the Windows recognizer hearing anything; `naddle-doctor voice` only lists the recognizers.
