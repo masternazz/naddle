@@ -2,8 +2,8 @@
 
 use naddle_core::{
     ChannelStatus, ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config,
-    VoiceSettings, clip_inside, clip_key, import_v2, read_info, recommend, restore, sanitize_clip_label, scan,
-    thumbnail_is_current, thumbnail_path, trash,
+    VoiceSettings, clip_inside, clip_key, import_v2, read_info, recommend, restore,
+    sanitize_clip_label, scan, thumbnail_is_current, thumbnail_path, trash,
 };
 use naddle_ipc::{
     ClientError, HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token,

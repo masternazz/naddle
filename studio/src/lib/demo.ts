@@ -97,6 +97,11 @@ export function demoApi(): Api {
     lengthMs: [30_000, 61_000, 754_000, 94_300][index],
     editedFrom: null,
   }));
+  clips.push({
+    path: `${config.clip_root}\\Deadlock\\clip-0 edited.mp4`, name: "Deadlock best bit", game: "Deadlock",
+    bytes: 12 * 1024 ** 2, modifiedMs: Date.now() - 4 * hour, favorite: false, trashed: false,
+    lengthMs: 12_000, editedFrom: "clip-0.mp4",
+  });
   const change = (path: string, edit: Partial<Clip>) => {
     clips = clips.map((clip) => (clip.path === path ? { ...clip, ...edit } : clip));
   };

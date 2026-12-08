@@ -3,7 +3,7 @@ import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip } from "../lib/contracts";
 import { clock, size, when } from "../lib/format";
-import { cardName } from "../lib/library";
+import { cardName, nestEdits } from "../lib/library";
 import { Viewer } from "./library/Viewer";
 
 type Shelf = "All" | "Favorites" | "Trash";
@@ -83,21 +83,24 @@ function Thumb({ path }: { path: string }) {
 }
 
 /** One clip in the grid. The full name is its tooltip. */
-function Card({ clip, pressed, withGame, onClick }: {
+function Card({ clip, pressed, withGame, edit, onClick }: {
   clip: Clip;
+  /** An edit listed under its original. */
+  edit: boolean;
   pressed: boolean;
   /** Where nothing above the card names the game. */
   withGame: boolean;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const facts = [
+    clip.editedFrom !== null ? "Edited" : null,
     withGame ? clip.game : null,
     clip.lengthMs === null ? null : clock(clip.lengthMs / 1000),
     when(clip.modifiedMs),
     size(clip.bytes),
   ];
   return (
-    <li>
+    <li className={edit ? "edit" : undefined}>
       <button data-path={clip.path} aria-pressed={pressed} onClick={onClick}>
         <Thumb path={clip.path} />
         <strong title={clip.name}>{cardName(clip)}</strong>
@@ -150,10 +153,10 @@ export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdi
         </p>
       ) : (
         <ul className="grid">
-          {shown.map((clip) => (
-            <Card key={clip.path} clip={clip} withGame pressed={selected === clip.path}
-              onClick={() => setSelected(clip.path)} />
-          ))}
+          {nestEdits(shown).flatMap(({ clip, edits }) => [clip, ...edits].map((one, i) => (
+            <Card key={one.path} clip={one} edit={i > 0} withGame pressed={selected === one.path}
+              onClick={() => setSelected(one.path)} />
+          )))}
         </ul>
       )}
     </div>

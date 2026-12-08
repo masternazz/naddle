@@ -34,3 +34,15 @@ describe("rename", () => {
     expect(screen.queryByRole("button", { name: /clip 1/ })).toBeNull();
   });
 });
+
+describe("edits", () => {
+  it("lists an edit under its original with an Edited tag", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Library" }));
+    await screen.findByRole("button", { name: /best bit/ });
+    const cards = [...document.querySelectorAll<HTMLElement>("[data-path]")].map((card) => card.textContent ?? "");
+    const edit = cards.findIndex((text) => text.startsWith("best bit"));
+    expect(cards[edit - 1]).toMatch(/^clip 1/);
+    expect(cards[edit]).toContain("Edited");
+  });
+});
