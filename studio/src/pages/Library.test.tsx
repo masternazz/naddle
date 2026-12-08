@@ -108,3 +108,28 @@ describe("start", () => {
     expect(screen.queryByRole("heading", { name: "Library" })).toBeNull();
   });
 });
+
+describe("picking", () => {
+  it("picks with Ctrl and Shift and moves them to the trash together", async () => {
+    const trash = vi.spyOn(api, "trash").mockResolvedValue();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^clip 2/ }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: /^clip 3/ }), { shiftKey: true });
+    expect(screen.queryByRole("region", { name: "Deadlock clip 1" })).toBeNull();
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    await screen.findByText("2 clips moved to the trash. You can restore them.");
+    expect(trash.mock.calls.map(([path]) => path.slice(-10))).toEqual(["clip-1.mp4", "clip-2.mp4"]);
+  });
+
+  it("picks with plain clicks after Select, and says when nothing is that old", async () => {
+    await page();
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^clip 3/ }));
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Select clips older than, except favorites" }), { target: { value: "365" } });
+    expect(screen.getByText("No clips older than a year, apart from favorites.")).toBeTruthy();
+  });
+});

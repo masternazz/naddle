@@ -3,10 +3,13 @@ import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip } from "../lib/contracts";
 import { clock, size, when } from "../lib/format";
-import { cardName, nestEdits, sessions, sessionTitle } from "../lib/library";
+import { between, cardName, nestEdits, olderThan, sessions, sessionTitle } from "../lib/library";
 import { Viewer } from "./library/Viewer";
 
 type Shelf = "All" | "Favorites" | "Trash";
+
+const AGES: [number, string][] = [[7, "a week"], [30, "a month"], [90, "3 months"], [365, "a year"]];
+const count = (n: number) => `${n} ${n === 1 ? "clip" : "clips"}`;
 
 export function filterClips(clips: Clip[], shelf: Shelf, game: string, search: string): Clip[] {
   const wanted = search.trim().toLowerCase();
@@ -128,15 +131,60 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
   const [game, setGame] = useState("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  // Clips picked with Ctrl, Shift or Select, to do one thing to all of them.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const games = useMemo(() => [...new Set(clips.map((c) => c.game))].sort(), [clips]);
   const shown = filterClips(clips, shelf, game, search);
   const current = shown.find((clip) => clip.path === selected) ?? null;
   const groups = sessions(nestEdits(shown));
   // Every card in the order it is shown: for the arrow keys and Shift-click.
   const order = groups.flatMap((s) => s.items.flatMap((item) => [item.clip, ...item.edits]));
+  // Picked clips still shown; a filter may have hidden some since.
+  const chosen = order.filter((clip) => picked.has(clip.path)).map((clip) => clip.path);
+  const click = (clip: Clip, e: MouseEvent) => {
+    const from = anchor ?? selected;
+    if (e.shiftKey && from !== null) {
+      setPicked(new Set(between(order.map((c) => c.path), from, clip.path)));
+    } else if (e.ctrlKey || e.metaKey || choosing) {
+      setPicked((now) => {
+        const next = new Set(now);
+        if (!next.delete(clip.path)) next.add(clip.path);
+        return next;
+      });
+      setAnchor(clip.path);
+    } else {
+      setPicked(new Set());
+      setAnchor(clip.path);
+      setSelected(clip.path);
+      return;
+    }
+    // Several clips: the viewer of one closes.
+    setSelected(null);
+  };
+  const forAll = (what: (path: string) => Promise<void>, done: string) =>
+    run(async () => {
+      for (const path of chosen) await what(path);
+      setPicked(new Set());
+    }, done);
+  const pickOlder = (days: number, words: string) => {
+    const found = olderThan(shown, days, Date.now());
+    setPicked(new Set(found));
+    setSelected(null);
+    setNote(found.length === 0
+      ? `No clips older than ${words}, apart from favorites.`
+      : `Picked ${count(found.length)} older than ${words}. Favorites are left out.`);
+  };
+  const pickShelf = (name: Shelf) => {
+    setShelf(name);
+    setPicked(new Set());
+    setNote(null);
+  };
   const card = (clip: Clip, edit = false) => (
-    <Card key={clip.path} clip={clip} edit={edit} withGame={false} pressed={selected === clip.path}
-      onClick={() => setSelected(clip.path)} onOpen={() => !clip.trashed && onEdit(clip)} />
+    <Card key={clip.path} clip={clip} edit={edit} withGame={false} pressed={selected === clip.path || picked.has(clip.path)}
+      onClick={(e) => click(clip, e)} onOpen={() => !clip.trashed && onEdit(clip)} />
   );
 
   useEffect(() => {
@@ -177,7 +225,7 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
         <div className="filters">
           <div role="group" aria-label="Shelf" className="shelves">
             {(["All", "Favorites", "Trash"] as const).map((name) => (
-              <button key={name} aria-pressed={shelf === name} onClick={() => setShelf(name)}>
+              <button key={name} aria-pressed={shelf === name} onClick={() => pickShelf(name)}>
                 {name}
               </button>
             ))}
@@ -190,8 +238,38 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
           </select>
           <input type="search" aria-label="Search clips" placeholder="Search clips" value={search}
             onChange={(e) => setSearch(e.target.value)} />
+          <button aria-pressed={choosing} onClick={() => setChoosing((on) => !on)}>Select</button>
+          {shelf !== "Trash" && (
+            <select aria-label="Select clips older than, except favorites" value=""
+              onChange={(e) => {
+                const age = AGES.find(([days]) => String(days) === e.target.value);
+                if (age) pickOlder(...age);
+              }}>
+              <option value="">Select older than…</option>
+              {AGES.map(([days, words]) => <option key={days} value={days}>{words}</option>)}
+            </select>
+          )}
         </div>
       </header>
+
+      {(chosen.length > 0 || note) && (
+        <div className="picked" role="group" aria-label="Picked clips">
+          {note && <p className="note">{note}</p>}
+          {chosen.length > 0 && (
+            <>
+              <span>{chosen.length} selected</span>
+              {shelf === "Trash" ? (
+                <button className="primary" onClick={() => forAll(api.restore, `${count(chosen.length)} restored.`)}>Restore</button>
+              ) : (
+                <button onClick={() => forAll(api.trash, `${count(chosen.length)} moved to the trash. You can restore them.`)}>
+                  Move to trash
+                </button>
+              )}
+              <button onClick={() => setPicked(new Set())}>Clear</button>
+            </>
+          )}
+        </div>
+      )}
 
       {current && <Viewer key={current.path} clip={current} run={run} onEdit={onEdit} onRenamed={setSelected} />}
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Clip } from "./contracts";
-import { cardName, nestEdits, sessions, sessionTitle } from "./library";
+import { between, olderThan, cardName, nestEdits, sessions, sessionTitle } from "./library";
 
 const base: Clip = {
   path: "C:\\c\\Valorant\\x.mp4", name: "", game: "Valorant", bytes: 1, modifiedMs: 0,
@@ -81,5 +81,22 @@ describe("sessions", () => {
     const edit = at("Valorant", 23, 0, { name: "best bit", path: "C:\\c\\Valorant\\best bit.mp4", editedFrom: "21-0.mp4" });
     const [only] = sessions(nestEdits([edit, original]));
     expect(sessionTitle(only, new Date(2026, 11, 8, 23, 59).getTime())).toBe("Tuesday 8 Dec · Valorant · 21:00 · 2 clips");
+  });
+});
+
+describe("picking", () => {
+  it("takes a range in screen order from either end", () => {
+    const order = ["a", "b", "c", "d"];
+    expect(between(order, "b", "d")).toEqual(["b", "c", "d"]);
+    expect(between(order, "d", "b")).toEqual(["b", "c", "d"]);
+    expect(between(order, "gone", "c")).toEqual(["c"]);
+  });
+
+  it("picks clips older than a number of days, never favorites", () => {
+    const now = new Date(2026, 11, 8, 12, 0).getTime();
+    const old = { ...base, path: "old", modifiedMs: now - 40 * 86_400_000 };
+    const loved = { ...old, path: "loved", favorite: true };
+    const recent = { ...base, path: "recent", modifiedMs: now - 2 * 86_400_000 };
+    expect(olderThan([old, loved, recent], 30, now)).toEqual(["old"]);
   });
 });

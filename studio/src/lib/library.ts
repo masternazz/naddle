@@ -69,3 +69,16 @@ export function sessionTitle(session: Session, now = Date.now()): string {
   const times = from === to ? from : `${from}-${to}`;
   return `${longDay(session.startMs, now)} · ${session.game} · ${times} · ${count} ${count === 1 ? "clip" : "clips"}`;
 }
+
+/** The paths from one card to another, in screen order; just `to` when `from` is gone. */
+export function between(order: string[], from: string, to: string): string[] {
+  const [a, b] = [order.indexOf(from), order.indexOf(to)].sort((x, y) => x - y);
+  return a < 0 ? [to] : order.slice(a, b + 1);
+}
+
+const DAY_MS = 86_400_000;
+
+/** Paths of the clips saved more than `days` ago, favorites left out. */
+export function olderThan(clips: Clip[], days: number, now: number): string[] {
+  return clips.filter((clip) => !clip.favorite && now - clip.modifiedMs > days * DAY_MS).map((clip) => clip.path);
+}

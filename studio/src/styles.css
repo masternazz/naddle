@@ -103,6 +103,7 @@ dd { text-align: right; }
 .library header { display: grid; gap: 16px; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; }
 .shelves { display: flex; gap: 4px; }
+.picked { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .filters input { flex: 1; min-width: 180px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
 .session { display: grid; gap: 10px; }
