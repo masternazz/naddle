@@ -203,6 +203,7 @@ pub async fn export_edit(
             } else {
                 edited_tracks(&request, &tracks, has_mix)
             },
+            ..ClipInfo::default()
         };
         // Like a save, a failure to write the info does not fail the export.
         let _ = write_info(&target, &new);

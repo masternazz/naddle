@@ -17,7 +17,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const clip: Clip = { path: "C:\\v\\clip-0.mp4", name: "Deadlock clip 1", game: "Deadlock", bytes: 1, modifiedMs: 0, favorite: false, trashed: false };
+const clip: Clip = { path: "C:\\v\\clip-0.mp4", name: "Deadlock clip 1", game: "Deadlock", bytes: 1, modifiedMs: 0, favorite: false, trashed: false, lengthMs: null, editedFrom: null };
 const run = vi.fn(async (action: () => Promise<unknown>) => (await action(), true));
 
 async function open() {

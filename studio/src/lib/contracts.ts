@@ -208,6 +208,10 @@ export interface Clip {
   modifiedMs: number;
   favorite: boolean;
   trashed: boolean;
+  /** How long it plays, once Naddle has read it. */
+  lengthMs: number | null;
+  /** The file name of the clip this one was edited from, in the same folder. */
+  editedFrom: string | null;
 }
 
 export interface V2State {

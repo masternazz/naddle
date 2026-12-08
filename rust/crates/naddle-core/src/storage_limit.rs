@@ -116,6 +116,8 @@ mod tests {
             modified_ms,
             favorite: false,
             trashed: false,
+            length_ms: None,
+            edited_from: None,
         }
     }
 
@@ -199,6 +201,7 @@ mod tests {
         let info = ClipInfo {
             markers: vec![std::time::Duration::from_secs(1)],
             tracks: vec![],
+            ..ClipInfo::default()
         };
         write_info(&oldest, &info).unwrap();
         write_info(&middle, &info).unwrap();

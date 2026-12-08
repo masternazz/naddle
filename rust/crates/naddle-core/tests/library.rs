@@ -93,6 +93,7 @@ fn markers_and_tracks_follow_their_clip_through_trash_and_restore() {
             in_mix: false,
             volume_percent: 80,
         }],
+        ..ClipInfo::default()
     };
     write_info(&clip, &info).unwrap();
     assert_eq!(read_info(&clip), info);
@@ -112,6 +113,10 @@ fn an_old_marker_file_with_only_markers_still_loads() {
     let info = read_info(&clip);
     assert_eq!(info.markers, [Duration::from_millis(1_500)]);
     assert!(info.tracks.is_empty());
+    assert_eq!(
+        (info.length, info.edited_from, info.session),
+        (None, None, false)
+    );
 }
 
 #[test]
@@ -152,6 +157,7 @@ fn rename_clip_moves_companions_and_numbers_duplicates() {
     let info = ClipInfo {
         markers: vec![Duration::from_secs(2)],
         tracks: Vec::new(),
+        ..ClipInfo::default()
     };
     write_info(&clip, &info).unwrap();
 
@@ -166,4 +172,34 @@ fn rename_clip_moves_companions_and_numbers_duplicates() {
     fs::write(&second, b"clip2").unwrap();
     let renamed2 = rename_clip(&second, "insane clutch").unwrap();
     assert_eq!(renamed2, root.join("Game").join("insane clutch (2).mp4"));
+}
+
+#[test]
+fn the_length_and_the_original_are_kept_and_listed() {
+    let (root, clip) = library("length");
+    let info = ClipInfo {
+        length: Some(Duration::from_millis(30_500)),
+        edited_from: Some("zero.mp4".into()),
+        session: true,
+        ..ClipInfo::default()
+    };
+    write_info(&clip, &info).unwrap();
+    assert_eq!(read_info(&clip), info);
+    let listed = scan(&root, &Favorites::default()).unwrap();
+    let entry = listed.iter().find(|c| c.path == clip).unwrap();
+    assert_eq!(entry.length_ms, Some(30_500));
+    assert_eq!(entry.edited_from.as_deref(), Some("zero.mp4"));
+    // A clip without an info file has neither.
+    let loose = listed.iter().find(|c| c.game == "Other").unwrap();
+    assert_eq!(
+        (loose.length_ms, loose.edited_from.as_deref()),
+        (None, None)
+    );
+}
+
+#[test]
+fn an_empty_info_writes_no_file() {
+    let (_, clip) = library("noinfo");
+    write_info(&clip, &ClipInfo::default()).unwrap();
+    assert!(!naddle_core::marker_path(&clip).unwrap().exists());
 }

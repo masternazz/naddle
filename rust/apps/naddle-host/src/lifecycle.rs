@@ -759,7 +759,14 @@ impl HostLifecycle {
         }
         // Conveniences: a failure never fails the recording.
         let _ = naddle_windows::write_thumbnail(&finished);
-        let _ = naddle_core::write_info(&finished, &ClipInfo { markers, tracks });
+        let _ = naddle_core::write_info(
+            &finished,
+            &ClipInfo {
+                markers,
+                tracks,
+                ..ClipInfo::default()
+            },
+        );
         self.finished_sessions += 1;
         self.limit_storage(finished.clone());
         self.notice = self

@@ -68,6 +68,7 @@ pub(super) fn three_channels(folder: &Path, with_info: bool) -> Option<PathBuf> 
             &ClipInfo {
                 markers: vec![],
                 tracks,
+                ..ClipInfo::default()
             },
         )
         .unwrap();

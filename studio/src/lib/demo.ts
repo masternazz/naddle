@@ -94,6 +94,8 @@ export function demoApi(): Api {
     modifiedMs: Date.now() - (index + 1) * 5 * hour,
     favorite: index === 0,
     trashed: false,
+    lengthMs: [30_000, 61_000, 754_000, 94_300][index],
+    editedFrom: null,
   }));
   const change = (path: string, edit: Partial<Clip>) => {
     clips = clips.map((clip) => (clip.path === path ? { ...clip, ...edit } : clip));

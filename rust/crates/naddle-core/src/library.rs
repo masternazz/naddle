@@ -27,6 +27,10 @@ pub struct ClipFile {
     pub modified_ms: u64,
     pub favorite: bool,
     pub trashed: bool,
+    /// From the info file; `None` until Naddle has read the clip once.
+    pub length_ms: Option<u64>,
+    /// The file name of the clip this one was edited from, in the same folder.
+    pub edited_from: Option<String>,
 }
 
 /// Favorites, remembered by `game/file` so they follow a moved clip folder.
@@ -141,11 +145,18 @@ fn hundred() -> u16 {
     100
 }
 
-/// What is kept beside a clip: its markers and the channels that made its tracks.
+/// What is kept beside a clip: its markers, the channels that made its tracks, how long it plays,
+/// which clip it was edited from and whether it is a long recording.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClipInfo {
     pub markers: Vec<Duration>,
     pub tracks: Vec<ClipTrack>,
+    /// Written at save, at edit, or the first time a thumbnail is made.
+    pub length: Option<Duration>,
+    /// The file name (`x.mp4`) of the original, in the same folder.
+    pub edited_from: Option<String>,
+    /// A long recording, not a saved replay.
+    pub session: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -156,20 +167,30 @@ struct InfoFile {
     markers: Vec<f64>,
     #[serde(default)]
     tracks: Vec<ClipTrack>,
+    /// The length in seconds. Files from before 0.6 have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seconds: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edited_from: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    session: bool,
 }
 
-/// Writes the info file for a clip. A clip with neither markers nor tracks gets none.
+/// Writes the info file for a clip. A clip with nothing to keep gets none.
 pub fn write_info(clip: &Path, info: &ClipInfo) -> io::Result<()> {
     let Some(path) = marker_path(clip) else {
         return Ok(());
     };
-    if info.markers.is_empty() && info.tracks.is_empty() {
+    if *info == ClipInfo::default() {
         return Ok(());
     }
     let file = InfoFile {
         version: MARKER_FILE_VERSION,
         markers: info.markers.iter().map(Duration::as_secs_f64).collect(),
         tracks: info.tracks.clone(),
+        seconds: info.length.map(|length| length.as_secs_f64()),
+        edited_from: info.edited_from.clone(),
+        session: info.session,
     };
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
@@ -197,6 +218,11 @@ pub fn read_info(clip: &Path) -> ClipInfo {
             .filter_map(|seconds| Duration::try_from_secs_f64(seconds).ok())
             .collect(),
         tracks: file.tracks,
+        length: file
+            .seconds
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
+        edited_from: file.edited_from,
+        session: file.session,
     }
 }
 
@@ -232,6 +258,9 @@ pub fn scan(root: &Path, favorites: &Favorites) -> io::Result<Vec<ClipFile>> {
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_millis() as u64);
+        // ponytail: one small file read per clip per listing; keep a cache by modified time if a
+        // large library lists slowly.
+        let info = read_info(&path);
         found.push(ClipFile {
             name: name_of(path.file_stem()),
             game: game.into(),
@@ -239,6 +268,8 @@ pub fn scan(root: &Path, favorites: &Favorites) -> io::Result<Vec<ClipFile>> {
             modified_ms,
             favorite: favorites.clips.contains(&clip_key(&path)),
             trashed,
+            length_ms: info.length.map(|length| length.as_millis() as u64),
+            edited_from: info.edited_from,
             path,
         });
     };
