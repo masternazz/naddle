@@ -102,7 +102,8 @@ export function VoiceClipSection({
         Listen for voice clip phrases
       </label>
       <p className="note">
-        Runs locally on your microphone using Windows Speech Recognition. Off until you turn it on.
+        Off until you turn it on. While voice clipping is on, Naddle listens to your microphone for these phrases.
+        Windows recognizes them on this PC; nothing is sent anywhere or saved.
       </p>
       {voiceClip.enabled && error && <p className="taken" role="alert">{error}</p>}
 

@@ -93,3 +93,17 @@ it("prevents saving when a voice phrase or stop phrase is blank", async () => {
   fireEvent.change(screen.getByLabelText("Stop phrase"), { target: { value: "   " } });
   expect(saveButton.disabled).toBe(true);
 });
+
+it("says the microphone is listened to and shows the recorder's voice problem as it changes", async () => {
+  const { rerender } = render(<SettingsPage run={run} voiceClipError={null} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Listen for voice clip phrases/ }));
+  expect(screen.getByText(/Naddle listens to your microphone for these phrases/)).toBeTruthy();
+  expect(screen.getByText(/nothing is sent anywhere or saved/)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  rerender(<SettingsPage run={run} voiceClipError="Voice clipping is not listening: no microphone." />);
+  expect(screen.getByRole("alert").textContent).toBe("Voice clipping is not listening: no microphone.");
+
+  rerender(<SettingsPage run={run} voiceClipError={null} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+});

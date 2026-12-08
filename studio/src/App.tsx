@@ -121,7 +121,7 @@ export function App() {
         {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} open={setPage} />}
         {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} />}
         {!editing && page === "Profiles" && <Profiles run={run} />}
-        {!editing && page === "Settings" && <SettingsPage run={run} />}
+        {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} />}
       </main>
       <p className={`message${message?.failed ? " failed" : ""}`} role="status" aria-live="polite">
         {message?.text}
