@@ -10,7 +10,7 @@ mod settings_source;
 mod tray_view;
 mod windows_capture;
 
-pub use app::{HostApp, HostPaths};
+pub use app::{HostApp, HostPaths, VoiceController, VoiceFactory};
 pub use journal::RecoveryJournal;
 pub use lifecycle::{
     CapturePort, CaptureStart, ClipWriter, HostLifecycle, PendingSave, SessionWait,

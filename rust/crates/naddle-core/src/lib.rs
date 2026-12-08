@@ -25,6 +25,7 @@ mod storage_policy;
 mod update;
 mod v2_import;
 mod voice;
+mod voice_clip;
 
 pub use assembler::{
     Assembler, AudioFrame, ChannelMix, FRAME_SAMPLES, SAMPLE_RATE, Track, time_of,
@@ -52,7 +53,8 @@ pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, RECORD_KEY, default_hotkeys};
 pub use library::{
     ClipFile, ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, marker_path, read_info,
-    restore, scan, thumbnail_is_current, thumbnail_path, trash, unused_path, write_info,
+    rename_clip, restore, scan, thumbnail_is_current, thumbnail_path, trash, unused_path,
+    write_info,
 };
 pub use overlay::{Corner, OverlaySettings};
 pub use payload::{DiskStore, Payload};
@@ -74,6 +76,11 @@ pub use update::{
 };
 pub use v2_import::{V2Import, import_v2};
 pub use voice::{Downmix, VoiceChain, VoiceSettings, gate_for_floor};
+pub use voice_clip::{
+    AUTO_NAME_CHARS, AUTO_NAME_TIMEOUT_SECONDS, AutoNameSession, PendingAutoNames,
+    VOICE_CLIP_SECONDS, VoiceAutoNameSettings, VoiceClipPhrase, VoiceClipSettings,
+    default_voice_phrases, match_trigger_phrase, normalize_phrase, sanitize_clip_label,
+};
 
 pub const PRODUCT_GENERATION: u32 = 3;
 pub const PRODUCT_NAME: &str = "Naddle";

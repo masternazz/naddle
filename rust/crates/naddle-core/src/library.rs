@@ -346,3 +346,20 @@ pub fn restore(root: &Path, path: &Path) -> io::Result<PathBuf> {
     let game = path.parent().and_then(Path::file_name).unwrap_or_default();
     move_to(&path, &root.join(game))
 }
+
+/// Renames `path` within its folder to `new_stem.mp4` (numbering if taken) and moves companion
+/// thumbnails and marker files along with it.
+pub fn rename_clip(path: &Path, new_stem: &str) -> io::Result<PathBuf> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "clip path has no folder"))?;
+    let target = unused_path(folder, new_stem, "mp4");
+    if target == path {
+        return Ok(path.to_path_buf());
+    }
+    fs::rename(path, &target)?;
+    for (old, new) in companion_paths(path).iter().zip(companion_paths(&target)) {
+        move_companion(old, &new);
+    }
+    Ok(target)
+}

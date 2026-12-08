@@ -125,6 +125,8 @@ dd { text-align: right; }
 .hotkey-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 96px) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .hotkey-row .taken { color: var(--fault); font-size: 0.85rem; }
 .hotkey-row input[readonly] { cursor: pointer; }
+.voice-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 96px) auto auto; gap: 8px; align-items: center; }
+.voice-row .taken { color: var(--fault); font-size: 0.85rem; display: block; }
 .form input[type="checkbox"] { width: 20px; height: 20px; }
 .form > button, .form fieldset > button { justify-self: start; }
 .savebar { position: sticky; bottom: -28px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 0; background: var(--surface-0); }

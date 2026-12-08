@@ -4,6 +4,7 @@ import { api } from "../../lib/host";
 import { estimateMb } from "../../lib/channels";
 import type { Config, Corner, Display, FocusPrivacy, HotkeyAction, HotkeyBinding, OverlaySettings, Settings } from "../../lib/contracts";
 import { V2Import } from "../V2Import";
+import { VoiceClipSection } from "./VoiceClipSection";
 
 const GB = 1024 ** 3;
 
@@ -168,11 +169,12 @@ function Overlay({ overlay, taken, used, onChange }: {
   );
 }
 
-export function GeneralTab({ draft, setDraft, displays, taken, run, reload }: {
+export function GeneralTab({ draft, setDraft, displays, taken, voiceClipError, run, reload }: {
   draft: Config;
   setDraft: (next: Config) => void;
   displays: Display[];
   taken: string[];
+  voiceClipError: string | null;
   run: Run;
   reload: () => void;
 }) {
@@ -346,6 +348,12 @@ export function GeneralTab({ draft, setDraft, displays, taken, run, reload }: {
         </button>
         <p className="note">Hotkeys work while the recorder runs. Windows keys and F12 are not available.</p>
       </fieldset>
+
+      <VoiceClipSection
+        voiceClip={draft.voice_clip}
+        error={voiceClipError}
+        onChange={(voice_clip) => setDraft({ ...draft, voice_clip })}
+      />
 
       <Overlay overlay={draft.overlay} taken={taken} used={draft.hotkeys.map((binding) => binding.keys)} onChange={(overlay) => setDraft({ ...draft, overlay })} />
 

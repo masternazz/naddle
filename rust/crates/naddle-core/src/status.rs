@@ -60,4 +60,7 @@ pub struct HostStatus {
     /// How long the session recording has run; `None` when none is running.
     #[serde(default)]
     pub recording_seconds: Option<u32>,
+    /// Why opt-in voice clipping is not running, if it failed to start or encountered an error.
+    #[serde(default)]
+    pub voice_clip_error: Option<String>,
 }

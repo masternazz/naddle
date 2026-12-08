@@ -18,8 +18,21 @@ const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor encoder
        naddle-doctor overlay <new file.png>
        naddle-doctor save-sound <new file.wav> [volume 0-100]
+       naddle-doctor voice
        naddle-doctor bench <seconds> [--size WxH] [--fps N] [--height N] [--no-audio] [--channels N] [--voice] [--disk] [--hevc] [--hdr] [--session] [--cpu | --amd | --nvidia]
        naddle-doctor record [--cpu | --amd | --nvidia] --capture-screen-and-audio <seconds> [--keep <new file.mp4>]";
+
+fn voice_report() -> Result<(), CapabilityError> {
+    let recognizers = naddle_windows::speech::recognizers()?;
+    if recognizers.is_empty() {
+        println!("speech recognizers: none installed");
+    } else {
+        for name in recognizers {
+            println!("speech recognizer: {name}");
+        }
+    }
+    Ok(())
+}
 
 /// Writes the sound of a saved clip to a WAV file, without playing it.
 fn save_sound(path: &str, volume: &str) -> Result<(), CapabilityError> {
@@ -402,6 +415,7 @@ fn main() -> ExitCode {
         ["overlay", path] => naddle_windows::write_overlay_sheet(path.as_ref()),
         ["save-sound", path] => save_sound(path, "70"),
         ["save-sound", path, volume] => save_sound(path, volume),
+        ["voice"] => voice_report(),
         ["record", "--capture-screen-and-audio", seconds] => record_report(seconds, None, on),
         [
             "record",

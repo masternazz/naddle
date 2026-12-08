@@ -30,6 +30,7 @@ mod session;
 mod single_window;
 mod software;
 mod sound;
+pub mod speech;
 pub mod system_facts;
 #[cfg(test)]
 mod test_clip;
@@ -67,6 +68,7 @@ pub use single_window::show_running_copy;
 pub use sound::{
     OWN_SAVE_SOUND, OWN_SOUND_MAX_BYTES, own_save_sound, play_save_sound, save_sound_wav,
 };
+pub use speech::{VoiceClipper, VoiceEvent, VoiceListenerConfig};
 pub use thumbnail::write_thumbnail;
 pub use time::local_timestamp;
 pub use tray::{MenuLine, Notifier, Shell, ShellEvent, TrayAction, TrayView};

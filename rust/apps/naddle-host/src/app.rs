@@ -2,9 +2,13 @@
 
 use crate::tray_view::{length, tray_view};
 use crate::{CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal};
-use naddle_core::{Chord, GameWindow, HostStatus, HotkeyAction, RecorderPhase, Settle};
+use naddle_core::{
+    Chord, GameWindow, HostStatus, HotkeyAction, PendingAutoNames, RecorderPhase, Settle,
+};
 use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
-use naddle_windows::{ShellEvent, TrayAction, TrayView};
+use naddle_windows::{
+    ShellEvent, TrayAction, TrayView, VoiceClipper, VoiceEvent, VoiceListenerConfig,
+};
 use std::error::Error;
 use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
@@ -19,6 +23,36 @@ pub struct HostPaths {
     /// Settings, token and journal.
     pub data: PathBuf,
     pub default_clip_root: PathBuf,
+}
+
+/// Controls a running voice-clip listener (real SAPI listener or a test double).
+pub trait VoiceController: Send {
+    fn cancel_naming(&self, id: u64);
+}
+
+impl VoiceController for VoiceClipper {
+    fn cancel_naming(&self, id: u64) {
+        VoiceClipper::cancel_naming(self, id);
+    }
+}
+
+pub type VoiceFactory = Box<
+    dyn Fn(
+            VoiceListenerConfig,
+            tokio::sync::mpsc::Sender<VoiceEvent>,
+        ) -> Result<Box<dyn VoiceController>, String>
+        + Send,
+>;
+
+enum ActionOutcome {
+    Message(Option<String>),
+    VoiceSave {
+        id: u64,
+        auto_name: bool,
+        code: ReplyCode,
+        finished_path: Option<PathBuf>,
+        message: Option<String>,
+    },
 }
 
 pub struct HostApp {
@@ -68,10 +102,28 @@ impl HostApp {
     /// and when a session is saved.
     pub async fn run(
         self,
+        events: Receiver<ShellEvent>,
+        tray: impl Fn(TrayView, Option<&str>),
+        register: impl Fn(&[Chord], Option<usize>) -> Vec<usize>,
+        sound: fn(u8, bool),
+    ) -> Result<&'static str, Box<dyn Error>> {
+        let factory: VoiceFactory = Box::new(|config, tx| {
+            VoiceClipper::start(config, move |event| {
+                let _ = tx.try_send(event);
+            })
+            .map(|clipper| Box::new(clipper) as Box<dyn VoiceController>)
+        });
+        self.run_with_voice(events, tray, register, sound, factory)
+            .await
+    }
+
+    pub async fn run_with_voice(
+        self,
         mut events: Receiver<ShellEvent>,
         tray: impl Fn(TrayView, Option<&str>),
         register: impl Fn(&[Chord], Option<usize>) -> Vec<usize>,
         sound: fn(u8, bool),
+        voice_factory: VoiceFactory,
     ) -> Result<&'static str, Box<dyn Error>> {
         let Self { service, server } = self;
         check_health(&service);
@@ -80,6 +132,19 @@ impl HostApp {
         // The overlay's has no action here: the shell opens the panel itself.
         let mut applied = Vec::new();
         apply_hotkeys(&service, &register, &mut applied);
+        let (voice_tx, mut voice_rx) = tokio::sync::mpsc::channel::<VoiceEvent>(64);
+        let mut applied_voice = None;
+        let mut active_voice = None;
+        if let Some(msg) = apply_voice_clip(
+            &service,
+            &voice_factory,
+            &voice_tx,
+            &mut applied_voice,
+            &mut active_voice,
+        ) {
+            tray(view_now(&service), Some(&msg));
+        }
+        let mut pending_names = PendingAutoNames::default();
         let mut serving = tokio::spawn(server.run());
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let mut reported = None;
@@ -122,16 +187,94 @@ impl HostApp {
                         }
                     }
                 },
+                Some(voice_event) = voice_rx.recv() => match voice_event {
+                    VoiceEvent::Triggered { id, seconds, auto_name, .. } => {
+                        if auto_name {
+                            pending_names.register(id);
+                        }
+                        actions.spawn(voice_save(service.clone(), id, seconds, auto_name, sound));
+                    }
+                    VoiceEvent::Named { id, label } => {
+                        if let Some((path, Some(label))) = pending_names.on_named(id, label) {
+                            actions.spawn(rename_saved_clip(path, label));
+                        }
+                    }
+                    VoiceEvent::Error(error) => {
+                        service.lifecycle().set_voice_clip_error(Some(error.clone()));
+                        tray(view_now(&service), Some(&error));
+                    }
+                },
                 Some(done) = actions.join_next() => {
-                    let result = done.and_then(|result| result).unwrap_or_else(|_| {
-                        Some("That did not work because of an internal error.".into())
-                    });
-                    if let Some(message) = result {
-                        tray(view_now(&service), Some(&message));
+                    let outcome = done
+                        .unwrap_or_else(|_| {
+                            Ok(ActionOutcome::Message(Some(
+                                "That did not work because of an internal error.".into(),
+                            )))
+                        })
+                        .unwrap_or_else(|_| {
+                            ActionOutcome::Message(Some(
+                                "That did not work because of an internal error.".into(),
+                            ))
+                        });
+                    match outcome {
+                        ActionOutcome::Message(Some(message)) => {
+                            tray(view_now(&service), Some(&message));
+                        }
+                        ActionOutcome::Message(None) => {}
+                        ActionOutcome::VoiceSave {
+                            id,
+                            auto_name,
+                            code,
+                            finished_path,
+                            message,
+                        } => {
+                            if code != ReplyCode::Ok {
+                                if auto_name {
+                                    pending_names.cancel(id);
+                                    if let Some(voice) = active_voice.as_ref() {
+                                        voice.cancel_naming(id);
+                                    }
+                                }
+                                if let Some(message) = message {
+                                    tray(view_now(&service), Some(&message));
+                                }
+                            } else if auto_name {
+                                if let Some(path) = finished_path {
+                                    if let Some((clip_path, label)) = pending_names.on_saved(id, path) {
+                                        if let Some(label) = label {
+                                            actions.spawn(rename_saved_clip(clip_path, label));
+                                        } else if let Some(message) = message {
+                                            tray(view_now(&service), Some(&message));
+                                        }
+                                    } else {
+                                        let stop_word = applied_voice
+                                            .as_ref()
+                                            .map(|c| c.settings.auto_name.stop_phrase.as_str())
+                                            .unwrap_or("stop");
+                                        let prompt = format!(
+                                            "{} — say a name or \"{stop_word}\"",
+                                            message.as_deref().unwrap_or("Clip saved")
+                                        );
+                                        tray(view_now(&service), Some(&prompt));
+                                    }
+                                }
+                            } else if let Some(message) = message {
+                                tray(view_now(&service), Some(&message));
+                            }
+                        }
                     }
                 }
                 _ = tick.tick() => {
                     apply_hotkeys(&service, &register, &mut applied);
+                    if let Some(msg) = apply_voice_clip(
+                        &service,
+                        &voice_factory,
+                        &voice_tx,
+                        &mut applied_voice,
+                        &mut active_voice,
+                    ) {
+                        tray(view_now(&service), Some(&msg));
+                    }
                     let service = service.clone();
                     // A window must stay in front for a moment before Auto Game takes it.
                     let game = front.observe(naddle_windows::foreground(), started.elapsed());
@@ -166,11 +309,51 @@ impl HostApp {
                 result = tokio::signal::ctrl_c() => break result.map(|()| "Ctrl+C").map_err(Into::into),
             }
         };
+        drop(active_voice);
         serving.abort();
         // A clip still being written is finished before capture is torn down.
         while actions.join_next().await.is_some() {}
         service.lifecycle().shutdown();
         outcome
+    }
+}
+
+fn apply_voice_clip(
+    service: &HostService,
+    factory: &VoiceFactory,
+    voice_tx: &tokio::sync::mpsc::Sender<VoiceEvent>,
+    applied: &mut Option<VoiceListenerConfig>,
+    active: &mut Option<Box<dyn VoiceController>>,
+) -> Option<String> {
+    let (settings, microphone_device) = service.lifecycle().voice_clip_config();
+    let wanted =
+        (settings.enabled && !settings.phrases.is_empty()).then_some(VoiceListenerConfig {
+            settings,
+            microphone_device,
+        });
+    if wanted == *applied {
+        return None;
+    }
+    *active = None;
+    *applied = wanted.clone();
+    match wanted {
+        None => {
+            service.lifecycle().set_voice_clip_error(None);
+            None
+        }
+        Some(cfg) => match factory(cfg, voice_tx.clone()) {
+            Ok(controller) => {
+                *active = Some(controller);
+                service.lifecycle().set_voice_clip_error(None);
+                None
+            }
+            Err(error) => {
+                service
+                    .lifecycle()
+                    .set_voice_clip_error(Some(error.clone()));
+                Some(format!("Voice clipping did not start: {error}"))
+            }
+        },
     }
 }
 
@@ -252,9 +435,11 @@ async fn dispatch(
     service: Arc<HostService>,
     action: Option<HotkeyAction>,
     sound: fn(u8, bool),
-) -> Result<Option<String>, tokio::task::JoinError> {
+) -> Result<ActionOutcome, tokio::task::JoinError> {
     tokio::task::spawn_blocking(move || {
-        let action = action?;
+        let Some(action) = action else {
+            return ActionOutcome::Message(None);
+        };
         let before = service.status_now();
         let was_recording = before.recording_seconds.is_some();
         let code = match action {
@@ -268,7 +453,7 @@ async fn dispatch(
             }
             _ => service.perform(&action),
         };
-        match action {
+        let message = match action {
             HotkeyAction::SaveReplay { seconds } if code == ReplyCode::Ok => {
                 // A replay that has just begun is shorter than what was asked for.
                 let saved = length(seconds.min(before.buffered_seconds.max(1)));
@@ -299,7 +484,65 @@ async fn dispatch(
                     .unwrap_or_else(|| "The recording did not start.".into()),
             ),
             _ => None,
+        };
+        ActionOutcome::Message(message)
+    })
+    .await
+}
+
+async fn voice_save(
+    service: Arc<HostService>,
+    id: u64,
+    seconds: u32,
+    auto_name: bool,
+    sound: fn(u8, bool),
+) -> Result<ActionOutcome, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || {
+        let before = service.status_now();
+        let with_sound = service.lifecycle().save_sound();
+        let (code, finished_path) = service.save_returning_path(seconds, || {
+            if let Some((volume, own)) = with_sound {
+                sound(volume, own);
+            }
+        });
+        let message = if code == ReplyCode::Ok {
+            let saved = length(seconds.min(before.buffered_seconds.max(1)));
+            Some(format!("Clip saved, last {saved}"))
+        } else {
+            Some(
+                service
+                    .status_now()
+                    .detail
+                    .unwrap_or_else(|| "There is nothing to save yet.".into()),
+            )
+        };
+        ActionOutcome::VoiceSave {
+            id,
+            auto_name,
+            code,
+            finished_path,
+            message,
         }
+    })
+    .await
+}
+
+async fn rename_saved_clip(
+    clip_path: PathBuf,
+    label: String,
+) -> Result<ActionOutcome, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || {
+        let message = match naddle_core::rename_clip(&clip_path, &label) {
+            Ok(renamed) => {
+                let stem = renamed
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or(label);
+                Some(format!("Clip named: {stem}"))
+            }
+            Err(error) => Some(format!("Clip saved, but could not be named: {error}")),
+        };
+        ActionOutcome::Message(message)
     })
     .await
 }
@@ -308,11 +551,11 @@ async fn dispatch(
 async fn open(
     what: &str,
     open: impl FnOnce() -> std::io::Result<()> + Send + 'static,
-) -> Result<Option<String>, tokio::task::JoinError> {
+) -> Result<ActionOutcome, tokio::task::JoinError> {
     let outcome = tokio::task::spawn_blocking(open).await?;
-    Ok(outcome
-        .err()
-        .map(|error| format!("{what} could not be opened: {error}")))
+    Ok(ActionOutcome::Message(outcome.err().map(|error| {
+        format!("{what} could not be opened: {error}")
+    })))
 }
 
 /// Studio is a separate process; the Host neither waits for it nor depends on it.
@@ -353,6 +596,7 @@ pub(crate) mod tests {
             detail: detail.map(String::from),
             unavailable_hotkeys: Vec::new(),
             recording_seconds: None,
+            voice_clip_error: None,
         }
     }
 

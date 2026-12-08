@@ -1,8 +1,8 @@
 mod common;
 use common::scratch;
 use naddle_core::{
-    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, read_info, restore, scan, trash,
-    unused_path, write_info,
+    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, read_info, rename_clip, restore, scan,
+    trash, unused_path, write_info,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -141,4 +141,29 @@ fn a_damaged_favorites_list_is_restored_with_its_newest_favorite_or_is_an_error(
         assert!(Favorites::load(&older).is_err());
     }
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rename_clip_moves_companions_and_numbers_duplicates() {
+    let (root, clip) = library("rename");
+    let thumb = naddle_core::thumbnail_path(&clip).unwrap();
+    fs::create_dir_all(thumb.parent().unwrap()).unwrap();
+    fs::write(&thumb, b"jpg").unwrap();
+    let info = ClipInfo {
+        markers: vec![Duration::from_secs(2)],
+        tracks: Vec::new(),
+    };
+    write_info(&clip, &info).unwrap();
+
+    let renamed = rename_clip(&clip, "insane clutch").unwrap();
+    assert_eq!(renamed, root.join("Game").join("insane clutch.mp4"));
+    assert!(!clip.exists());
+    assert!(!thumb.exists());
+    assert!(naddle_core::thumbnail_path(&renamed).unwrap().is_file());
+    assert_eq!(read_info(&renamed), info);
+
+    let second = root.join("Game").join("two.mp4");
+    fs::write(&second, b"clip2").unwrap();
+    let renamed2 = rename_clip(&second, "insane clutch").unwrap();
+    assert_eq!(renamed2, root.join("Game").join("insane clutch (2).mp4"));
 }

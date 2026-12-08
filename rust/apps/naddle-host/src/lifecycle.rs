@@ -2,11 +2,11 @@
 
 use crate::{RecoveryJournal, SettingsSource};
 use naddle_core::{
-    AudioChannel, CaptureKind, CaptureMode, ChannelStatus, Chord, ClipInfo, Document,
-    ExecutableIdentity, Favorites, FocusPrivacy, GameWindow, HostStatus, HotkeyBinding,
+    AudioChannel, CaptureKind, CaptureMode, ChannelSource, ChannelStatus, Chord, ClipInfo,
+    Document, ExecutableIdentity, Favorites, FocusPrivacy, GameWindow, HostStatus, HotkeyBinding,
     RecorderPhase, RecorderSettings, StorageDecision, StorageHealth, StoreError, V3Config,
-    VoiceSettings, decide_storage, enforce_storage_limit, has_profile, is_game, parse_window_value,
-    plan_audio, resolve_profile,
+    VoiceClipSettings, VoiceSettings, decide_storage, enforce_storage_limit, has_profile, is_game,
+    parse_window_value, plan_audio, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
 use naddle_windows::{OverlayView, SessionEnd};
@@ -34,6 +34,11 @@ pub struct PendingSave {
 }
 
 impl PendingSave {
+    /// The final `.mp4` path once `write()` succeeds.
+    pub fn finished_path(&self) -> PathBuf {
+        self.partial.with_extension("")
+    }
+
     /// Does the slow part. Call it without holding the Host.
     pub fn write(self) -> (PathBuf, Result<(), String>) {
         (self.partial, (self.writer)())
@@ -142,6 +147,8 @@ pub struct HostLifecycle {
     notice: Option<String>,
     /// Hotkey chords another program holds, as the Shell reported them.
     unavailable_hotkeys: Vec<String>,
+    /// Why opt-in voice clipping is unavailable or stopped, if any.
+    voice_clip_error: Option<String>,
     recording: Option<Recording>,
     /// Sessions finished since the app last asked, so it can play the save sound.
     finished_sessions: u32,
@@ -279,6 +286,7 @@ impl HostLifecycle {
             broke: false,
             notice,
             unavailable_hotkeys: Vec::new(),
+            voice_clip_error: None,
             recording: None,
             finished_sessions: 0,
             storage_note: Arc::default(),
@@ -416,6 +424,30 @@ impl HostLifecycle {
 
     pub fn set_unavailable_hotkeys(&mut self, chords: Vec<String>) {
         self.unavailable_hotkeys = chords;
+    }
+
+    pub fn set_voice_clip_error(&mut self, error: Option<String>) {
+        self.voice_clip_error = error;
+    }
+
+    /// Current opt-in voice clipping settings and preferred microphone endpoint ID.
+    pub fn voice_clip_config(&self) -> (VoiceClipSettings, Option<String>) {
+        let mic = if self.config.defaults.channels.is_empty() {
+            self.config.defaults.microphone_device.clone()
+        } else {
+            self.config
+                .defaults
+                .channels
+                .iter()
+                .filter_map(|c| match &c.source {
+                    ChannelSource::Input(dev) => Some((c.voice, dev.clone())),
+                    _ => None,
+                })
+                .max_by_key(|(voice, _)| *voice)
+                .and_then(|(_, dev)| dev)
+                .or_else(|| self.config.defaults.microphone_device.clone())
+        };
+        (self.config.voice_clip.clone(), mic)
     }
 
     /// Applies the storage reserve, then restarts a pipeline whose target or device went away.
@@ -807,6 +839,7 @@ impl HostLifecycle {
                 .recording
                 .as_ref()
                 .map(|_| self.capture.session_seconds().unwrap_or(0)),
+            voice_clip_error: self.voice_clip_error.clone(),
         }
     }
 

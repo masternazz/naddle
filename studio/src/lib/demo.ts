@@ -69,6 +69,19 @@ export function demoApi(): Api {
     storage_limit_gb: null,
     overlay: { enabled: false, dot: true, messages: true, corner: "TopRight", panel_hotkey: null },
     updates: { test_versions: true },
+    voice_clip: {
+      enabled: false,
+      phrases: [
+        { phrase: "clip that", seconds: 30 },
+        { phrase: "clip the last minute", seconds: 60 },
+      ],
+      auto_name: {
+        enabled: true,
+        max_chars: 48,
+        stop_phrase: "stop",
+        timeout_seconds: 8,
+      },
+    },
   };
   let autostart = false;
   const hour = 3_600_000;
@@ -113,6 +126,7 @@ export function demoApi(): Api {
         detail: null,
         unavailable_hotkeys: [],
         recording_seconds: recordingSince === null ? null : Math.floor((Date.now() - recordingSince) / 1000),
+        voice_clip_error: null,
       },
     }),
     startRecorder: async () => {},

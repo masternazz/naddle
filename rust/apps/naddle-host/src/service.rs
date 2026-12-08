@@ -3,6 +3,7 @@
 use crate::{HostLifecycle, hotkeys};
 use naddle_core::{HostStatus, HotkeyAction};
 use naddle_ipc::{HostCommand, HostHandler, ReplyCode};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 pub struct HostService(Mutex<HostLifecycle>);
@@ -30,20 +31,32 @@ impl HostService {
     /// Saves the last `seconds`. `accepted` runs once the clip is frozen, before the slow write,
     /// and not at all when there is nothing to save.
     pub fn save(&self, seconds: u32, accepted: impl FnOnce()) -> ReplyCode {
+        self.save_returning_path(seconds, accepted).0
+    }
+
+    /// Saves the last `seconds` and returns the finished `.mp4` path on success.
+    pub fn save_returning_path(
+        &self,
+        seconds: u32,
+        accepted: impl FnOnce(),
+    ) -> (ReplyCode, Option<PathBuf>) {
         let pending = self.lifecycle().begin_save(seconds);
         match pending {
             Ok(pending) => {
+                let finished = pending.finished_path();
                 accepted();
                 // Writing happens unlocked, so status and hotkeys keep answering.
                 let (partial, written) = pending.write();
                 let code = self.lifecycle().finish_save(&partial, written);
                 if code == ReplyCode::Ok {
                     // The thumbnail is a convenience: a failure never fails the save.
-                    let _ = naddle_windows::write_thumbnail(&partial.with_extension(""));
+                    let _ = naddle_windows::write_thumbnail(&finished);
+                    (code, Some(finished))
+                } else {
+                    (code, None)
                 }
-                code
             }
-            Err(code) => code,
+            Err(code) => (code, None),
         }
     }
 }

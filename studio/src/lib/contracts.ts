@@ -49,6 +49,8 @@ export interface HostStatus {
   unavailable_hotkeys: string[];
   /** Seconds a session recording has run; null when none is running. */
   recording_seconds: number | null;
+  /** Why opt-in voice clipping could not run, if any. */
+  voice_clip_error?: string | null;
 }
 
 /** `status` is null while the recorder is not running. */
@@ -139,6 +141,24 @@ export interface UpdateSettings {
   test_versions: boolean;
 }
 
+export interface VoiceClipPhrase {
+  phrase: string;
+  seconds: number;
+}
+
+export interface VoiceAutoNameSettings {
+  enabled: boolean;
+  max_chars: number;
+  stop_phrase: string;
+  timeout_seconds: number;
+}
+
+export interface VoiceClipSettings {
+  enabled: boolean;
+  phrases: VoiceClipPhrase[];
+  auto_name: VoiceAutoNameSettings;
+}
+
 /** A newer Naddle on GitHub. `notes` are shown as plain text. */
 export interface UpdateInfo {
   version: string;
@@ -162,6 +182,7 @@ export interface Config {
   storage_limit_gb: number | null;
   overlay: OverlaySettings;
   updates: UpdateSettings;
+  voice_clip: VoiceClipSettings;
 }
 
 export interface Display {

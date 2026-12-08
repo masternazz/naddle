@@ -1,6 +1,7 @@
 use crate::{
     AudioChannel, Chord, Document, GameProfile, HotkeyAction, HotkeyBinding, OverlaySettings,
-    RECORD_KEY, UpdateSettings, VoiceSettings, default_hotkeys, validate_channels,
+    RECORD_KEY, UpdateSettings, VoiceClipSettings, VoiceSettings, default_hotkeys,
+    validate_channels,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -225,6 +226,8 @@ pub struct V3Config {
     pub overlay: OverlaySettings,
     #[serde(default)]
     pub updates: UpdateSettings,
+    #[serde(default)]
+    pub voice_clip: VoiceClipSettings,
 }
 
 /// The saved form of a chosen window: its handle, then the program that owned it.
@@ -254,6 +257,7 @@ impl V3Config {
             storage_limit_gb: None,
             overlay: OverlaySettings::default(),
             updates: UpdateSettings::default(),
+            voice_clip: VoiceClipSettings::default(),
         }
     }
 }
@@ -339,6 +343,7 @@ impl Document for V3Config {
             // Overrides are checked as the settings they produce.
             profile.overrides.apply(&self.defaults).validate()?;
         }
+        self.voice_clip.validate()?;
         Ok(())
     }
 }
@@ -384,6 +389,7 @@ mod tests {
         assert!(!config.own_save_sound);
         assert!(!config.overlay.enabled);
         assert!(config.updates.test_versions);
+        assert!(!config.voice_clip.enabled);
         assert!(config.validate().is_ok());
         for (gb, ok) in [(4, false), (5, true), (100_000, true), (100_001, false)] {
             config.storage_limit_gb = Some(gb);
@@ -398,6 +404,9 @@ mod tests {
         assert!(config.validate().is_err());
         config.defaults.keyframe_seconds = 4;
         config.defaults.voice.gain_db = 31;
+        assert!(config.validate().is_err());
+        config.defaults.voice.gain_db = 0;
+        config.voice_clip.auto_name.max_chars = 5;
         assert!(config.validate().is_err());
     }
 
