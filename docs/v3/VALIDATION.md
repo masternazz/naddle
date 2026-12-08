@@ -138,3 +138,20 @@ yet.
 Covered by automated tests only: phrase matching, naming, which grammars are live while waiting and while naming, the
 retry schedule, and the Host saving and renaming clips from stand-in voice events. Not tried with a real microphone,
 in a game, or with the Windows recognizer hearing anything; `naddle-doctor voice` only lists the recognizers.
+
+## Separate tracks with one output device, 2026-12-08
+
+On VM 159 with `Naddle-Setup-0.5.2.exe` and default sound settings (`scripts/vm/stems-test.ps1`): the VM has one
+output device, and three stand-in programs play on it at once, a game with a profile (440 Hz), `Discord.exe`
+(1000 Hz) and `Spotify.exe` (2500 Hz). In the saved 30 s clip, measured per track with a narrow band-pass:
+
+| Track | 440 Hz | 1000 Hz | 2500 Hz |
+|---|---|---|---|
+| Mix | -15 dB | -15 dB | not there |
+| Game | -15 dB | not there | not there |
+| Voice chat | not there | -15 dB | not there |
+| Microphone | silent (no microphone) | | |
+
+"Not there" is 31 dB or more below the tone, the filter's leak from the other tones. Game and voice are split by
+program, not by device. Other programs (here the music player) are on no track and not in the mix; they need their
+own channel or System sound.
