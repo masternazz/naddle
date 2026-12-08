@@ -34,4 +34,34 @@ describe("edits", () => {
       ["Valorant 21-0", ["best bit"]],
     ]);
   });
+
+  const shape = (clips: Clip[]) => nestEdits(clips).map((i) => [i.clip.name, i.edits.map((e) => e.name)]);
+  const named = (name: string, editedFrom: string | null) =>
+    at("Valorant", 1, 0, { name, path: `C:\\c\\Valorant\\${name}.mp4`, editedFrom });
+
+  it("keeps a clip that names itself, a cycle and a chain visible", () => {
+    expect(shape([named("a", "a.mp4")])).toEqual([["a", []]]);
+    expect(shape([named("a", "b.mp4"), named("b", "a.mp4")])).toEqual([["a", []], ["b", []]]);
+    expect(shape([named("a", null), named("b", "a.mp4"), named("c", "b.mp4")])).toEqual([
+      ["a", ["b"]],
+      ["c", []],
+    ]);
+  });
+
+  it("keeps an edit whose original is missing at the top level", () => {
+    expect(shape([named("b", "gone.mp4")])).toEqual([["b", []]]);
+  });
+
+  it("finds the original whatever the case of its path", () => {
+    expect(shape([named("a", null), named("b", "A.MP4")])).toEqual([["a", ["b"]]]);
+  });
+
+  it("lists every clip exactly once", () => {
+    const list = [
+      named("a", null), named("b", "a.mp4"), named("c", "b.mp4"), named("d", "d.mp4"),
+      named("e", "f.mp4"), named("f", "e.mp4"), named("g", "none.mp4"), at("Deadlock", 2, 0),
+    ];
+    const out = nestEdits(list).flatMap(({ clip, edits }) => [clip, ...edits]);
+    expect(out.map((c) => c.path).sort()).toEqual(list.map((c) => c.path).sort());
+  });
 });

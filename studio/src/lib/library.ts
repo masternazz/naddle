@@ -11,11 +11,16 @@ const folderOf = (path: string) => path.slice(0, path.lastIndexOf("\\"));
 
 /** Puts each edit under its original when the original is in the list too; the order is kept. */
 export function nestEdits(clips: Clip[]): Item[] {
-  const items = new Map(clips.map((clip) => [clip.path, { clip, edits: [] as Clip[] }]));
-  const original = (clip: Clip) =>
-    clip.editedFrom === null ? undefined : items.get(`${folderOf(clip.path)}\\${clip.editedFrom}`);
+  // Only a clip that is not itself an edit takes edits, so a chain, a cycle or a clip that names
+  // itself stays at the top level and every clip is listed once. Windows paths ignore case.
+  const items = new Map(clips.map((clip) => [clip.path.toLowerCase(), { clip, edits: [] as Clip[] }]));
+  const original = (clip: Clip) => {
+    if (clip.editedFrom === null) return undefined;
+    const found = items.get(`${folderOf(clip.path)}\\${clip.editedFrom}`.toLowerCase());
+    return found && found.clip !== clip && found.clip.editedFrom === null ? found : undefined;
+  };
   for (const clip of clips) original(clip)?.edits.push(clip);
-  return clips.filter((clip) => !original(clip)).map((clip) => items.get(clip.path)!);
+  return clips.filter((clip) => !original(clip)).map((clip) => items.get(clip.path.toLowerCase())!);
 }
 
 /** The save time Naddle puts in a new clip's name, after the game ("session " for a long recording). */
