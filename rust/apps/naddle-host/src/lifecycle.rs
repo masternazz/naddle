@@ -426,8 +426,11 @@ impl HostLifecycle {
         self.unavailable_hotkeys = chords;
     }
 
-    pub fn set_voice_clip_error(&mut self, error: Option<String>) {
+    /// Returns whether the problem shown changed.
+    pub fn set_voice_clip_error(&mut self, error: Option<String>) -> bool {
+        let changed = self.voice_clip_error != error;
         self.voice_clip_error = error;
+        changed
     }
 
     /// Current opt-in voice clipping settings and preferred microphone endpoint ID.

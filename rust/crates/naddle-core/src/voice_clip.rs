@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// Valid replay lengths for a voice phrase, matching [`crate::HotkeyAction::SaveReplay`].
 pub const VOICE_CLIP_SECONDS: RangeInclusive<u32> = 5..=1200;
@@ -458,6 +459,36 @@ impl PendingAutoNames {
     }
 }
 
+/// Which recognizer grammars are live. Only the trigger phrases are listened for while waiting;
+/// dictation and the stop phrase are on only while a clip is being named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceGrammars {
+    pub triggers: bool,
+    pub dictation: bool,
+    pub stop: bool,
+}
+
+impl VoiceGrammars {
+    pub fn for_mode(auto_name: bool, naming: bool) -> Self {
+        let naming = auto_name && naming;
+        Self {
+            triggers: !naming,
+            dictation: naming,
+            stop: naming,
+        }
+    }
+}
+
+/// How long the voice listener waits before trying again after its `failures`-th failure in a
+/// row (counting from 0): 5 s, then 30 s, then every 60 s.
+pub fn voice_retry_delay(failures: u32) -> Duration {
+    Duration::from_secs(match failures {
+        0 => 5,
+        1 => 30,
+        _ => 60,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,5 +643,32 @@ mod tests {
         pending.register(3);
         pending.cancel(3);
         assert!(pending.on_named(3, Some("late".into())).is_none());
+    }
+
+    #[test]
+    fn only_trigger_phrases_are_live_unless_a_clip_is_being_named() {
+        let waiting = VoiceGrammars {
+            triggers: true,
+            dictation: false,
+            stop: false,
+        };
+        assert_eq!(VoiceGrammars::for_mode(true, false), waiting);
+        assert_eq!(VoiceGrammars::for_mode(false, false), waiting);
+        // Without auto-naming there is never a naming phase, so dictation never turns on.
+        assert_eq!(VoiceGrammars::for_mode(false, true), waiting);
+        assert_eq!(
+            VoiceGrammars::for_mode(true, true),
+            VoiceGrammars {
+                triggers: false,
+                dictation: true,
+                stop: true,
+            }
+        );
+    }
+
+    #[test]
+    fn voice_retries_back_off_to_once_a_minute() {
+        let delays: Vec<u64> = (0..5).map(|n| voice_retry_delay(n).as_secs()).collect();
+        assert_eq!(delays, [5, 30, 60, 60, 60]);
     }
 }

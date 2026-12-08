@@ -78,8 +78,9 @@ pub use v2_import::{V2Import, import_v2};
 pub use voice::{Downmix, VoiceChain, VoiceSettings, gate_for_floor};
 pub use voice_clip::{
     AUTO_NAME_CHARS, AUTO_NAME_TIMEOUT_SECONDS, AutoNameSession, PendingAutoNames,
-    VOICE_CLIP_SECONDS, VoiceAutoNameSettings, VoiceClipPhrase, VoiceClipSettings,
+    VOICE_CLIP_SECONDS, VoiceAutoNameSettings, VoiceClipPhrase, VoiceClipSettings, VoiceGrammars,
     default_voice_phrases, match_trigger_phrase, normalize_phrase, sanitize_clip_label,
+    voice_retry_delay,
 };
 
 pub const PRODUCT_GENERATION: u32 = 3;

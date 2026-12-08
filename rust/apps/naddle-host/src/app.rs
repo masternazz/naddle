@@ -132,13 +132,14 @@ impl HostApp {
         // The overlay's has no action here: the shell opens the panel itself.
         let mut applied = Vec::new();
         apply_hotkeys(&service, &register, &mut applied);
-        let (voice_tx, mut voice_rx) = tokio::sync::mpsc::channel::<VoiceEvent>(64);
+        // Each listener gets its own channel, so a replaced one's late events are dropped.
+        let (_, mut voice_rx) = tokio::sync::mpsc::channel::<VoiceEvent>(1);
         let mut applied_voice = None;
         let mut active_voice = None;
         if let Some(msg) = apply_voice_clip(
             &service,
             &voice_factory,
-            &voice_tx,
+            &mut voice_rx,
             &mut applied_voice,
             &mut active_voice,
         ) {
@@ -199,9 +200,14 @@ impl HostApp {
                             actions.spawn(rename_saved_clip(path, label));
                         }
                     }
+                    VoiceEvent::Listening { note } => {
+                        service.lifecycle().set_voice_clip_error(note);
+                    }
+                    // The listener retries by itself; the same problem is shown once.
                     VoiceEvent::Error(error) => {
-                        service.lifecycle().set_voice_clip_error(Some(error.clone()));
-                        tray(view_now(&service), Some(&error));
+                        if service.lifecycle().set_voice_clip_error(Some(error.clone())) {
+                            tray(view_now(&service), Some(&error));
+                        }
                     }
                 },
                 Some(done) = actions.join_next() => {
@@ -269,7 +275,7 @@ impl HostApp {
                     if let Some(msg) = apply_voice_clip(
                         &service,
                         &voice_factory,
-                        &voice_tx,
+                        &mut voice_rx,
                         &mut applied_voice,
                         &mut active_voice,
                     ) {
@@ -318,10 +324,12 @@ impl HostApp {
     }
 }
 
+/// Starts, restarts or stops the voice listener when its settings change. Starting returns at
+/// once: the listener reports on `voice_rx` whether it is listening.
 fn apply_voice_clip(
     service: &HostService,
     factory: &VoiceFactory,
-    voice_tx: &tokio::sync::mpsc::Sender<VoiceEvent>,
+    voice_rx: &mut tokio::sync::mpsc::Receiver<VoiceEvent>,
     applied: &mut Option<VoiceListenerConfig>,
     active: &mut Option<Box<dyn VoiceController>>,
 ) -> Option<String> {
@@ -334,14 +342,19 @@ fn apply_voice_clip(
     if wanted == *applied {
         return None;
     }
-    *active = None;
+    // Stopping waits for the engine thread, so it happens beside the loop.
+    if let Some(old) = active.take() {
+        tokio::task::spawn_blocking(move || drop(old));
+    }
     *applied = wanted.clone();
+    let (voice_tx, rx) = tokio::sync::mpsc::channel(64);
+    *voice_rx = rx;
     match wanted {
         None => {
             service.lifecycle().set_voice_clip_error(None);
             None
         }
-        Some(cfg) => match factory(cfg, voice_tx.clone()) {
+        Some(cfg) => match factory(cfg, voice_tx) {
             Ok(controller) => {
                 *active = Some(controller);
                 service.lifecycle().set_voice_clip_error(None);
@@ -454,17 +467,9 @@ async fn dispatch(
             _ => service.perform(&action),
         };
         let message = match action {
-            HotkeyAction::SaveReplay { seconds } if code == ReplyCode::Ok => {
-                // A replay that has just begun is shorter than what was asked for.
-                let saved = length(seconds.min(before.buffered_seconds.max(1)));
-                Some(format!("Clip saved, last {saved}"))
+            HotkeyAction::SaveReplay { seconds } => {
+                Some(save_message(&service, &before, seconds, code))
             }
-            HotkeyAction::SaveReplay { .. } => Some(
-                service
-                    .status_now()
-                    .detail
-                    .unwrap_or_else(|| "There is nothing to save yet.".into()),
-            ),
             HotkeyAction::Marker if code == ReplyCode::Ok => Some("Marker added".into()),
             HotkeyAction::Marker => Some(
                 service
@@ -490,6 +495,25 @@ async fn dispatch(
     .await
 }
 
+/// What a save of the last `seconds` says, from a hotkey, the tray or a voice phrase.
+fn save_message(
+    service: &HostService,
+    before: &HostStatus,
+    seconds: u32,
+    code: ReplyCode,
+) -> String {
+    if code == ReplyCode::Ok {
+        // A replay that has just begun is shorter than what was asked for.
+        let saved = length(seconds.min(before.buffered_seconds.max(1)));
+        format!("Clip saved, last {saved}")
+    } else {
+        service
+            .status_now()
+            .detail
+            .unwrap_or_else(|| "There is nothing to save yet.".into())
+    }
+}
+
 async fn voice_save(
     service: Arc<HostService>,
     id: u64,
@@ -505,17 +529,7 @@ async fn voice_save(
                 sound(volume, own);
             }
         });
-        let message = if code == ReplyCode::Ok {
-            let saved = length(seconds.min(before.buffered_seconds.max(1)));
-            Some(format!("Clip saved, last {saved}"))
-        } else {
-            Some(
-                service
-                    .status_now()
-                    .detail
-                    .unwrap_or_else(|| "There is nothing to save yet.".into()),
-            )
-        };
+        let message = Some(save_message(&service, &before, seconds, code));
         ActionOutcome::VoiceSave {
             id,
             auto_name,
