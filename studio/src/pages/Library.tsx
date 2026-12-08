@@ -113,7 +113,14 @@ function Card({ clip, pressed, withGame, edit, onClick }: {
   );
 }
 
-export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdit: (clip: Clip) => void }) {
+export function Library({ clips, run, onEdit, want, onWanted }: {
+  clips: Clip[];
+  run: Run;
+  onEdit: (clip: Clip) => void;
+  /** A clip to show as soon as it is listed. */
+  want: string | null;
+  onWanted: () => void;
+}) {
   const [shelf, setShelf] = useState<Shelf>("All");
   const [game, setGame] = useState("");
   const [search, setSearch] = useState("");
@@ -128,6 +135,16 @@ export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdi
     <Card key={clip.path} clip={clip} edit={edit} withGame={false} pressed={selected === clip.path}
       onClick={() => setSelected(clip.path)} />
   );
+
+  useEffect(() => {
+    const clip = want === null ? undefined : clips.find((c) => c.path === want);
+    if (!clip) return;
+    setShelf(clip.trashed ? "Trash" : "All");
+    setGame("");
+    setSearch("");
+    setSelected(clip.path);
+    onWanted();
+  }, [want, clips, onWanted]);
 
   return (
     <div className="library">

@@ -66,7 +66,7 @@ pub use profile::{
 pub use quality::{PcFacts, QualityPreset, estimated_bytes, recommend};
 pub use replay::{AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame};
 pub use share::{ShareQuality, share_crop, share_quality, share_size};
-pub use status::{CaptureKind, ChannelStatus, HostStatus, RecorderPhase, StorageHealth};
+pub use status::{CaptureKind, ChannelStatus, HostStatus, RecorderPhase, ShowClip, StorageHealth};
 pub use storage::{Document, LocalStore};
 pub use storage_limit::{Recycled, clips_to_recycle, enforce_storage_limit};
 pub use storage_policy::{StorageDecision, decide_storage};

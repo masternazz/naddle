@@ -51,6 +51,8 @@ export interface HostStatus {
   recording_seconds: number | null;
   /** Why opt-in voice clipping could not run, if any. */
   voice_clip_error?: string | null;
+  /** The recorder asking to show a clip (a click on "Clip saved"); a new id is a new request. Null path: the Library. */
+  show_clip?: { id: number; path: string | null } | null;
 }
 
 /** `status` is null while the recorder is not running. */

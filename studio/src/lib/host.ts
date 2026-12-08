@@ -19,6 +19,8 @@ export interface Api {
   clipMarkers(path: string): Promise<number[]>;
   recommendedQuality(): Promise<QualityPreset>;
   clips(): Promise<Clip[]>;
+  /** The clip Studio was started to show (`--clip`), once; else null. */
+  startClip(): Promise<string | null>;
   setFavorite(path: string, favorite: boolean): Promise<void>;
   trash(path: string): Promise<void>;
   restore(path: string): Promise<void>;
@@ -69,6 +71,7 @@ const tauriApi: Api = {
   clipMarkers: (path) => invoke("clip_markers", { path }),
   recommendedQuality: () => invoke("recommended_quality"),
   clips: () => invoke("list_clips"),
+  startClip: () => invoke("start_clip"),
   setFavorite: (path, favorite) => invoke("set_favorite", { path, favorite }),
   trash: (path) => invoke("trash_clip", { path }),
   restore: (path) => invoke("restore_clip", { path }),

@@ -1,6 +1,7 @@
 //! The only recorder state that leaves the Host. No capture targets, samples or device IDs.
 
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecorderPhase {
@@ -39,6 +40,14 @@ pub struct StorageHealth {
     pub reserve_bytes: u64,
 }
 
+/// The recorder asking Studio to show a clip: a click on its "Clip saved" message. Studio acts on
+/// an `id` it has not seen. `path` is `None` when that clip is gone: Studio shows the Library.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShowClip {
+    pub id: u64,
+    pub path: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostStatus {
     pub phase: RecorderPhase,
@@ -63,4 +72,21 @@ pub struct HostStatus {
     /// Why opt-in voice clipping is not running, if it failed to start or encountered an error.
     #[serde(default)]
     pub voice_clip_error: Option<String>,
+    /// The newest request to show a clip; Studio remembers the last id it handled.
+    #[serde(default)]
+    pub show_clip: Option<ShowClip>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_from_before_show_clip_still_reads() {
+        let old = r#"{"phase":"Buffering","buffered_seconds":30,"capture_mode":"AutoGame",
+            "active_profile":null,"storage":{"free_bytes":null,"reserve_bytes":0},
+            "channels":[],"revision":1,"detail":null}"#;
+        let status: HostStatus = serde_json::from_str(old).unwrap();
+        assert_eq!(status.show_clip, None);
+    }
 }

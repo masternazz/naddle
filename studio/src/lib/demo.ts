@@ -164,6 +164,7 @@ export function demoApi(): Api {
     clipMarkers: async (path) => (path.endsWith("clip-0.mp4") ? [12, 47] : []),
     recommendedQuality: async () => "High",
     clips: async () => clips,
+    startClip: async () => null,
     setFavorite: async (path, favorite) => change(path, { favorite }),
     trash: async (path) => change(path, { trashed: true }),
     restore: async (path) => change(path, { trashed: false }),

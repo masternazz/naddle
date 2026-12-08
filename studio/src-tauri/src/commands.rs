@@ -419,6 +419,16 @@ pub fn reveal_clip(path: PathBuf) -> Outcome<()> {
         .map_err(text)
 }
 
+/// The clip `--clip` asked for, until the window takes it.
+pub struct StartClip(pub std::sync::Mutex<Option<PathBuf>>);
+
+/// The clip Studio was started to show, once; only a clip in the clip folder.
+#[tauri::command]
+pub fn start_clip(asked: tauri::State<'_, StartClip>) -> Option<PathBuf> {
+    let clip = asked.0.lock().ok()?.take()?;
+    checked(&clip).ok().map(|(_, clip)| clip)
+}
+
 /// The channel meters, polled often. It only asks the Host for its status: no settings are read
 /// or written, and a Host that is not running (or slow) gives an empty list.
 #[tauri::command]
