@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App } from "../App";
+import { App, type Run } from "../App";
 import { api } from "../lib/host";
+import { Library } from "./Library";
 
 // The demo clips are shared by every test in this file: only the rename test changes one, "clip 4".
 afterEach(() => {
@@ -53,5 +54,57 @@ describe("sessions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Library" }));
     expect(await screen.findByRole("heading", { name: /· Deadlock · \d\d:\d\d · 2 clips$/ })).toBeTruthy();
     expect(screen.getByRole("heading", { name: /· Rocket League · \d\d:\d\d · 1 clip$/ })).toBeTruthy();
+  });
+});
+
+const run: Run = async (action) => (await action(), true);
+async function page(props: Partial<Parameters<typeof Library>[0]> = {}) {
+  render(<Library clips={await api.clips()} run={run} onEdit={() => undefined} want={null} onWanted={() => undefined} {...props} />);
+}
+
+describe("moving around", () => {
+  it("opens a clip in the editor with a double-click", async () => {
+    const onEdit = vi.fn();
+    await page({ onEdit });
+    fireEvent.doubleClick(await screen.findByRole("button", { name: /^clip 2/ }));
+    expect(onEdit.mock.calls[0][0].name).toBe("Deadlock clip 2");
+  });
+
+  it("moves between cards with the arrow keys and brings the viewer into view", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    await page();
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
+    expect(screen.getByRole("region", { name: "Deadlock clip 1" })).toBeTruthy();
+    expect(scrolled).toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByRole("region", { name: "Deadlock best bit" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByRole("region", { name: "Deadlock clip 1" })).toBeTruthy();
+  });
+
+  it("jumps to a marker when it is clicked", async () => {
+    let at = -1;
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      configurable: true, get: () => 0, set: (seconds: number) => void (at = seconds),
+    });
+    await page();
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
+    fireEvent.click(within(await screen.findByRole("group", { name: "Markers" })).getByRole("button", { name: "0:47" }));
+    expect(at).toBe(47);
+  });
+});
+
+describe("start", () => {
+  it("opens on the Library when there are clips", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Library" });
+  });
+
+  it("stays on Replay when there are none", async () => {
+    vi.spyOn(api, "clips").mockResolvedValue([]);
+    render(<App />);
+    await screen.findByRole("heading", { name: "Health" });
+    expect(screen.queryByRole("heading", { name: "Library" })).toBeNull();
   });
 });

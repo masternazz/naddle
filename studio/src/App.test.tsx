@@ -37,6 +37,7 @@ describe("replay screen", () => {
   it("saves the chosen length", async () => {
     const save = vi.spyOn(api, "saveReplay");
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
     fireEvent.click(await screen.findByRole("radio", { name: "1:00" }));
     fireEvent.click(screen.getByRole("button", { name: "Save replay" }));
     await screen.findByText("Saved the last 1:00.");
@@ -49,6 +50,7 @@ describe("session recording", () => {
     const start = vi.spyOn(api, "startRecording");
     const stop = vi.spyOn(api, "stopRecording");
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
     fireEvent.click(await screen.findByRole("button", { name: "Start recording" }));
     await screen.findByText("Recording started.");
     expect(start).toHaveBeenCalled();

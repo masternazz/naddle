@@ -83,7 +83,9 @@ function Thumb({ path }: { path: string }) {
 }
 
 /** One clip in the grid. The full name is its tooltip. */
-function Card({ clip, pressed, withGame, edit, onClick }: {
+const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
+function Card({ clip, pressed, withGame, edit, onClick, onOpen }: {
   clip: Clip;
   /** An edit listed under its original. */
   edit: boolean;
@@ -91,6 +93,7 @@ function Card({ clip, pressed, withGame, edit, onClick }: {
   /** Where nothing above the card names the game. */
   withGame: boolean;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+  onOpen: () => void;
 }) {
   const facts = [
     clip.editedFrom !== null ? "Edited" : null,
@@ -101,7 +104,7 @@ function Card({ clip, pressed, withGame, edit, onClick }: {
   ];
   return (
     <li className={edit ? "edit" : undefined}>
-      <button data-path={clip.path} aria-pressed={pressed} onClick={onClick}>
+      <button data-path={clip.path} aria-pressed={pressed} onClick={onClick} onDoubleClick={onOpen}>
         <Thumb path={clip.path} />
         <strong title={clip.name}>{cardName(clip)}</strong>
         <span>
@@ -133,7 +136,7 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
   const order = groups.flatMap((s) => s.items.flatMap((item) => [item.clip, ...item.edits]));
   const card = (clip: Clip, edit = false) => (
     <Card key={clip.path} clip={clip} edit={edit} withGame={false} pressed={selected === clip.path}
-      onClick={() => setSelected(clip.path)} />
+      onClick={() => setSelected(clip.path)} onOpen={() => !clip.trashed && onEdit(clip)} />
   );
 
   useEffect(() => {
@@ -145,6 +148,27 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
     setSelected(clip.path);
     onWanted();
   }, [want, clips, onWanted]);
+
+  // Arrow keys move between cards, unless a field or the player has the keys.
+  const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keys.current = (e) => {
+    const step = STEPS[e.key];
+    if (step === undefined || order.length === 0) return;
+    if (/INPUT|SELECT|TEXTAREA|VIDEO/.test((e.target as HTMLElement).tagName ?? "")) return;
+    e.preventDefault();
+    const at = order.findIndex((clip) => clip.path === selected);
+    const next = order[at < 0 ? 0 : Math.min(order.length - 1, Math.max(0, at + step))];
+    setSelected(next.path);
+    // The viewer stays in view; the card only takes the focus.
+    document.querySelectorAll<HTMLElement>("[data-path]").forEach((card) => {
+      if (card.dataset.path === next.path) card.focus({ preventScroll: true });
+    });
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
 
   return (
     <div className="library">

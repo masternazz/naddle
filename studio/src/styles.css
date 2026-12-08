@@ -247,3 +247,5 @@ dd { text-align: right; }
 .update pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: "IBM Plex Mono", monospace; font-size: 0.85rem; max-height: 240px; overflow: auto; }
 .update .actions { align-items: center; }
 .update progress { flex: 1; min-width: 120px; accent-color: var(--ready); }
+
+.markers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

@@ -29,12 +29,24 @@ export function App() {
   const clearWant = useCallback(() => setWant(null), []);
   // The last request to show a clip that was handled; the first one seen was asked before this window.
   const asked = useRef<number | null>(null);
+  // Studio opens on the Library when there are clips, unless a page was already picked.
+  const placed = useRef(false);
 
   const refreshClips = useCallback(() => {
-    api.clips().then(setClips, (error) => setMessage({ text: String(error), failed: true }));
+    api.clips().then(
+      (list) => {
+        setClips(list);
+        if (!placed.current) {
+          placed.current = true;
+          if (list.some((clip) => !clip.trashed)) setPage("Library");
+        }
+      },
+      (error) => setMessage({ text: String(error), failed: true }),
+    );
   }, []);
   /** Every "open clip" ends here: the Library, with that clip chosen (null: nothing new chosen). */
   const show = useCallback((path: string | null) => {
+    placed.current = true;
     setWant(path);
     setPage("Library");
     refreshClips();
@@ -116,6 +128,7 @@ export function App() {
         <span className="brand">Naddle</span>
         {PAGES.map((name) => (
           <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => leave(() => {
+              placed.current = true;
               closeEditor();
               setPage(name);
               setMessage(null);
