@@ -133,3 +133,39 @@ describe("picking", () => {
     expect(screen.getByText("No clips older than a year, apart from favorites.")).toBeTruthy();
   });
 });
+
+describe("picking, fixes", () => {
+  it("ends a multi-pick with an arrow key and ranges from the arrowed card", async () => {
+    await page();
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^clip 2/ }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: /^clip 3/ }), { ctrlKey: true });
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.queryByText(/selected$/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^clip 3/ }), { shiftKey: true });
+    expect(screen.getByText("4 selected")).toBeTruthy();
+  });
+
+  it("drops the age note on Clear", async () => {
+    await page();
+    fireEvent.change(await screen.findByRole("combobox", { name: "Select clips older than, except favorites" }), { target: { value: "365" } });
+    expect(screen.getByText("No clips older than a year, apart from favorites.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^clip 2/ }), { ctrlKey: true });
+    expect(screen.queryByText(/No clips older than/)).toBeNull();
+  });
+
+  it("moves the rest when one fails, keeps it picked and shows the error", async () => {
+    const trash = vi.spyOn(api, "trash").mockImplementation(async (path) => {
+      if (path.endsWith("clip-2.mp4")) throw new Error("locked");
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^clip 2/ }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: /^clip 3/ }), { shiftKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    await screen.findByText(/locked/);
+    expect(trash).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("1 selected")).toBeTruthy();
+  });
+});

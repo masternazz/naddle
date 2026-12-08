@@ -159,15 +159,26 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
       setPicked(new Set());
       setAnchor(clip.path);
       setSelected(clip.path);
+      setNote(null);
       return;
     }
     // Several clips: the viewer of one closes.
     setSelected(null);
+    setNote(null);
   };
   const forAll = (what: (path: string) => Promise<void>, done: string) =>
     run(async () => {
-      for (const path of chosen) await what(path);
-      setPicked(new Set());
+      const failed = new Map<string, unknown>();
+      for (const path of chosen) {
+        try {
+          await what(path);
+        } catch (error) {
+          failed.set(path, error);
+        }
+      }
+      setPicked(new Set(failed.keys()));
+      setNote(null);
+      if (failed.size > 0) throw failed.values().next().value;
     }, done);
   const pickOlder = (days: number, words: string) => {
     const found = olderThan(shown, days, Date.now());
@@ -207,6 +218,8 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
     const at = order.findIndex((clip) => clip.path === selected);
     const next = order[at < 0 ? 0 : Math.min(order.length - 1, Math.max(0, at + step))];
     setSelected(next.path);
+    setAnchor(next.path);
+    setPicked(new Set());
     // The viewer stays in view; the card only takes the focus.
     document.querySelectorAll<HTMLElement>("[data-path]").forEach((card) => {
       if (card.dataset.path === next.path) card.focus({ preventScroll: true });
@@ -265,7 +278,7 @@ export function Library({ clips, run, onEdit, want, onWanted }: {
                   Move to trash
                 </button>
               )}
-              <button onClick={() => setPicked(new Set())}>Clear</button>
+              <button onClick={() => { setPicked(new Set()); setNote(null); }}>Clear</button>
             </>
           )}
         </div>
