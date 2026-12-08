@@ -757,16 +757,16 @@ impl HostLifecycle {
             self.notice = Some(format!("The recording was not named: {error}"));
             return;
         }
-        // Conveniences: a failure never fails the recording.
+        // Conveniences: a failure never fails the recording. The info comes first, because the
+        // thumbnail reads it to know this is a recording.
+        let info = ClipInfo {
+            markers,
+            tracks,
+            session: true,
+            ..ClipInfo::default()
+        };
+        let _ = naddle_core::write_info(&finished, &info);
         let _ = naddle_windows::write_thumbnail(&finished);
-        let _ = naddle_core::write_info(
-            &finished,
-            &ClipInfo {
-                markers,
-                tracks,
-                ..ClipInfo::default()
-            },
-        );
         self.finished_sessions += 1;
         self.limit_storage(finished.clone());
         self.notice = self

@@ -142,7 +142,8 @@ fn after_a_crash_only_an_empty_session_is_removed() {
     // A session without a readable picture is still kept: this PC may only lack the decoder.
     let (kept, clip) = ("a session 1.mp4", "a 3.mp4.partial.incomplete");
     assert_eq!(moved, [clips.join(kept), clips.join(clip)]);
-    assert_eq!(rig.files(), [clip, kept]);
+    // The recording is kept with its info file, which says it is a recording.
+    assert_eq!(rig.files(), [clip, kept, "a session 1.mp4.json"]);
 }
 
 #[test]

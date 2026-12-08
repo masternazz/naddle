@@ -1,8 +1,11 @@
 mod common;
 use common::scratch;
-use naddle_core::{Favorites, restore, scan, thumbnail_is_current, thumbnail_path, trash};
+use naddle_core::{
+    ClipInfo, Favorites, restore, scan, thumbnail_at, thumbnail_is_current, thumbnail_path, trash,
+};
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 fn write(path: &Path) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -14,7 +17,7 @@ fn thumbnails_sit_in_a_dot_folder_beside_the_clip() {
     let clip = Path::new("clips/Game/one.mp4");
     assert_eq!(
         thumbnail_path(clip).unwrap(),
-        Path::new("clips/Game/.thumbs/one.mp4.jpg")
+        Path::new("clips/Game/.thumbs/one.mp4.2.jpg")
     );
 }
 
@@ -22,7 +25,7 @@ fn thumbnails_sit_in_a_dot_folder_beside_the_clip() {
 fn dot_folders_are_never_listed_as_games() {
     let root = scratch("thumb-scan").join("clips");
     write(&root.join("Game").join("one.mp4"));
-    write(&root.join("Game").join(".thumbs").join("one.mp4.jpg"));
+    write(&root.join("Game").join(".thumbs").join("one.mp4.2.jpg"));
     write(&root.join(".thumbs").join("stray.mp4"));
     let found = scan(&root, &Favorites::default()).unwrap();
     let games: Vec<_> = found.iter().map(|c| c.game.as_str()).collect();
@@ -67,4 +70,30 @@ fn a_clip_moved_without_a_thumbnail_does_not_inherit_a_stale_one() {
     let back = restore(&root, &trashed).unwrap();
     assert_eq!(back, clip);
     assert!(!thumbnail_path(&back).unwrap().exists());
+}
+
+#[test]
+fn a_replay_is_pictured_where_the_key_was_pressed() {
+    let length = Duration::from_secs(30);
+    let plain = ClipInfo::default();
+    // About 3 s before the end, or the start of a very short clip.
+    assert_eq!(thumbnail_at(length, &plain), Duration::from_secs(27));
+    assert_eq!(thumbnail_at(Duration::from_secs(2), &plain), Duration::ZERO);
+    // The last marker wins.
+    let marked = ClipInfo {
+        markers: vec![Duration::from_secs(20), Duration::from_secs(12)],
+        ..ClipInfo::default()
+    };
+    assert_eq!(thumbnail_at(length, &marked), Duration::from_secs(20));
+    // Long recordings and edits keep a third of the way in.
+    let session = ClipInfo {
+        session: true,
+        ..marked.clone()
+    };
+    assert_eq!(thumbnail_at(length, &session), Duration::from_secs(10));
+    let edit = ClipInfo {
+        edited_from: Some("one.mp4".into()),
+        ..marked
+    };
+    assert_eq!(thumbnail_at(length, &edit), Duration::from_secs(10));
 }

@@ -16,6 +16,10 @@ const TRASH: &str = ".trash";
 const THUMBS: &str = ".thumbs";
 const MARKERS: &str = ".markers";
 const MARKER_FILE_VERSION: u64 = 1;
+/// Raised when thumbnails are taken from another moment, so every one is made again once.
+const THUMBNAIL_VERSION: u32 = 2;
+/// A saved replay ends where its key was pressed; the moment is usually just before that.
+const BEFORE_THE_KEY: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,11 +109,27 @@ pub fn clip_key(path: &Path) -> String {
     format!("{game}/{}", name_of(path.file_name()))
 }
 
-/// Where a clip's thumbnail is kept: `<folder>/.thumbs/<clip file name>.jpg`.
+/// Where a clip's thumbnail is kept: `<folder>/.thumbs/<clip file name>.<version>.jpg`.
 pub fn thumbnail_path(clip: &Path) -> Option<PathBuf> {
     let folder = clip.parent()?;
     let name = clip.file_name()?.to_string_lossy();
-    Some(folder.join(THUMBS).join(format!("{name}.jpg")))
+    Some(
+        folder
+            .join(THUMBS)
+            .join(format!("{name}.{THUMBNAIL_VERSION}.jpg")),
+    )
+}
+
+/// The moment a clip's thumbnail shows. A replay as saved: its last marker, else about 3 s
+/// before the end, where the key was pressed. A long recording or an edit: a third of the way in.
+pub fn thumbnail_at(length: Duration, info: &ClipInfo) -> Duration {
+    if info.session || info.edited_from.is_some() {
+        return length / 3;
+    }
+    match info.markers.iter().max() {
+        Some(&last) if last <= length => last,
+        _ => length.saturating_sub(BEFORE_THE_KEY),
+    }
 }
 
 /// Where a clip's markers are kept: `<folder>/.markers/<clip file name>.json`.
