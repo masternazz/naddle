@@ -222,7 +222,7 @@ describe("leaving the editor", () => {
   async function editFirstClip() {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Library" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Deadlock clip 1/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     await screen.findByRole("group", { name: "Game" });
   }

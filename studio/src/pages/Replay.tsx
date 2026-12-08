@@ -3,7 +3,7 @@ import type { Page, Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip, HotkeyAction, Snapshot } from "../lib/contracts";
 import { Mixer } from "./Mixer";
-import { ago, canSave, clock, PHASES, size } from "../lib/format";
+import { canSave, clock, PHASES, size, when } from "../lib/format";
 
 const describe = (action: HotkeyAction) =>
   action === "PauseResume" ? "pauses or resumes"
@@ -108,7 +108,7 @@ export function Replay({ snapshot, clips, run, open }: Props) {
                 <button onClick={() => open("Library")}>
                   <strong>{clip.name}</strong>
                   <span>
-                    {ago(clip.modifiedMs)} · {size(clip.bytes)}
+                    {when(clip.modifiedMs)} · {size(clip.bytes)}
                   </span>
                 </button>
               </li>

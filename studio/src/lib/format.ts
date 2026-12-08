@@ -11,13 +11,31 @@ export function size(bytes: number): string {
     : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
 }
 
-export function ago(ms: number, now = Date.now()): string {
-  const minutes = Math.floor((now - ms) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return new Date(ms).toLocaleDateString();
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "21:14", local time. */
+export function hourMinute(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** "8 Dec", with the year when it is not this year. */
+function date(d: Date, now: number): string {
+  const year = d.getFullYear() === new Date(now).getFullYear() ? "" : ` ${d.getFullYear()}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
+}
+
+/** When a clip was saved: "Today 21:14", "Yesterday 21:14", "Mon 21:14" within a week, then "1 Dec 21:14". */
+export function when(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  // Rounded: a day with a clock change has 23 or 25 hours.
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
+  const day = days === 0 ? "Today"
+    : days === 1 ? "Yesterday"
+      : days > 1 && days < 7 ? DAY_NAMES[d.getDay()].slice(0, 3)
+        : date(d, now);
+  return `${day} ${hourMinute(ms)}`;
 }
 
 /** What each state means and what the user can do about it. */

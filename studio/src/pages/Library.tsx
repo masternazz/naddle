@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip } from "../lib/contracts";
-import { ago, size } from "../lib/format";
+import { clock, size, when } from "../lib/format";
+import { cardName } from "../lib/library";
 import { Viewer } from "./library/Viewer";
 
 type Shelf = "All" | "Favorites" | "Trash";
@@ -81,6 +82,34 @@ function Thumb({ path }: { path: string }) {
   );
 }
 
+/** One clip in the grid. The full name is its tooltip. */
+function Card({ clip, pressed, withGame, onClick }: {
+  clip: Clip;
+  pressed: boolean;
+  /** Where nothing above the card names the game. */
+  withGame: boolean;
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  const facts = [
+    withGame ? clip.game : null,
+    clip.lengthMs === null ? null : clock(clip.lengthMs / 1000),
+    when(clip.modifiedMs),
+    size(clip.bytes),
+  ];
+  return (
+    <li>
+      <button data-path={clip.path} aria-pressed={pressed} onClick={onClick}>
+        <Thumb path={clip.path} />
+        <strong title={clip.name}>{cardName(clip)}</strong>
+        <span>
+          {clip.favorite ? "★ " : ""}
+          {facts.filter((fact) => fact !== null).join(" · ")}
+        </span>
+      </button>
+    </li>
+  );
+}
+
 export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdit: (clip: Clip) => void }) {
   const [shelf, setShelf] = useState<Shelf>("All");
   const [game, setGame] = useState("");
@@ -122,16 +151,8 @@ export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdi
       ) : (
         <ul className="grid">
           {shown.map((clip) => (
-            <li key={clip.path}>
-              <button aria-pressed={selected === clip.path} onClick={() => setSelected(clip.path)}>
-                <Thumb path={clip.path} />
-                <strong>{clip.name}</strong>
-                <span>
-                  {clip.favorite ? "★ " : ""}
-                  {clip.game} · {ago(clip.modifiedMs)} · {size(clip.bytes)}
-                </span>
-              </button>
-            </li>
+            <Card key={clip.path} clip={clip} withGame pressed={selected === clip.path}
+              onClick={() => setSelected(clip.path)} />
           ))}
         </ul>
       )}
