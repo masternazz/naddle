@@ -116,6 +116,10 @@ impl VoiceClipSettings {
             return Err("auto-name stop phrase is too long (max 40 characters)".into());
         }
 
+        if self.enabled && self.phrases.is_empty() {
+            return Err("add at least one voice phrase to turn voice clipping on".into());
+        }
+
         let mut seen = HashSet::new();
         for entry in &self.phrases {
             if !VOICE_CLIP_SECONDS.contains(&entry.seconds) {
@@ -489,9 +493,33 @@ pub fn voice_retry_delay(failures: u32) -> Duration {
     })
 }
 
+/// Whether a listener ran long enough to count as working, which resets the retry backoff.
+/// A microphone that fails right after the engine starts must not.
+pub fn voice_listener_was_stable(ran_for: Duration) -> bool {
+    ran_for >= Duration::from_secs(60)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listener_that_dies_quickly_is_not_stable() {
+        assert!(!voice_listener_was_stable(Duration::from_secs(5)));
+        assert!(voice_listener_was_stable(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn voice_clipping_on_needs_a_phrase() {
+        let mut settings = VoiceClipSettings {
+            enabled: true,
+            phrases: Vec::new(),
+            ..Default::default()
+        };
+        assert!(settings.validate().is_err());
+        settings.enabled = false;
+        assert!(settings.validate().is_ok());
+    }
 
     #[test]
     fn default_voice_clip_is_opt_in_and_valid() {
