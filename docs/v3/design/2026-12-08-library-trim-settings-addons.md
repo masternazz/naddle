@@ -38,8 +38,9 @@ montage editor with effects, webcam, themes, settings search, automatic update c
 
 **Moving around**
 
-- Every "open clip" opens that clip in the Library: Recent clips, the "Clip saved" balloon (Studio gets a `--clip`
-  argument), and "Show clip" after an edit.
+- Every "open clip" opens that clip in the Library: Recent clips, the "Clip saved" balloon, and "Show clip" after an
+  edit. The balloon opens exactly the clip it announced: the recorder passes it in its status to an open Studio, or
+  starts Studio with a `--clip` argument.
 - Double-click a card to edit, arrow keys between cards, the viewer opens in view, markers are clickable and seek.
 - Studio opens on the Library when there are clips.
 
@@ -53,7 +54,6 @@ montage editor with effects, webcam, themes, settings search, automatic update c
 
 **Ride-along fixes**
 
-- A fresh install no longer shows the quality preset as "Custom": the defaults match a preset.
 - The editor timeline scrubs while dragging (ruler, lane and playhead).
 - The empty Library shows the real save key.
 
@@ -96,6 +96,7 @@ the Library.
 - The restart note shows only when a changed setting needs it.
 - First start: one card, shown once: "Naddle is recording. <save key> saves the last <n> s. Clips go to <folder>.
   Quality: <preset>, picked for this PC." Each part has a Change button. "Recommended for this PC" runs once on its own.
+- That first-start step sets a real preset, which also ends the "Custom" a fresh install shows under Quality preset.
 
 **Add-ons page** (next to Library and Settings)
 
