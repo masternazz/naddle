@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip } from "../lib/contracts";
-import { ago, clock, size } from "../lib/format";
+import { ago, size } from "../lib/format";
+import { Viewer } from "./library/Viewer";
 
 type Shelf = "All" | "Favorites" | "Trash";
 
@@ -112,7 +113,7 @@ export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdi
         </div>
       </header>
 
-      {current && <Viewer key={current.path} clip={current} run={run} onEdit={onEdit} />}
+      {current && <Viewer key={current.path} clip={current} run={run} onEdit={onEdit} onRenamed={setSelected} />}
 
       {shown.length === 0 ? (
         <p className="empty">
@@ -135,44 +136,5 @@ export function Library({ clips, run, onEdit }: { clips: Clip[]; run: Run; onEdi
         </ul>
       )}
     </div>
-  );
-}
-
-function Viewer({ clip, run, onEdit }: { clip: Clip; run: Run; onEdit: (clip: Clip) => void }) {
-  const [markers, setMarkers] = useState<number[]>([]);
-  useEffect(() => {
-    api.clipMarkers(clip.path).then(setMarkers, () => setMarkers([]));
-  }, [clip.path]);
-
-  return (
-    <section className="viewer" aria-label={clip.name}>
-      <video src={api.mediaUrl(clip.path) || undefined} controls />
-      {markers.length > 0 && <p className="note">Markers: {markers.map(clock).join(", ")}</p>}
-      <div className="tools">
-        <h2>{clip.name}</h2>
-        <div className="actions">
-          {clip.trashed ? (
-            <button className="primary" onClick={() => run(() => api.restore(clip.path), "Clip restored.")}>
-              Restore
-            </button>
-          ) : (
-            <>
-              <button aria-pressed={clip.favorite}
-                onClick={() => run(() => api.setFavorite(clip.path, !clip.favorite))}>
-                {clip.favorite ? "★ Favorite" : "☆ Favorite"}
-              </button>
-              <button className="primary" onClick={() => onEdit(clip)}>Edit</button>
-              <button onClick={() => run(() => api.copy(clip.path), "Copied. Paste it in Discord or Explorer.")}>
-                Copy
-              </button>
-              <button onClick={() => run(() => api.reveal(clip.path))}>Show in folder</button>
-              <button onClick={() => run(() => api.trash(clip.path), "Moved to the trash. You can restore it.")}>
-                Move to trash
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </section>
   );
 }

@@ -89,6 +89,15 @@ impl Favorites {
         LocalStore::save_atomic(&sibling(path, ".copy"), self)?;
         LocalStore::save_atomic(path, self)
     }
+
+    /// Keeps the favorite of a clip that got a new name. True when it was one.
+    pub fn moved(&mut self, from: &Path, to: &Path) -> bool {
+        let was = self.clips.remove(&clip_key(from));
+        if was {
+            self.clips.insert(clip_key(to));
+        }
+        was
+    }
 }
 
 fn is_clip(path: &Path) -> bool {
@@ -398,19 +407,46 @@ pub fn restore(root: &Path, path: &Path) -> io::Result<PathBuf> {
     move_to(&path, &root.join(game))
 }
 
-/// Renames `path` within its folder to `new_stem.mp4` (numbering if taken) and moves companion
-/// thumbnails and marker files along with it.
+/// Renames `path` within its folder to `new_stem.mp4` (numbering if another clip has that name)
+/// and moves its thumbnail and info file along. Edits made from it are told its new name.
 pub fn rename_clip(path: &Path, new_stem: &str) -> io::Result<PathBuf> {
     let folder = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "clip path has no folder"))?;
-    let target = unused_path(folder, new_stem, "mp4");
-    if target == path {
+    let wanted = folder.join(format!("{new_stem}.mp4"));
+    // Its own name, or its own name in other capitals, is not taken by another clip.
+    let target = if wanted.as_os_str().eq_ignore_ascii_case(path.as_os_str()) {
+        wanted
+    } else {
+        unused_path(folder, new_stem, "mp4")
+    };
+    if target.as_os_str() == path.as_os_str() {
         return Ok(path.to_path_buf());
     }
     fs::rename(path, &target)?;
     for (old, new) in companion_paths(path).iter().zip(companion_paths(&target)) {
         move_companion(old, &new);
     }
+    if let (Some(old), Some(new)) = (path.file_name(), target.file_name()) {
+        relink_edits(folder, &old.to_string_lossy(), &new.to_string_lossy());
+    }
     Ok(target)
+}
+
+/// Edits name their original by file name; this follows a rename of it.
+fn relink_edits(folder: &Path, old: &str, new: &str) {
+    let Ok(entries) = fs::read_dir(folder.join(MARKERS)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(clip) = name.strip_suffix(".json").map(|stem| folder.join(stem)) else {
+            continue;
+        };
+        let mut info = read_info(&clip);
+        if info.edited_from.as_deref() == Some(old) {
+            info.edited_from = Some(new.into());
+            let _ = write_info(&clip, &info);
+        }
+    }
 }

@@ -2,7 +2,7 @@
 
 use naddle_core::{
     ChannelStatus, ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config,
-    VoiceSettings, clip_inside, clip_key, import_v2, read_info, recommend, restore, scan,
+    VoiceSettings, clip_inside, clip_key, import_v2, read_info, recommend, restore, sanitize_clip_label, scan,
     thumbnail_is_current, thumbnail_path, trash,
 };
 use naddle_ipc::{
@@ -357,6 +357,24 @@ pub fn trash_clip(path: PathBuf) -> Outcome<()> {
 pub fn restore_clip(path: PathBuf) -> Outcome<()> {
     let (root, clip) = checked(&path)?;
     restore(&root, &clip).map(|_| ()).map_err(text)
+}
+
+/// The longest name Studio gives a clip, in characters.
+const NAME_CHARS: usize = 100;
+
+/// Gives a clip a new name in its folder and returns its new path. Path characters are dropped and
+/// reserved names changed, as for spoken names; a name another clip has gets a number. Its
+/// thumbnail, info file and favorite follow it.
+#[tauri::command]
+pub fn rename_clip(path: PathBuf, name: String) -> Outcome<PathBuf> {
+    let (_, clip) = checked(&path)?;
+    let stem = sanitize_clip_label(&name, NAME_CHARS).ok_or("Type a name.")?;
+    let renamed = naddle_core::rename_clip(&clip, &stem).map_err(text)?;
+    let mut favorites = load_favorites()?;
+    if favorites.moved(&clip, &renamed) {
+        favorites.save(&favorites_path()?).map_err(text)?;
+    }
+    Ok(renamed)
 }
 
 /// The clip's thumbnail, made now if it is missing or older than the clip.

@@ -203,3 +203,38 @@ fn an_empty_info_writes_no_file() {
     write_info(&clip, &ClipInfo::default()).unwrap();
     assert!(!naddle_core::marker_path(&clip).unwrap().exists());
 }
+
+#[test]
+fn renaming_to_the_same_name_or_other_capitals_is_not_a_clash() {
+    let (_, clip) = library("rename-same");
+    assert_eq!(rename_clip(&clip, "one").unwrap(), clip);
+    let capital = rename_clip(&clip, "One").unwrap();
+    assert_eq!(capital.file_name().unwrap(), "One.mp4");
+    let names: Vec<_> = fs::read_dir(clip.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(names.iter().any(|name| name == "One.mp4"), "{names:?}");
+}
+
+#[test]
+fn edits_and_the_favorite_follow_a_renamed_original() {
+    let (root, clip) = library("rename-links");
+    let edit = root.join("Game").join("one edited.mp4");
+    fs::write(&edit, b"edit").unwrap();
+    let link = ClipInfo {
+        edited_from: Some("one.mp4".into()),
+        ..ClipInfo::default()
+    };
+    write_info(&edit, &link).unwrap();
+    let mut favorites = Favorites::default();
+    favorites.clips.insert(clip_key(&clip));
+
+    let renamed = rename_clip(&clip, "ace").unwrap();
+    assert_eq!(read_info(&edit).edited_from.as_deref(), Some("ace.mp4"));
+    assert!(favorites.moved(&clip, &renamed));
+    assert!(favorites.clips.contains(&clip_key(&renamed)));
+    assert!(!favorites.clips.contains(&clip_key(&clip)));
+    // Not a favorite: nothing changes.
+    assert!(!favorites.moved(&edit, &root.join("Game").join("other.mp4")));
+}

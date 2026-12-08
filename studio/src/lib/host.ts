@@ -22,6 +22,8 @@ export interface Api {
   setFavorite(path: string, favorite: boolean): Promise<void>;
   trash(path: string): Promise<void>;
   restore(path: string): Promise<void>;
+  /** Gives the clip a new name and returns its new path. */
+  rename(path: string, name: string): Promise<string>;
   reveal(path: string): Promise<void>;
   clipDetails(path: string): Promise<ClipDetails>;
   trackPreview(path: string, track: number, cleanVoice: boolean, mono: boolean): Promise<TrackPreview>;
@@ -70,6 +72,7 @@ const tauriApi: Api = {
   setFavorite: (path, favorite) => invoke("set_favorite", { path, favorite }),
   trash: (path) => invoke("trash_clip", { path }),
   restore: (path) => invoke("restore_clip", { path }),
+  rename: (path, name) => invoke("rename_clip", { path, name }),
   reveal: (path) => invoke("reveal_clip", { path }),
   clipDetails: (path) => invoke("clip_details", { path }),
   trackPreview: (path, track, cleanVoice, mono) => invoke("track_preview", { path, track, cleanVoice, mono }),
