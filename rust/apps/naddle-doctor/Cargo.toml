@@ -6,4 +6,4 @@ publish.workspace = true
 
 [dependencies]
 naddle-core = { path = "../../crates/naddle-core" }
-naddle-windows = { version = "0.5.2", path = "../../crates/naddle-windows" }
+naddle-windows = { version = "0.5.3", path = "../../crates/naddle-windows" }
