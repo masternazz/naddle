@@ -21,7 +21,7 @@ const clip: Clip = { path: "C:\\v\\clip-0.mp4", name: "Deadlock clip 1", game: "
 const run = vi.fn(async (action: () => Promise<unknown>) => (await action(), true));
 
 async function open() {
-  render(<Editor clip={clip} run={run} onBack={() => undefined} onDirty={() => undefined} />);
+  render(<Editor clip={clip} run={run} onBack={() => undefined} onDirty={() => undefined} onShow={() => undefined} />);
   await screen.findByRole("group", { name: "Game" });
 }
 const row = (name: string) => within(screen.getByRole("group", { name }));
@@ -80,7 +80,7 @@ describe("editor", () => {
 
     cleanup();
     vi.spyOn(api, "clipDetails").mockResolvedValue({ seconds: 10, keyframes: [0], has_mix: false, tracks: [{ name: "Sound", in_mix: true, volume_percent: 100 }] });
-    render(<Editor clip={clip} run={run} onBack={() => undefined} onDirty={() => undefined} />);
+    render(<Editor clip={clip} run={run} onBack={() => undefined} onDirty={() => undefined} onShow={() => undefined} />);
     await screen.findByRole("group", { name: "Sound" });
     expect(screen.getByText(/one sound track, so these change all of its sound/)).toBeTruthy();
   });
@@ -165,7 +165,7 @@ describe("editor", () => {
   });
 
   it("draws the thin line where a full quality copy really starts, and not for an exact sharing export", async () => {
-    const { container } = render(<Editor clip={clip} run={run} onBack={() => undefined} onDirty={() => undefined} />);
+    const { container } = render(<Editor clip={clip} run={run} onBack={() => undefined} onDirty={() => undefined} onShow={() => undefined} />);
     await screen.findByRole("group", { name: "Game" });
     const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
     click("Marker at 0:12");
@@ -231,6 +231,16 @@ describe("leaving the editor", () => {
     await editFirstClip();
     fireEvent.click(screen.getByRole("button", { name: "Back to Library" }));
     await screen.findByRole("heading", { name: "Library" });
+  });
+
+  it("Show clip opens the new clip in the Library", async () => {
+    const clips = await api.clips();
+    vi.spyOn(api, "exportEdit").mockResolvedValue(clips[1].path);
+    await editFirstClip();
+    fireEvent.click(row("Game").getByRole("button", { name: "Mute" }));
+    save();
+    fireEvent.click(await screen.findByRole("button", { name: "Show clip" }));
+    await screen.findByRole("region", { name: clips[1].name });
   });
 
   it("asks first when there are unsaved edits, from Back and from the side menu", async () => {

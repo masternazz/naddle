@@ -137,10 +137,14 @@ export function App() {
                 </div>
               </div>
             )}
-            <Editor key={editing.path} clip={editing} run={run} onDirty={setDirty} onBack={() => leave(closeEditor)} />
+            <Editor key={editing.path} clip={editing} run={run} onDirty={setDirty} onBack={() => leave(closeEditor)}
+              onShow={(path) => leave(() => {
+                closeEditor();
+                show(path);
+              })} />
           </>
         )}
-        {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} open={setPage} />}
+        {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
         {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} />}
         {!editing && page === "Profiles" && <Profiles run={run} />}
         {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} />}
