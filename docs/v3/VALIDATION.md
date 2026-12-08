@@ -122,3 +122,13 @@ stand-in 0.5.2), tray and window 13, overlay 10, and the long-recording key 4 (`
 without a recording key the key is added, Ctrl+Shift+F11 over Notepad shows "REC 0:04" on the overlay, a second press
 saves the recording, and the settings file is not rewritten. A frame of that recording shows only the Notepad window,
 without the overlay. Not tried with a real game.
+
+## 0.5.2, 2026-12-07
+
+Over Valorant the panel flashed and closed: a log of the window in front showed Windows never let it take the focus,
+while the save keys worked (two clips saved). All automated checks pass (Studio 88). On VM 159 with
+`Naddle-Setup-0.5.2.exe`: setup 29, updater 18 (0.5.2 to a stand-in 0.5.3), tray and window 13, overlay 10, recording
+key 4, and the panel 6 (`panel-test.ps1`): the panel opens and stays open over Notepad with a quick and a held key
+press, also with Notepad borderless over the whole screen; over a stand-in game that locks the foreground it stays
+shut, the game keeps the focus and the dot shows the message. The new behaviour has not been seen in Valorant itself
+yet.

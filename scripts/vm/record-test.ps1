@@ -37,6 +37,8 @@ try {
   Remove-Item $clips -Recurse -Force -ErrorAction SilentlyContinue
   $c = Get-Content $config -Raw | ConvertFrom-Json
   $c.clip_root = $clips
+  # The overlay and its REC timer follow a game; while a whole screen is recorded there is none.
+  $c.defaults.capture = 'AutoGame'
   # Older settings: no recording key, and never offered one.
   $c.hotkeys = @($c.hotkeys | Where-Object { -not ($_.action -is [string] -and $_.action -eq 'ToggleRecording') -and $_.keys -ne 'Ctrl+Shift+F11' })
   $c.PSObject.Properties.Remove('record_key_offered')

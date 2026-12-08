@@ -39,6 +39,8 @@ try {
   }
   $c = Get-Content $config -Raw | ConvertFrom-Json
   $c.clip_root = "$env:USERPROFILE\Videos\Naddle test"
+  # The overlay follows a game; while a whole screen is recorded there is none.
+  $c.defaults.capture = 'AutoGame'
   $c | Add-Member -Force overlay ([pscustomobject]@{ enabled = $true; dot = $true; messages = $true; corner = 'TopRight'; panel_hotkey = 'Ctrl+Shift+F11' })
   $c.profiles = @([pscustomobject]@{ name = 'Notepad'; matcher = [pscustomobject]@{ FileName = 'Notepad.exe' }; overrides = [pscustomobject]@{} })
   # Without a byte order mark, which PowerShell 5 adds with -Encoding UTF8.
