@@ -146,6 +146,7 @@ impl HostApp {
             tray(view_now(&service), Some(&msg));
         }
         let mut pending_names = PendingAutoNames::default();
+        let mut last_voice_error = None;
         let mut serving = tokio::spawn(server.run());
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let mut reported = None;
@@ -190,6 +191,8 @@ impl HostApp {
                 },
                 Some(voice_event) = voice_rx.recv() => match voice_event {
                     VoiceEvent::Triggered { id, seconds, auto_name, .. } => {
+                        // The microphone works, so a later failure is news again.
+                        last_voice_error = None;
                         if auto_name {
                             pending_names.register(id);
                         }
@@ -205,8 +208,11 @@ impl HostApp {
                     }
                     // The listener retries by itself; the same problem is shown once.
                     VoiceEvent::Error(error) => {
-                        if service.lifecycle().set_voice_clip_error(Some(error.clone())) {
+                        let changed = service.lifecycle().set_voice_clip_error(Some(error.clone()));
+                        // A listener that flaps between listening and failing says it once.
+                        if changed && last_voice_error.as_ref() != Some(&error) {
                             tray(view_now(&service), Some(&error));
+                            last_voice_error = Some(error);
                         }
                     }
                 },
@@ -334,11 +340,10 @@ fn apply_voice_clip(
     active: &mut Option<Box<dyn VoiceController>>,
 ) -> Option<String> {
     let (settings, microphone_device) = service.lifecycle().voice_clip_config();
-    let wanted =
-        (settings.enabled && !settings.phrases.is_empty()).then_some(VoiceListenerConfig {
-            settings,
-            microphone_device,
-        });
+    let wanted = settings.enabled.then_some(VoiceListenerConfig {
+        settings,
+        microphone_device,
+    });
     if wanted == *applied {
         return None;
     }

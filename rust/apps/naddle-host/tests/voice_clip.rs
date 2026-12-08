@@ -284,7 +284,7 @@ async fn rejected_save_cancels_auto_naming() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_retried_voice_problem_is_shown_once_until_listening_works_again() {
+async fn a_retried_voice_problem_is_shown_once_even_if_listening_flaps() {
     let rig = Rig::new("voice-retry");
     let mut config = rig.settings.0.lock().unwrap().clone();
     config.voice_clip.enabled = true;
@@ -333,5 +333,5 @@ async fn a_retried_voice_problem_is_shown_once_until_listening_works_again() {
     assert_eq!(outcome.unwrap(), "Quit in the tray menu");
     sent.unwrap();
     let shown = messages.lock().unwrap();
-    assert_eq!(shown.iter().filter(|m| *m == "no microphone").count(), 2);
+    assert_eq!(shown.iter().filter(|m| *m == "no microphone").count(), 1);
 }

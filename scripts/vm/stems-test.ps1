@@ -57,6 +57,8 @@ $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
 
   # Default sound settings (no own channels), game capture, a profile for the stand-in game.
   if (-not (Test-Path $config)) { Copy-Item C:\naddle\run\Naddle\v3\config.json $config }
+  # Put the settings back afterwards: other VM tests rely on the save keys they had.
+  Copy-Item $config "$config.stems-backup" -Force
   $c = Get-Content $config -Raw | ConvertFrom-Json
   $c.clip_root = $clips
   $c.defaults.capture = 'AutoGame'
@@ -100,6 +102,7 @@ $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
 } finally {
   $started | Stop-Process -Force -ErrorAction SilentlyContinue
   Get-Process naddle-host, game, Discord, Spotify -ErrorAction SilentlyContinue | Stop-Process -Force
+  if (Test-Path "$config.stems-backup") { Move-Item "$config.stems-backup" $config -Force }
   Get-Content C:\naddle\host-out.txt -ErrorAction SilentlyContinue | Select-Object -Last 10
   Stop-Transcript | Out-Null
   Set-Content C:\naddle\stems.done done

@@ -10,9 +10,10 @@ use crate::CapabilityError;
 use crate::wait::Wake;
 use naddle_core::{
     AutoNameSession, VoiceClipSettings, VoiceGrammars, match_trigger_phrase, normalize_phrase,
-    voice_retry_delay,
+    voice_listener_was_stable, voice_retry_delay,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -320,9 +321,6 @@ impl RecognizerPipeline {
             .map(|p| normalize_phrase(&p.phrase))
             .filter(|s| !s.is_empty())
             .collect();
-        if normalized_triggers.is_empty() {
-            return Err("add at least one voice phrase before enabling voice clipping".into());
-        }
 
         // SAFETY: creating a system COM class.
         let recognizer: ISpRecognizer = unsafe {
@@ -392,9 +390,6 @@ impl RecognizerPipeline {
 
         let (dictation, stop) = if config.settings.auto_name.enabled {
             let stop_phrase = normalize_phrase(&config.settings.auto_name.stop_phrase);
-            if stop_phrase.is_empty() {
-                return Err("auto-name stop phrase cannot be empty".into());
-            }
             // SAFETY: a new grammar on the context created above.
             let dictation = unsafe { context.CreateGrammar(GRAMMAR_DICTATION) }
                 .map_err(|e| format!("could not create dictation grammar: {e}"))?;
@@ -495,6 +490,13 @@ fn read_phrase_result(result: &ISpRecoResult) -> Option<(u64, f32, String)> {
     Some((grammar_id, confidence, text))
 }
 
+/// Trigger ids are unique across listeners, so a clip still being named is never confused with a new one.
+static NEXT_TRIGGER_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_trigger_id() -> u64 {
+    NEXT_TRIGGER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Starts the engine and listens; after a failure it waits, then tries again, until stopped.
 fn run_worker(
     config: VoiceListenerConfig,
@@ -507,21 +509,17 @@ fn run_worker(
         return;
     }
     let mut failures = 0u32;
-    let mut next_id = 1u64;
     loop {
         let problem = match RecognizerPipeline::create(&config) {
             Ok((pipeline, note)) => {
-                failures = 0;
                 on_event(VoiceEvent::Listening { note });
-                let ended = listen(
-                    &pipeline,
-                    &config,
-                    &commands,
-                    &wake,
-                    on_event.as_ref(),
-                    &mut next_id,
-                );
+                let started = Instant::now();
+                let ended = listen(&pipeline, &config, &commands, &wake, on_event.as_ref());
                 pipeline.shutdown();
+                // A microphone that fails right after the engine starts keeps the backoff.
+                if voice_listener_was_stable(started.elapsed()) {
+                    failures = 0;
+                }
                 match ended {
                     Some(problem) => problem,
                     None => return,
@@ -562,7 +560,6 @@ fn listen(
     commands: &Receiver<Command>,
     wake: &Wake,
     on_event: &dyn Fn(VoiceEvent),
-    next_id: &mut u64,
 ) -> Option<String> {
     let auto_name = config.settings.auto_name.enabled;
     let waiting = VoiceGrammars::for_mode(auto_name, false);
@@ -649,9 +646,20 @@ fn listen(
             {
                 break;
             }
-            for ev in &batch[..fetched as usize] {
+            // Own every event object now, so an early return releases the rest of the batch.
+            let objects: Vec<Option<IUnknown>> = batch[..fetched as usize]
+                .iter()
+                .map(|ev| {
+                    let param_type = (ev._bitfield >> 16) & 0xFFFF;
+                    (param_type == SPET_LPARAM_IS_OBJECT.0 && ev.lParam.0 != 0)
+                        // SAFETY: an object event owns one reference, which this takes over.
+                        .then(|| unsafe {
+                            IUnknown::from_raw(ev.lParam.0 as *mut core::ffi::c_void)
+                        })
+                })
+                .collect();
+            for (ev, object) in batch[..fetched as usize].iter().zip(objects) {
                 let event_id = ev._bitfield & 0xFFFF;
-                let param_type = (ev._bitfield >> 16) & 0xFFFF;
                 if event_id == SPEI_END_SR_STREAM.0 {
                     // lParam carries the stream's HRESULT.
                     let hr = HRESULT(ev.lParam.0 as i32);
@@ -662,17 +670,13 @@ fn listen(
                     }
                     continue;
                 }
-                if param_type != SPET_LPARAM_IS_OBJECT.0 || ev.lParam.0 == 0 {
+                // Other objects are released when `object` drops.
+                let Some(object) = object.filter(|_| event_id == SPEI_RECOGNITION.0) else {
                     continue;
-                }
-                if event_id != SPEI_RECOGNITION.0 {
-                    // SAFETY: the event owns one reference to this object; taking it releases it.
-                    let _ = unsafe { IUnknown::from_raw(ev.lParam.0 as *mut core::ffi::c_void) };
+                };
+                let Ok(result) = object.cast::<ISpRecoResult>() else {
                     continue;
-                }
-                // SAFETY: a recognition event carries one owned ISpRecoResult reference.
-                let result =
-                    unsafe { ISpRecoResult::from_raw(ev.lParam.0 as *mut core::ffi::c_void) };
+                };
                 let Some((grammar_id, confidence, text)) = read_phrase_result(&result) else {
                     continue;
                 };
@@ -692,8 +696,8 @@ fn listen(
                         else {
                             continue;
                         };
-                        let id = *next_id;
-                        *next_id += 1;
+                        // Unique for the whole process, so a replaced listener never reuses an id.
+                        let id = next_trigger_id();
                         on_event(VoiceEvent::Triggered {
                             id,
                             phrase: matched.phrase.clone(),
@@ -745,5 +749,16 @@ fn listen(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_trigger_id;
+
+    #[test]
+    fn trigger_ids_are_never_reused() {
+        let first = next_trigger_id();
+        assert!(next_trigger_id() > first);
     }
 }

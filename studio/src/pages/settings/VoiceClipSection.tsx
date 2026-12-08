@@ -15,7 +15,8 @@ export function voiceClipInvalid(voiceClip: VoiceClipSettings): boolean {
     voiceClip.auto_name.max_chars > 120 ||
     voiceClip.auto_name.timeout_seconds < 2 ||
     voiceClip.auto_name.timeout_seconds > 30 ||
-    normalizePhrase(voiceClip.auto_name.stop_phrase) === ""
+    normalizePhrase(voiceClip.auto_name.stop_phrase) === "" ||
+    (voiceClip.enabled && voiceClip.phrases.length === 0)
   ) {
     return true;
   }
@@ -102,10 +103,13 @@ export function VoiceClipSection({
         Listen for voice clip phrases
       </label>
       <p className="note">
-        Off until you turn it on. While voice clipping is on, Naddle listens to your microphone for these phrases.
-        Windows recognizes them on this PC; nothing is sent anywhere or saved.
+        Experimental, and not yet tried with every microphone. Off until you turn it on. While it is on, Naddle
+        listens to your microphone for these phrases. Windows recognizes them on this PC. No audio is kept or sent.
       </p>
       {voiceClip.enabled && error && <p className="taken" role="alert">{error}</p>}
+      {voiceClip.enabled && voiceClip.phrases.length === 0 && (
+        <p className="taken">Add at least one phrase to use voice clipping.</p>
+      )}
 
       {voiceClip.enabled && (
         <>
@@ -136,7 +140,7 @@ export function VoiceClipSection({
           >
             Add phrase
           </button>
-          <p className="note">Each phrase saves the last 5 to 1200 seconds when spoken clearly.</p>
+          <p className="note">Each phrase saves the last 5 to 1200 seconds.</p>
 
           <label className="check">
             <input

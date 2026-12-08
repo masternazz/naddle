@@ -35,7 +35,7 @@ All under `H:\vscode\_archive\`. `main` and `feat/naddle-v3` are pushed and the 
 | `naddle` | base checkout | has an uncommitted `apps/recorder-host/main.cpp`; leave it alone |
 
 GitHub `masternazz/naddle` is public (since 2026-12-04). Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 and
-v0.4.0-alpha.1, v0.5.0-alpha.1 (V3, the first with a setup and an updater), v0.5.1-alpha.1 (the long-recording key) and v0.5.2-alpha.1 (the panel says when a game keeps the focus).
+v0.4.0-alpha.1, v0.5.0-alpha.1 (V3, the first with a setup and an updater), v0.5.1-alpha.1 (the long-recording key), v0.5.2-alpha.1 (the panel says when a game keeps the focus) and v0.5.3-alpha.1 (voice clipping, off by default).
 
 **Installed on the owner's PC on 2026-12-03** (updated to 0.4.0 the same evening with their yes, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
 default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so

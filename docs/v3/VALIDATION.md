@@ -155,3 +155,13 @@ output device, and three stand-in programs play on it at once, a game with a pro
 "Not there" is 31 dB or more below the tone, the filter's leak from the other tones. Game and voice are split by
 program, not by device. Other programs (here the music player) are on no track and not in the mix; they need their
 own channel or System sound.
+
+## 0.5.3, 2026-12-08
+
+Voice clipping (contributed) with the review fixes: a microphone that fails right after starting backs off instead of
+restarting every 5 s, trigger ids are unique across listeners, unread speech results are released, and it cannot be
+turned on without a phrase. All automated checks pass (Studio 93). On VM 159 with `Naddle-Setup-0.5.3.exe`: setup 29,
+updater 18 (0.5.3 to a stand-in 0.5.4), tray and window 13, overlay 10, recording key 4, panel 6. The overlay's save
+message first failed twice because the earlier one-device sound test had left the VM's settings with only one save
+key; on clean settings it passes, and that test now puts the settings back. Voice clipping itself is still covered by
+automated tests only.
