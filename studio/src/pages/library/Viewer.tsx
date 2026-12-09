@@ -22,7 +22,10 @@ export function Viewer({ clip, run, onEdit, onRenamed }: {
   }, [clip.path]);
 
   // Opened far down the grid, the viewer must still be seen.
-  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), []);
+  // A block body: WebView2 returns a promise from scrollIntoView, and React would call it on unmount.
+  useEffect(() => {
+    box.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
 
   // F2 renames, as in Explorer, unless a text field has the keys.
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);

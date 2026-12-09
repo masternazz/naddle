@@ -63,7 +63,8 @@ try {
 
   # Rename the first: F2, a name, Enter.
   Press '*Today*' 0
-  Tap 0x71
+  # A UI Automation press does not give the page the keyboard, so F2 may need a second try.
+  for ($k = 0; $k -lt 4 -and -not ((Names) -contains 'Clip name'); $k++) { Tap 0x71; Start-Sleep 1 }
   [Windows.Forms.SendKeys]::SendWait('^aboss fight{ENTER}'); Start-Sleep 2
   $folder = $three[0].DirectoryName
   Check 'renamed on disk' (Test-Path "$folder\boss fight.mp4")

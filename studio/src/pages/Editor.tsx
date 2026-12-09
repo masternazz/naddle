@@ -138,8 +138,12 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
       preview.current = null;
     };
   }, [details]);
-  useEffect(() => preview.current?.setParts(parts), [parts, details]);
-  useEffect(() => preview.current?.setVideoSound(everyPreviewFailed), [everyPreviewFailed, details]);
+  useEffect(() => {
+    preview.current?.setParts(parts);
+  }, [parts, details]);
+  useEffect(() => {
+    preview.current?.setVideoSound(everyPreviewFailed);
+  }, [everyPreviewFailed, details]);
   useEffect(() => {
     if (!details) return;
     preview.current?.setTracks(

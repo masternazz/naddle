@@ -71,7 +71,8 @@ describe("moving around", () => {
   });
 
   it("moves between cards with the arrow keys and brings the viewer into view", async () => {
-    const scrolled = vi.fn();
+    // WebView2's Chromium returns a promise from scrollIntoView; an effect must not hand it back to React.
+    const scrolled = vi.fn(() => Promise.resolve());
     Element.prototype.scrollIntoView = scrolled;
     await page();
     fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
