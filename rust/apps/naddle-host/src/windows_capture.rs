@@ -218,6 +218,7 @@ impl CapturePort for WindowsCapture {
         let info = ClipInfo {
             markers: clip.markers().to_vec(),
             tracks: clip.tracks().to_vec(),
+            ..ClipInfo::default()
         };
         let (partial, finished) = (partial.to_path_buf(), finished.to_path_buf());
         Ok(Box::new(move || {

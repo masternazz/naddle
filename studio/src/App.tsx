@@ -4,6 +4,7 @@ import type { Clip, Snapshot } from "./lib/contracts";
 import { PHASES } from "./lib/format";
 import { Editor } from "./pages/Editor";
 import { Library } from "./pages/Library";
+import { saveKey } from "./lib/library";
 import { Profiles } from "./pages/Profiles";
 import { Replay } from "./pages/Replay";
 import { SettingsPage } from "./pages/Settings";
@@ -24,13 +25,47 @@ export function App() {
   const setDirty = useCallback((d: boolean) => void (dirty.current = d), []);
   const [ask, setAsk] = useState<(() => void) | null>(null);
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
+  // A clip to show in the Library as soon as it is listed.
+  const [want, setWant] = useState<string | null>(null);
+  const clearWant = useCallback(() => setWant(null), []);
+  // The last request to show a clip that was handled; the first one seen was asked before this window.
+  const asked = useRef<number | null>(null);
+  // Studio opens on the Library when there are clips, unless a page was already picked.
+  const placed = useRef(false);
 
-  const refresh = useCallback(() => {
-    api.status().then(setSnapshot, () => setSnapshot((s) => ({ ...s, status: null })));
-  }, []);
   const refreshClips = useCallback(() => {
-    api.clips().then(setClips, (error) => setMessage({ text: String(error), failed: true }));
+    api.clips().then(
+      (list) => {
+        setClips(list);
+        if (!placed.current) {
+          placed.current = true;
+          if (list.some((clip) => !clip.trashed)) setPage("Library");
+        }
+      },
+      (error) => setMessage({ text: String(error), failed: true }),
+    );
   }, []);
+  /** Every "open clip" ends here: the Library, with that clip chosen (null: nothing new chosen). */
+  const show = useCallback((path: string | null) => {
+    placed.current = true;
+    setWant(path);
+    setPage("Library");
+    refreshClips();
+  }, [refreshClips]);
+  const refresh = useCallback(() => {
+    api.status().then((next) => {
+      setSnapshot(next);
+      if (!next.status) return;
+      const ask = next.status.show_clip ?? null;
+      if (ask && asked.current !== null && ask.id !== asked.current) show(ask.path);
+      asked.current = ask?.id ?? 0;
+    }, () => setSnapshot((s) => ({ ...s, status: null })));
+  }, [show]);
+
+  // Started for a clip: the recorder's "Clip saved" message was clicked while Studio was closed.
+  useEffect(() => {
+    api.startClip().then((path) => path !== null && show(path), () => undefined);
+  }, [show]);
 
   useEffect(() => {
     let status: ReturnType<typeof setInterval> | undefined;
@@ -94,6 +129,7 @@ export function App() {
         <span className="brand">Naddle</span>
         {PAGES.map((name) => (
           <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => leave(() => {
+              placed.current = true;
               closeEditor();
               setPage(name);
               setMessage(null);
@@ -115,11 +151,15 @@ export function App() {
                 </div>
               </div>
             )}
-            <Editor key={editing.path} clip={editing} run={run} onDirty={setDirty} onBack={() => leave(closeEditor)} />
+            <Editor key={editing.path} clip={editing} run={run} onDirty={setDirty} onBack={() => leave(closeEditor)}
+              onShow={(path) => leave(() => {
+                closeEditor();
+                show(path);
+              })} />
           </>
         )}
-        {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} open={setPage} />}
-        {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} />}
+        {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
+        {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} saveKey={saveKey(snapshot.hotkeys)} />}
         {!editing && page === "Profiles" && <Profiles run={run} />}
         {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} />}
       </main>

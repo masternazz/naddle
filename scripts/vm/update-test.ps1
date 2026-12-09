@@ -122,7 +122,7 @@ try {
   Open-Updates
   Start-Sleep 5
   Check 'no request before the button' ((Asked) -eq 0)
-  Check 'current version shown' (Shows 'Naddle 0.5.*')
+  Check 'current version shown' (Shows "Naddle $before*")
   Press 'Check for updates'
   Check 'update offered' (Shows "Naddle $v-alpha.1 is available.")
   Check 'notes shown as text' (Shows '*<b>not bold</b>*')

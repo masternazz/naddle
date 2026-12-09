@@ -1,10 +1,11 @@
-//! Makes the still image Studio shows for a clip: one frame about a third of the way in.
+//! Makes the still image Studio shows for a clip, at the moment `naddle_core::thumbnail_at` picks.
 
 use crate::CapabilityError;
 use crate::capability::frame_size;
 use crate::media_foundation::MediaFoundation;
-use naddle_core::thumbnail_path;
+use naddle_core::{ClipInfo, read_info, remember_length, thumbnail_at, thumbnail_path};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use windows::Win32::Foundation::GENERIC_WRITE;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
@@ -15,7 +16,8 @@ use windows::core::{GUID, HSTRING};
 pub const THUMBNAIL_WIDTH: u32 = 480;
 
 /// Reads the clip's frame and writes its JPEG thumbnail. The JPEG is written under a temporary
-/// name and renamed, so Studio never sees half of one.
+/// name and renamed, so Studio never sees half of one. The clip's length is kept in its info
+/// file the first time it is read, so the Library can show it.
 pub fn write_thumbnail(clip: &Path) -> Result<PathBuf, CapabilityError> {
     let target =
         thumbnail_path(clip).ok_or_else(|| CapabilityError("the clip has no name".into()))?;
@@ -25,7 +27,7 @@ pub fn write_thumbnail(clip: &Path) -> Result<PathBuf, CapabilityError> {
     std::fs::create_dir_all(folder).map_err(|error| CapabilityError(error.to_string()))?;
     let temporary = target.with_extension("jpg.partial");
     let _started = MediaFoundation::start()?;
-    let (pixels, width, height) = frame_about_a_third_in(clip)?;
+    let (pixels, width, height, length) = frame_for_thumbnail(clip, &read_info(clip))?;
     if let Err(error) = write_jpeg(&pixels, width, height, &temporary) {
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
@@ -34,11 +36,21 @@ pub fn write_thumbnail(clip: &Path) -> Result<PathBuf, CapabilityError> {
         let _ = std::fs::remove_file(&temporary);
         CapabilityError(error.to_string())
     })?;
+    // The thumbnail from before they had a version is not needed any more.
+    if let Some(name) = clip.file_name() {
+        let _ = std::fs::remove_file(folder.join(format!("{}.jpg", name.to_string_lossy())));
+    }
+    // A convenience, like the thumbnail itself; re-reads the info so nothing written meanwhile is lost.
+    remember_length(clip, length);
     Ok(target)
 }
 
-/// Decodes to 32-bit RGB, top row first, and returns the pixels with their size.
-fn frame_about_a_third_in(clip: &Path) -> Result<(Vec<u8>, u32, u32), CapabilityError> {
+/// Decodes the frame at `thumbnail_at` to 32-bit RGB, top row first, and returns the pixels with
+/// their size and the clip's length.
+fn frame_for_thumbnail(
+    clip: &Path,
+    info: &ClipInfo,
+) -> Result<(Vec<u8>, u32, u32, Duration), CapabilityError> {
     // SAFETY: the reader lives on this thread; every output pointer is a valid local.
     unsafe {
         let mut attributes = None;
@@ -95,7 +107,9 @@ fn frame_about_a_third_in(clip: &Path) -> Result<(Vec<u8>, u32, u32), Capability
             .ok()
             .and_then(|value| u64::try_from(&value).ok())
             .unwrap_or(0);
-        let target = duration / 3;
+        // The duration is in units of 100 ns.
+        let length = Duration::from_nanos(duration.saturating_mul(100));
+        let target = (thumbnail_at(length, info).as_nanos() / 100) as u64;
         if target > 0 {
             let position = PROPVARIANT::from(target as i64);
             // Seeking lands on an earlier key frame; the loop below reads up to the target.
@@ -131,10 +145,10 @@ fn frame_about_a_third_in(clip: &Path) -> Result<(Vec<u8>, u32, u32), Capability
         let sample = chosen.ok_or_else(|| CapabilityError("no frame could be read".into()))?;
         let buffer = sample.ConvertToContiguousBuffer()?;
         let mut data = std::ptr::null_mut();
-        let mut length = 0;
-        buffer.Lock(&mut data, None, Some(&mut length))?;
-        // SAFETY: Lock returned `length` readable bytes that stay valid until Unlock below.
-        let bytes = std::slice::from_raw_parts(data, length as usize);
+        let mut locked = 0;
+        buffer.Lock(&mut data, None, Some(&mut locked))?;
+        // SAFETY: Lock returned `locked` readable bytes that stay valid until Unlock below.
+        let bytes = std::slice::from_raw_parts(data, locked as usize);
         let row = stride.unsigned_abs() as usize;
         let (w, h) = (width as usize, height as usize);
         let mut pixels = Vec::with_capacity(w * h * 4);
@@ -148,7 +162,7 @@ fn frame_about_a_third_in(clip: &Path) -> Result<(Vec<u8>, u32, u32), Capability
             pixels.extend_from_slice(&bytes[start..start + w * 4]);
         }
         buffer.Unlock()?;
-        Ok((pixels, width, height))
+        Ok((pixels, width, height, length))
     }
 }
 
@@ -226,28 +240,36 @@ pub(crate) fn write_picture(
 
 #[cfg(test)]
 mod tests {
-    use super::{frame_about_a_third_in, write_thumbnail};
+    use super::{frame_for_thumbnail, write_thumbnail};
     use crate::media_foundation::MediaFoundation;
     use crate::test_clip::{SIZE, write_synthetic_clip};
-    use naddle_core::thumbnail_path;
+    use naddle_core::{ClipInfo, read_info, thumbnail_path};
 
     #[test]
-    fn a_clip_gets_a_jpeg_thumbnail_in_the_dot_folder() {
+    fn a_clip_gets_a_jpeg_thumbnail_and_its_length_in_the_dot_folders() {
         let folder = std::env::temp_dir().join(format!("naddle-v3-thumb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let clip = folder.join("clip.mp4");
         let _media = MediaFoundation::start().unwrap();
         if write_synthetic_clip(&clip) {
-            let (pixels, width, height) = frame_about_a_third_in(&clip).unwrap();
+            let (pixels, width, height, length) =
+                frame_for_thumbnail(&clip, &ClipInfo::default()).unwrap();
             assert_eq!((width, height), SIZE, "padding is cut off");
+            assert!((2.5..3.5).contains(&length.as_secs_f64()), "{length:?}");
             let blue = |row: u32| pixels[((row * width + width / 2) * 4) as usize];
             assert!(blue(0) > 200 && blue(height - 1) < 50, "the right way up");
+            // A thumbnail from before they had a version.
+            let old = folder.join(".thumbs").join("clip.mp4.jpg");
+            std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+            std::fs::write(&old, b"old").unwrap();
             let thumb = write_thumbnail(&clip).unwrap();
             assert_eq!(thumb, thumbnail_path(&clip).unwrap());
             let bytes = std::fs::read(&thumb).unwrap();
             assert_eq!(&bytes[..3], &[0xFF, 0xD8, 0xFF]);
             assert!(!thumb.with_extension("jpg.partial").exists());
+            assert!(!old.exists(), "the old thumbnail is gone");
+            assert_eq!(read_info(&clip).length, Some(length));
         }
         let _ = std::fs::remove_dir_all(&folder);
     }

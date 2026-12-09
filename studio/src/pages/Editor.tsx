@@ -17,12 +17,14 @@ type Kind = "Original" | "Vertical" | "Square";
 const asset = (path: string) => api.mediaUrl(path);
 const balanceText = (b: number) => (b === 0 ? "Centre" : b < 0 ? `Left ${-b}` : `Right ${b}`);
 
-export function Editor({ clip, run, onBack, onDirty }: {
+export function Editor({ clip, run, onBack, onDirty, onShow }: {
   clip: Clip;
   run: Run;
   onBack: () => void;
   /** Tells the page whether leaving would lose edits. */
   onDirty: (dirty: boolean) => void;
+  /** Opens a clip in the Library. */
+  onShow: (path: string) => void;
 }) {
   const [details, setDetails] = useState<ClipDetails | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -136,8 +138,12 @@ export function Editor({ clip, run, onBack, onDirty }: {
       preview.current = null;
     };
   }, [details]);
-  useEffect(() => preview.current?.setParts(parts), [parts, details]);
-  useEffect(() => preview.current?.setVideoSound(everyPreviewFailed), [everyPreviewFailed, details]);
+  useEffect(() => {
+    preview.current?.setParts(parts);
+  }, [parts, details]);
+  useEffect(() => {
+    preview.current?.setVideoSound(everyPreviewFailed);
+  }, [everyPreviewFailed, details]);
   useEffect(() => {
     if (!details) return;
     preview.current?.setTracks(
@@ -452,7 +458,7 @@ export function Editor({ clip, run, onBack, onDirty }: {
             <div className="done" role="status">
               <p>Saved a new clip. Your original is untouched.</p>
               <div className="actions">
-                <button onClick={() => run(() => api.reveal(saved))}>Show clip</button>
+                <button onClick={() => onShow(saved)}>Show clip</button>
                 <button onClick={() => run(() => api.copy(saved), "Copied. Paste it in Discord or Explorer.")}>Copy</button>
                 <button onClick={() => setSaved(null)}>Keep editing</button>
               </div>

@@ -3,13 +3,13 @@
 
 use crate::commands::{Outcome, checked, load_config, text};
 use naddle_core::{
-    ClipInfo, ClipTrack, EditOutput, EditRequest, TrackEdit, edited_tracks, marker_path,
+    ClipInfo, ClipTrack, EditOutput, EditRequest, KeepRange, TrackEdit, edited_tracks, marker_path,
     move_markers, read_info, thumbnail_path, unused_path, write_info,
 };
 use naddle_ipc::data_dir;
 use serde::Serialize;
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -195,21 +195,37 @@ pub async fn export_edit(
         {
             let _ = std::fs::remove_file(stale);
         }
-        let new = ClipInfo {
-            markers: move_markers(&info.markers, &kept),
-            // A shared clip has one mixed track that is not a channel, so it lists none.
-            tracks: if shared {
-                Vec::new()
-            } else {
-                edited_tracks(&request, &tracks, has_mix)
-            },
+        // A shared clip has one mixed track that is not a channel, so it lists none.
+        let tracks = if shared {
+            Vec::new()
+        } else {
+            edited_tracks(&request, &tracks, has_mix)
         };
+        let new = edit_info(&clip, &info, &kept, tracks);
         // Like a save, a failure to write the info does not fail the export.
         let _ = write_info(&target, &new);
         Ok(target)
     })
     .await
     .map_err(text)?
+}
+
+/// What the new clip keeps beside it: its markers moved to the kept parts, its tracks, its length,
+/// and its original. An edit of an edit names the first original.
+fn edit_info(clip: &Path, info: &ClipInfo, kept: &[KeepRange], tracks: Vec<ClipTrack>) -> ClipInfo {
+    ClipInfo {
+        markers: move_markers(&info.markers, kept),
+        tracks,
+        length: Duration::try_from_secs_f64(
+            kept.iter().map(|part| part.end - part.start).sum::<f64>(),
+        )
+        .ok(),
+        edited_from: info.edited_from.clone().or_else(|| {
+            clip.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        }),
+        ..ClipInfo::default()
+    }
 }
 
 /// Stops the new clip that is being made; nothing is left behind. The previews go on, since the
@@ -232,6 +248,36 @@ pub fn close_editor() -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edit_names_its_first_original_and_keeps_its_length() {
+        let kept = [
+            KeepRange {
+                start: 1.0,
+                end: 3.5,
+            },
+            KeepRange {
+                start: 5.0,
+                end: 6.0,
+            },
+        ];
+        let source = ClipInfo {
+            markers: vec![Duration::from_secs(2)],
+            ..ClipInfo::default()
+        };
+        let first = edit_info(Path::new(r"C:\c\Game\one.mp4"), &source, &kept, Vec::new());
+        assert_eq!(first.edited_from.as_deref(), Some("one.mp4"));
+        assert_eq!(first.length, Some(Duration::from_millis(3_500)));
+        assert_eq!(first.markers, [Duration::from_secs(1)]);
+        // An edit of an edit names the first original, so the Library lists both there.
+        let second = edit_info(
+            Path::new(r"C:\c\Game\one edited.mp4"),
+            &first,
+            &kept,
+            Vec::new(),
+        );
+        assert_eq!(second.edited_from.as_deref(), Some("one.mp4"));
+    }
 
     #[test]
     fn cancelling_the_new_clip_leaves_the_previews_alone() {

@@ -1,8 +1,8 @@
 mod common;
 use common::scratch;
 use naddle_core::{
-    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, read_info, rename_clip, restore, scan,
-    trash, unused_path, write_info,
+    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, read_info, remember_length, rename_clip,
+    restore, scan, trash, unused_path, write_info,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -93,6 +93,7 @@ fn markers_and_tracks_follow_their_clip_through_trash_and_restore() {
             in_mix: false,
             volume_percent: 80,
         }],
+        ..ClipInfo::default()
     };
     write_info(&clip, &info).unwrap();
     assert_eq!(read_info(&clip), info);
@@ -112,6 +113,10 @@ fn an_old_marker_file_with_only_markers_still_loads() {
     let info = read_info(&clip);
     assert_eq!(info.markers, [Duration::from_millis(1_500)]);
     assert!(info.tracks.is_empty());
+    assert_eq!(
+        (info.length, info.edited_from, info.session),
+        (None, None, false)
+    );
 }
 
 #[test]
@@ -152,6 +157,7 @@ fn rename_clip_moves_companions_and_numbers_duplicates() {
     let info = ClipInfo {
         markers: vec![Duration::from_secs(2)],
         tracks: Vec::new(),
+        ..ClipInfo::default()
     };
     write_info(&clip, &info).unwrap();
 
@@ -166,4 +172,99 @@ fn rename_clip_moves_companions_and_numbers_duplicates() {
     fs::write(&second, b"clip2").unwrap();
     let renamed2 = rename_clip(&second, "insane clutch").unwrap();
     assert_eq!(renamed2, root.join("Game").join("insane clutch (2).mp4"));
+}
+
+#[test]
+fn the_length_and_the_original_are_kept_and_listed() {
+    let (root, clip) = library("length");
+    let info = ClipInfo {
+        length: Some(Duration::from_millis(30_500)),
+        edited_from: Some("zero.mp4".into()),
+        session: true,
+        ..ClipInfo::default()
+    };
+    write_info(&clip, &info).unwrap();
+    assert_eq!(read_info(&clip), info);
+    let listed = scan(&root, &Favorites::default()).unwrap();
+    let entry = listed.iter().find(|c| c.path == clip).unwrap();
+    assert_eq!(entry.length_ms, Some(30_500));
+    assert_eq!(entry.edited_from.as_deref(), Some("zero.mp4"));
+    // A clip without an info file has neither.
+    let loose = listed.iter().find(|c| c.game == "Other").unwrap();
+    assert_eq!(
+        (loose.length_ms, loose.edited_from.as_deref()),
+        (None, None)
+    );
+}
+
+#[test]
+fn an_empty_info_writes_no_file() {
+    let (_, clip) = library("noinfo");
+    write_info(&clip, &ClipInfo::default()).unwrap();
+    assert!(!naddle_core::marker_path(&clip).unwrap().exists());
+}
+
+#[test]
+fn renaming_to_the_same_name_or_other_capitals_is_not_a_clash() {
+    let (_, clip) = library("rename-same");
+    assert_eq!(rename_clip(&clip, "one").unwrap(), clip);
+    let capital = rename_clip(&clip, "One").unwrap();
+    assert_eq!(capital.file_name().unwrap(), "One.mp4");
+    let names: Vec<_> = fs::read_dir(clip.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(names.iter().any(|name| name == "One.mp4"), "{names:?}");
+}
+
+#[test]
+fn edits_and_the_favorite_follow_a_renamed_original() {
+    let (root, clip) = library("rename-links");
+    let edit = root.join("Game").join("one edited.mp4");
+    fs::write(&edit, b"edit").unwrap();
+    let link = ClipInfo {
+        edited_from: Some("one.mp4".into()),
+        ..ClipInfo::default()
+    };
+    write_info(&edit, &link).unwrap();
+    let mut favorites = Favorites::default();
+    favorites.clips.insert(clip_key(&clip));
+
+    let renamed = rename_clip(&clip, "ace").unwrap();
+    assert_eq!(read_info(&edit).edited_from.as_deref(), Some("ace.mp4"));
+    assert!(favorites.moved(&clip, &renamed));
+    assert!(favorites.clips.contains(&clip_key(&renamed)));
+    assert!(!favorites.clips.contains(&clip_key(&clip)));
+    // Not a favorite: nothing changes.
+    assert!(!favorites.moved(&edit, &root.join("Game").join("other.mp4")));
+}
+
+#[test]
+fn remembering_a_length_keeps_the_markers_and_only_fills_a_gap() {
+    let (_, clip) = library("remember");
+    let info = ClipInfo {
+        markers: vec![Duration::from_secs(5)],
+        ..ClipInfo::default()
+    };
+    write_info(&clip, &info).unwrap();
+    remember_length(&clip, Duration::from_secs(30));
+    let read = read_info(&clip);
+    assert_eq!(read.markers, info.markers);
+    assert_eq!(read.length, Some(Duration::from_secs(30)));
+    remember_length(&clip, Duration::from_secs(99));
+    assert_eq!(read_info(&clip).length, Some(Duration::from_secs(30)));
+}
+
+#[test]
+fn remembering_a_length_writes_a_new_file_but_never_replaces_an_unreadable_one() {
+    let (_, clip) = library("remember2");
+    remember_length(&clip, Duration::from_secs(7));
+    assert_eq!(read_info(&clip).length, Some(Duration::from_secs(7)));
+
+    let (_, other) = library("remember3");
+    let path = naddle_core::marker_path(&other).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "not json {").unwrap();
+    remember_length(&other, Duration::from_secs(7));
+    assert_eq!(fs::read(&path).unwrap(), b"not json {");
 }

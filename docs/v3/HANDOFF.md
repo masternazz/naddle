@@ -1,4 +1,4 @@
-# Naddle handoff (2026-12-04)
+# Naddle handoff (2026-12-08)
 
 Read this first, then `VALIDATION.md` (what is tested) and `RESEARCH-FEATURES.md` (gaps, risks,
 build order, open questions).
@@ -126,6 +126,14 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - The owner's installed V3 may be recording: ask before closing or updating it.
 - Do not replace the installed V2 copy at `I:\Downloads\Naddle-0.1.0`, or touch real
   `Videos\Naddle` data in tests.
+
+**Library (0.6.0, 2026-12).** Clips are renamed in the viewer (F2), cards show the name without the game, the length
+and the time in words, clips are grouped by play session (one game, less than 30 minutes apart, worked out in Studio),
+and edits are listed under their original (`edited_from` in the info file). Every "open clip" opens it in the
+Library: Recent clips, Show clip after an edit, and a click on the saved message, which starts Studio with
+`--clip <file>`; a copy that is already open finds the request in the recorder's status (`show_clip`, a new id per click). Several clips can
+be picked and moved to the trash; Empty trash moves them to the Windows Recycle Bin. Thumbnails show the last marker
+or the moment before the save key (version 2, made again once). VM check: `scripts/vm/library-test.ps1`.
 
 **Long-recording key (0.5.1, 2026-12-07).** Ctrl+Shift+F11 starts and stops a session recording of whatever source Settings
 uses (F12 is reserved by Windows). Older settings get it once when loaded, if no key records yet and the chord is free

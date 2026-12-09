@@ -16,6 +16,10 @@ const TRASH: &str = ".trash";
 const THUMBS: &str = ".thumbs";
 const MARKERS: &str = ".markers";
 const MARKER_FILE_VERSION: u64 = 1;
+/// Raised when thumbnails are taken from another moment, so every one is made again once.
+const THUMBNAIL_VERSION: u32 = 2;
+/// A saved replay ends where its key was pressed; the moment is usually just before that.
+const BEFORE_THE_KEY: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +31,10 @@ pub struct ClipFile {
     pub modified_ms: u64,
     pub favorite: bool,
     pub trashed: bool,
+    /// From the info file; `None` until Naddle has read the clip once.
+    pub length_ms: Option<u64>,
+    /// The file name of the clip this one was edited from, in the same folder.
+    pub edited_from: Option<String>,
 }
 
 /// Favorites, remembered by `game/file` so they follow a moved clip folder.
@@ -81,6 +89,15 @@ impl Favorites {
         LocalStore::save_atomic(&sibling(path, ".copy"), self)?;
         LocalStore::save_atomic(path, self)
     }
+
+    /// Keeps the favorite of a clip that got a new name. True when it was one.
+    pub fn moved(&mut self, from: &Path, to: &Path) -> bool {
+        let was = self.clips.remove(&clip_key(from));
+        if was {
+            self.clips.insert(clip_key(to));
+        }
+        was
+    }
 }
 
 fn is_clip(path: &Path) -> bool {
@@ -101,11 +118,27 @@ pub fn clip_key(path: &Path) -> String {
     format!("{game}/{}", name_of(path.file_name()))
 }
 
-/// Where a clip's thumbnail is kept: `<folder>/.thumbs/<clip file name>.jpg`.
+/// Where a clip's thumbnail is kept: `<folder>/.thumbs/<clip file name>.<version>.jpg`.
 pub fn thumbnail_path(clip: &Path) -> Option<PathBuf> {
     let folder = clip.parent()?;
     let name = clip.file_name()?.to_string_lossy();
-    Some(folder.join(THUMBS).join(format!("{name}.jpg")))
+    Some(
+        folder
+            .join(THUMBS)
+            .join(format!("{name}.{THUMBNAIL_VERSION}.jpg")),
+    )
+}
+
+/// The moment a clip's thumbnail shows. A replay as saved: its last marker, else about 3 s
+/// before the end, where the key was pressed. A long recording or an edit: a third of the way in.
+pub fn thumbnail_at(length: Duration, info: &ClipInfo) -> Duration {
+    if info.session || info.edited_from.is_some() {
+        return length / 3;
+    }
+    match info.markers.iter().max() {
+        Some(&last) if last <= length => last,
+        _ => length.saturating_sub(BEFORE_THE_KEY),
+    }
 }
 
 /// Where a clip's markers are kept: `<folder>/.markers/<clip file name>.json`.
@@ -141,11 +174,18 @@ fn hundred() -> u16 {
     100
 }
 
-/// What is kept beside a clip: its markers and the channels that made its tracks.
+/// What is kept beside a clip: its markers, the channels that made its tracks, how long it plays,
+/// which clip it was edited from and whether it is a long recording.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClipInfo {
     pub markers: Vec<Duration>,
     pub tracks: Vec<ClipTrack>,
+    /// Written at save, at edit, or the first time a thumbnail is made.
+    pub length: Option<Duration>,
+    /// The file name (`x.mp4`) of the original, in the same folder.
+    pub edited_from: Option<String>,
+    /// A long recording, not a saved replay.
+    pub session: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -156,20 +196,30 @@ struct InfoFile {
     markers: Vec<f64>,
     #[serde(default)]
     tracks: Vec<ClipTrack>,
+    /// The length in seconds. Files from before 0.6 have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seconds: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edited_from: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    session: bool,
 }
 
-/// Writes the info file for a clip. A clip with neither markers nor tracks gets none.
+/// Writes the info file for a clip. A clip with nothing to keep gets none.
 pub fn write_info(clip: &Path, info: &ClipInfo) -> io::Result<()> {
     let Some(path) = marker_path(clip) else {
         return Ok(());
     };
-    if info.markers.is_empty() && info.tracks.is_empty() {
+    if *info == ClipInfo::default() {
         return Ok(());
     }
     let file = InfoFile {
         version: MARKER_FILE_VERSION,
         markers: info.markers.iter().map(Duration::as_secs_f64).collect(),
         tracks: info.tracks.clone(),
+        seconds: info.length.map(|length| length.as_secs_f64()),
+        edited_from: info.edited_from.clone(),
+        session: info.session,
     };
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
@@ -181,23 +231,47 @@ pub fn write_info(clip: &Path, info: &ClipInfo) -> io::Result<()> {
 /// The info of a clip. Missing or unreadable files give nothing, and so do files written by a
 /// version this build does not know. Files from before tracks were kept have only markers.
 pub fn read_info(clip: &Path) -> ClipInfo {
-    let Some(text) = marker_path(clip).and_then(|path| fs::read_to_string(path).ok()) else {
-        return ClipInfo::default();
-    };
-    let Ok(file) = serde_json::from_str::<InfoFile>(&text) else {
-        return ClipInfo::default();
-    };
-    if file.version != MARKER_FILE_VERSION {
-        return ClipInfo::default();
+    parse_info(clip).unwrap_or_default()
+}
+
+/// Records the clip's length in its info file if it is not known yet, keeping the rest. Does
+/// nothing when the file exists but cannot be read, so a half-written or newer file is never
+/// replaced by one holding only the length.
+pub fn remember_length(clip: &Path, length: Duration) {
+    if length.is_zero() {
+        return;
     }
-    ClipInfo {
+    let exists = marker_path(clip).is_some_and(|path| path.exists());
+    let mut info = match parse_info(clip) {
+        Some(info) => info,
+        None if exists => return,
+        None => ClipInfo::default(),
+    };
+    if info.length.is_none() {
+        info.length = Some(length);
+        let _ = write_info(clip, &info);
+    }
+}
+
+fn parse_info(clip: &Path) -> Option<ClipInfo> {
+    let text = marker_path(clip).and_then(|path| fs::read_to_string(path).ok())?;
+    let file = serde_json::from_str::<InfoFile>(&text).ok()?;
+    if file.version != MARKER_FILE_VERSION {
+        return None;
+    }
+    Some(ClipInfo {
         markers: file
             .markers
             .into_iter()
             .filter_map(|seconds| Duration::try_from_secs_f64(seconds).ok())
             .collect(),
         tracks: file.tracks,
-    }
+        length: file
+            .seconds
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
+        edited_from: file.edited_from,
+        session: file.session,
+    })
 }
 
 /// A thumbnail older than its clip was made from an earlier file and must be made again.
@@ -232,6 +306,8 @@ pub fn scan(root: &Path, favorites: &Favorites) -> io::Result<Vec<ClipFile>> {
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_millis() as u64);
+        // One small file read per clip per listing; cache by modified time if that gets slow.
+        let info = read_info(&path);
         found.push(ClipFile {
             name: name_of(path.file_stem()),
             game: game.into(),
@@ -239,6 +315,8 @@ pub fn scan(root: &Path, favorites: &Favorites) -> io::Result<Vec<ClipFile>> {
             modified_ms,
             favorite: favorites.clips.contains(&clip_key(&path)),
             trashed,
+            length_ms: info.length.map(|length| length.as_millis() as u64),
+            edited_from: info.edited_from,
             path,
         });
     };
@@ -347,19 +425,46 @@ pub fn restore(root: &Path, path: &Path) -> io::Result<PathBuf> {
     move_to(&path, &root.join(game))
 }
 
-/// Renames `path` within its folder to `new_stem.mp4` (numbering if taken) and moves companion
-/// thumbnails and marker files along with it.
+/// Renames `path` within its folder to `new_stem.mp4` (numbering if another clip has that name)
+/// and moves its thumbnail and info file along. Edits made from it are told its new name.
 pub fn rename_clip(path: &Path, new_stem: &str) -> io::Result<PathBuf> {
     let folder = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "clip path has no folder"))?;
-    let target = unused_path(folder, new_stem, "mp4");
-    if target == path {
+    let wanted = folder.join(format!("{new_stem}.mp4"));
+    // Its own name, or its own name in other capitals, is not taken by another clip.
+    let target = if wanted.as_os_str().eq_ignore_ascii_case(path.as_os_str()) {
+        wanted
+    } else {
+        unused_path(folder, new_stem, "mp4")
+    };
+    if target.as_os_str() == path.as_os_str() {
         return Ok(path.to_path_buf());
     }
     fs::rename(path, &target)?;
     for (old, new) in companion_paths(path).iter().zip(companion_paths(&target)) {
         move_companion(old, &new);
     }
+    if let (Some(old), Some(new)) = (path.file_name(), target.file_name()) {
+        relink_edits(folder, &old.to_string_lossy(), &new.to_string_lossy());
+    }
     Ok(target)
+}
+
+/// Edits name their original by file name; this follows a rename of it.
+fn relink_edits(folder: &Path, old: &str, new: &str) {
+    let Ok(entries) = fs::read_dir(folder.join(MARKERS)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(clip) = name.strip_suffix(".json").map(|stem| folder.join(stem)) else {
+            continue;
+        };
+        let mut info = read_info(&clip);
+        if info.edited_from.as_deref() == Some(old) {
+            info.edited_from = Some(new.into());
+            let _ = write_info(&clip, &info);
+        }
+    }
 }

@@ -2,8 +2,8 @@
 
 use naddle_core::{
     ChannelStatus, ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config,
-    VoiceSettings, clip_inside, clip_key, import_v2, read_info, recommend, restore, scan,
-    thumbnail_is_current, thumbnail_path, trash,
+    VoiceSettings, clip_inside, clip_key, import_v2, read_info, recommend, restore,
+    sanitize_clip_label, scan, thumbnail_is_current, thumbnail_path, trash,
 };
 use naddle_ipc::{
     ClientError, HostCommand, PipeClient, Reply, ReplyCode, data_dir, load_or_create_token,
@@ -359,6 +359,24 @@ pub fn restore_clip(path: PathBuf) -> Outcome<()> {
     restore(&root, &clip).map(|_| ()).map_err(text)
 }
 
+/// The longest name Studio gives a clip, in characters.
+const NAME_CHARS: usize = 100;
+
+/// Gives a clip a new name in its folder and returns its new path. Path characters are dropped and
+/// reserved names changed, as for spoken names; a name another clip has gets a number. Its
+/// thumbnail, info file and favorite follow it.
+#[tauri::command]
+pub fn rename_clip(path: PathBuf, name: String) -> Outcome<PathBuf> {
+    let (_, clip) = checked(&path)?;
+    let stem = sanitize_clip_label(&name, NAME_CHARS).ok_or("Type a name.")?;
+    let renamed = naddle_core::rename_clip(&clip, &stem).map_err(text)?;
+    let mut favorites = load_favorites()?;
+    if favorites.moved(&clip, &renamed) {
+        favorites.save(&favorites_path()?).map_err(text)?;
+    }
+    Ok(renamed)
+}
+
 /// The clip's thumbnail, made now if it is missing or older than the clip.
 #[tauri::command]
 pub async fn thumbnail(path: PathBuf) -> Outcome<PathBuf> {
@@ -399,6 +417,16 @@ pub fn reveal_clip(path: PathBuf) -> Outcome<()> {
         .spawn()
         .map(|_| ())
         .map_err(text)
+}
+
+/// The clip `--clip` asked for, until the window takes it.
+pub struct StartClip(pub std::sync::Mutex<Option<PathBuf>>);
+
+/// The clip Studio was started to show, once; only a clip in the clip folder.
+#[tauri::command]
+pub fn start_clip(asked: tauri::State<'_, StartClip>) -> Option<PathBuf> {
+    let clip = asked.0.lock().ok()?.take()?;
+    checked(&clip).ok().map(|(_, clip)| clip)
 }
 
 /// The channel meters, polled often. It only asks the Host for its status: no settings are read
@@ -520,4 +548,22 @@ pub async fn install_update(
         .map_err(|error| format!("The setup did not start: {error}"))?;
     app.exit(0);
     Ok(())
+}
+
+/// Moves everything in the trash to the Windows Recycle Bin, from where it can still be restored.
+#[tauri::command]
+pub async fn empty_trash() -> Outcome<()> {
+    let root = load_config()?.clip_root;
+    let done = tauri::async_runtime::spawn_blocking(move || {
+        naddle_core::empty_trash(&root, |path| naddle_windows::recycle(path).map_err(text))
+    })
+    .await
+    .map_err(text)?;
+    match done.left.first() {
+        None => Ok(()),
+        Some((_, why)) => Err(format!(
+            "{} of the clips could not be moved to the Recycle Bin and stay in the trash: {why}",
+            done.left.len()
+        )),
+    }
 }

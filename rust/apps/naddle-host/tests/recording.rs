@@ -25,8 +25,9 @@ fn a_session_is_written_as_partial_then_named_beside_the_clips() {
     // Its markers are kept beside it.
     assert_eq!(files[1], format!("{}.json", files[0]));
     assert_eq!(files.len(), 2);
-    assert!(host.take_finished_session());
-    assert!(!host.take_finished_session());
+    let finished = host.take_finished_session().expect("the recording's path");
+    assert!(finished.to_string_lossy().contains(" session "));
+    assert_eq!(host.take_finished_session(), None);
     // Nothing is left for a crash recovery to find.
     drop(host);
     let mut journal = RecoveryJournal::open(&rig.dir.join("journal.json")).unwrap();
@@ -60,7 +61,7 @@ fn the_session_finishes_below_the_reserve_with_only_the_session_growing() {
     assert_eq!(status.recording_seconds, None);
     assert_eq!(status.phase, RecorderPhase::StoragePaused);
     assert!(rig.files()[0].ends_with(".mp4"), "{:?}", rig.files());
-    assert!(host.take_finished_session());
+    assert!(host.take_finished_session().is_some());
 }
 
 #[test]
@@ -142,7 +143,8 @@ fn after_a_crash_only_an_empty_session_is_removed() {
     // A session without a readable picture is still kept: this PC may only lack the decoder.
     let (kept, clip) = ("a session 1.mp4", "a 3.mp4.partial.incomplete");
     assert_eq!(moved, [clips.join(kept), clips.join(clip)]);
-    assert_eq!(rig.files(), [clip, kept]);
+    // The recording is kept with its info file, which says it is a recording.
+    assert_eq!(rig.files(), [clip, kept, "a session 1.mp4.json"]);
 }
 
 #[test]
@@ -191,4 +193,19 @@ fn after_a_crash_a_real_session_file_becomes_a_playable_mp4_with_a_thumbnail() {
     assert_eq!(moved, [clips.join("g session 1.mp4")]);
     assert!(!partial.exists());
     assert!(naddle_core::thumbnail_path(&moved[0]).unwrap().is_file());
+}
+
+#[test]
+fn each_request_to_show_a_clip_gets_a_new_id() {
+    let rig = Rig::new("show");
+    let mut host = rig.lifecycle();
+    assert_eq!(host.status().show_clip, None);
+    let clip = std::path::PathBuf::from(r"C:\c\Game\one.mp4");
+    host.show_clip(Some(clip.clone()));
+    let first = host.status().show_clip.unwrap();
+    assert_eq!((first.id, first.path), (1, Some(clip)));
+    // The same clip again is a new request; a clip that is gone asks for the Library alone.
+    host.show_clip(None);
+    let second = host.status().show_clip.unwrap();
+    assert_eq!((second.id, second.path), (2, None));
 }

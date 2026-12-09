@@ -4,9 +4,9 @@ use crate::{RecoveryJournal, SettingsSource};
 use naddle_core::{
     AudioChannel, CaptureKind, CaptureMode, ChannelSource, ChannelStatus, Chord, ClipInfo,
     Document, ExecutableIdentity, Favorites, FocusPrivacy, GameWindow, HostStatus, HotkeyBinding,
-    RecorderPhase, RecorderSettings, StorageDecision, StorageHealth, StoreError, V3Config,
-    VoiceClipSettings, VoiceSettings, decide_storage, enforce_storage_limit, has_profile, is_game,
-    parse_window_value, plan_audio, resolve_profile,
+    RecorderPhase, RecorderSettings, ShowClip, StorageDecision, StorageHealth, StoreError,
+    V3Config, VoiceClipSettings, VoiceSettings, decide_storage, enforce_storage_limit, has_profile,
+    is_game, parse_window_value, plan_audio, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
 use naddle_windows::{OverlayView, SessionEnd};
@@ -150,8 +150,10 @@ pub struct HostLifecycle {
     /// Why opt-in voice clipping is unavailable or stopped, if any.
     voice_clip_error: Option<String>,
     recording: Option<Recording>,
-    /// Sessions finished since the app last asked, so it can play the save sound.
-    finished_sessions: u32,
+    /// The recording finished since the last `take_finished_session`, for its sound and message.
+    finished_session: Option<PathBuf>,
+    /// The newest request to show a clip in Studio.
+    show_clip: Option<ShowClip>,
     /// What the last pass of the storage limit did, written by its own thread.
     storage_note: Arc<Mutex<Option<String>>>,
     /// A pass of the storage limit is running.
@@ -288,7 +290,8 @@ impl HostLifecycle {
             unavailable_hotkeys: Vec::new(),
             voice_clip_error: None,
             recording: None,
-            finished_sessions: 0,
+            finished_session: None,
+            show_clip: None,
             storage_note: Arc::default(),
             storage_busy: Arc::default(),
             recycler: recycle_file,
@@ -723,9 +726,15 @@ impl HostLifecycle {
         ReplyCode::Ok
     }
 
-    /// Whether a session has finished since the last call, for the save sound.
-    pub fn take_finished_session(&mut self) -> bool {
-        std::mem::take(&mut self.finished_sessions) > 0
+    /// The recording that finished since the last call, for the save sound and its message.
+    pub fn take_finished_session(&mut self) -> Option<PathBuf> {
+        self.finished_session.take()
+    }
+
+    /// Asks Studio to show `path`, or the Library when it is `None`, through the status it polls.
+    pub fn show_clip(&mut self, path: Option<PathBuf>) {
+        let id = self.show_clip.as_ref().map_or(1, |asked| asked.id + 1);
+        self.show_clip = Some(ShowClip { id, path });
     }
 
     /// Finishes the session file and names it. `why` is told to the user when the session was
@@ -757,10 +766,17 @@ impl HostLifecycle {
             self.notice = Some(format!("The recording was not named: {error}"));
             return;
         }
-        // Conveniences: a failure never fails the recording.
+        // Conveniences: a failure never fails the recording. The info comes first, because the
+        // thumbnail reads it to know this is a recording.
+        let info = ClipInfo {
+            markers,
+            tracks,
+            session: true,
+            ..ClipInfo::default()
+        };
+        let _ = naddle_core::write_info(&finished, &info);
         let _ = naddle_windows::write_thumbnail(&finished);
-        let _ = naddle_core::write_info(&finished, &ClipInfo { markers, tracks });
-        self.finished_sessions += 1;
+        self.finished_session = Some(finished.clone());
         self.limit_storage(finished.clone());
         self.notice = self
             .journal
@@ -843,6 +859,7 @@ impl HostLifecycle {
                 .as_ref()
                 .map(|_| self.capture.session_seconds().unwrap_or(0)),
             voice_clip_error: self.voice_clip_error.clone(),
+            show_clip: self.show_clip.clone(),
         }
     }
 

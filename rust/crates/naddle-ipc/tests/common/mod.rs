@@ -44,6 +44,7 @@ impl HostHandler for Fake {
             unavailable_hotkeys: Vec::new(),
             recording_seconds: None,
             voice_clip_error: None,
+            show_clip: None,
         }
     }
 

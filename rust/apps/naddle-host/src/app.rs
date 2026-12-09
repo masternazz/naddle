@@ -46,6 +46,11 @@ pub type VoiceFactory = Box<
 
 enum ActionOutcome {
     Message(Option<String>),
+    /// A clip was saved or named: the message announces it, and a click on the message opens it.
+    Saved {
+        clip: PathBuf,
+        message: String,
+    },
     VoiceSave {
         id: u64,
         auto_name: bool,
@@ -150,6 +155,8 @@ impl HostApp {
         let mut serving = tokio::spawn(server.run());
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let mut reported = None;
+        // The clip the last "saved" message announced, for a click on that message.
+        let mut announced: Option<PathBuf> = None;
         let mut last_phase = None;
         let started = Instant::now();
         let mut front = Settle::new(Duration::from_secs(2));
@@ -173,7 +180,13 @@ impl HostApp {
                         actions.spawn(open("The clips folder", move || open_clips(&root)));
                     }
                     Some(ShellEvent::Tray(TrayAction::OpenStudio)) => {
-                        actions.spawn(open("Naddle", open_studio));
+                        actions.spawn(open("Naddle", || open_studio(None)));
+                    }
+                    Some(ShellEvent::Tray(TrayAction::OpenSavedClip)) => {
+                        let clip = clip_to_show(announced.as_deref());
+                        // An open Studio finds it in the status; a new one in its argument.
+                        service.lifecycle().show_clip(clip.clone());
+                        actions.spawn(open("Naddle", move || open_studio(clip)));
                     }
                     Some(ShellEvent::Volume { channel, percent }) => {
                         let service = service.clone();
@@ -233,6 +246,10 @@ impl HostApp {
                             tray(view_now(&service), Some(&message));
                         }
                         ActionOutcome::Message(None) => {}
+                        ActionOutcome::Saved { clip, message } => {
+                            announced = Some(clip);
+                            tray(view_now(&service), Some(&message));
+                        }
                         ActionOutcome::VoiceSave {
                             id,
                             auto_name,
@@ -240,6 +257,9 @@ impl HostApp {
                             finished_path,
                             message,
                         } => {
+                            if code == ReplyCode::Ok {
+                                announced.clone_from(&finished_path);
+                            }
                             if code != ReplyCode::Ok {
                                 if auto_name {
                                     pending_names.cancel(id);
@@ -294,17 +314,18 @@ impl HostApp {
                         check_health(&service);
                         observe(&service, game.as_ref());
                         let mut host = service.lifecycle();
-                        let finished = host.take_finished_session().then(|| host.save_sound());
+                        let finished = host.take_finished_session().map(|clip| (clip, host.save_sound()));
                         drop(host);
                         (service.status_now(), view_now(&service), finished)
                     })
                     .await;
                     let Ok((status, view, finished)) = checked else { continue };
                     // A session that ended by itself (the reserve, a closed game) is saved too.
-                    if let Some(with_sound) = finished {
+                    if let Some((clip, with_sound)) = finished {
                         if let Some((volume, own)) = with_sound {
                             sound(volume, own);
                         }
+                        announced = Some(clip);
                         tray(view.clone(), Some("Recording saved"));
                     }
                     if let Some(message) = trouble_message(last_phase, &status) {
@@ -460,16 +481,16 @@ async fn dispatch(
         };
         let before = service.status_now();
         let was_recording = before.recording_seconds.is_some();
-        let code = match action {
+        let (code, saved) = match action {
             HotkeyAction::SaveReplay { seconds } => {
                 let with_sound = service.lifecycle().save_sound();
-                service.save(seconds, || {
+                service.save_returning_path(seconds, || {
                     if let Some((volume, own)) = with_sound {
                         sound(volume, own);
                     }
                 })
             }
-            _ => service.perform(&action),
+            _ => (service.perform(&action), None),
         };
         let message = match action {
             HotkeyAction::SaveReplay { seconds } => {
@@ -495,7 +516,10 @@ async fn dispatch(
             ),
             _ => None,
         };
-        ActionOutcome::Message(message)
+        match (saved, message) {
+            (Some(clip), Some(message)) => ActionOutcome::Saved { clip, message },
+            (_, message) => ActionOutcome::Message(message),
+        }
     })
     .await
 }
@@ -550,18 +574,20 @@ async fn rename_saved_clip(
     clip_path: PathBuf,
     label: String,
 ) -> Result<ActionOutcome, tokio::task::JoinError> {
-    tokio::task::spawn_blocking(move || {
-        let message = match naddle_core::rename_clip(&clip_path, &label) {
-            Ok(renamed) => {
-                let stem = renamed
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or(label);
-                Some(format!("Clip named: {stem}"))
+    tokio::task::spawn_blocking(move || match naddle_core::rename_clip(&clip_path, &label) {
+        Ok(renamed) => {
+            let stem = renamed
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or(label);
+            ActionOutcome::Saved {
+                clip: renamed,
+                message: format!("Clip named: {stem}"),
             }
-            Err(error) => Some(format!("Clip saved, but could not be named: {error}")),
-        };
-        ActionOutcome::Message(message)
+        }
+        Err(error) => {
+            ActionOutcome::Message(Some(format!("Clip saved, but could not be named: {error}")))
+        }
     })
     .await
 }
@@ -578,10 +604,23 @@ async fn open(
 }
 
 /// Studio is a separate process; the Host neither waits for it nor depends on it.
-/// If it is already open, the new copy shows that window and ends.
-fn open_studio() -> std::io::Result<()> {
+/// If it is already open, the new copy shows that window and ends; the open one finds the clip
+/// in the status.
+fn open_studio(clip: Option<PathBuf>) -> std::io::Result<()> {
     let studio = std::env::current_exe()?.with_file_name("naddle-studio.exe");
-    Command::new(studio).spawn().map(drop)
+    let mut command = Command::new(studio);
+    if let Some(clip) = clip {
+        command.arg("--clip").arg(clip);
+    }
+    command.spawn().map(drop)
+}
+
+/// The clip a click on the message means: the one it announced, while it is still there.
+/// `None` opens the Library with nothing chosen.
+fn clip_to_show(announced: Option<&Path>) -> Option<PathBuf> {
+    announced
+        .filter(|clip| clip.is_file())
+        .map(Path::to_path_buf)
 }
 
 /// The folder is made with the first clip, which may not have been saved yet.
@@ -598,6 +637,18 @@ fn open_clips(root: &Path) -> std::io::Result<()> {
 pub(crate) mod tests {
     use super::*;
     use naddle_core::{CaptureKind, StorageHealth};
+
+    #[test]
+    fn a_click_on_the_saved_message_shows_that_clip_while_it_is_there() {
+        let clip =
+            std::env::temp_dir().join(format!("naddle-announced-{}.mp4", std::process::id()));
+        std::fs::write(&clip, b"clip").unwrap();
+        assert_eq!(clip_to_show(Some(clip.as_path())), Some(clip.clone()));
+        // The test's own temp file.
+        std::fs::remove_file(&clip).unwrap();
+        assert_eq!(clip_to_show(Some(clip.as_path())), None);
+        assert_eq!(clip_to_show(None), None);
+    }
 
     pub(crate) fn status(phase: RecorderPhase, detail: Option<&str>) -> HostStatus {
         HostStatus {
@@ -616,6 +667,7 @@ pub(crate) mod tests {
             unavailable_hotkeys: Vec::new(),
             recording_seconds: None,
             voice_clip_error: None,
+            show_clip: None,
         }
     }
 

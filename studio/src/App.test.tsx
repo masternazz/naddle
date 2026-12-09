@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { api } from "./lib/host";
@@ -11,7 +11,7 @@ const run = async () => true;
 
 describe("replay screen", () => {
   it("does not offer a save while the recorder is not running", () => {
-    render(<Replay snapshot={{ status: null, replaySeconds: 30, hotkeys: [] }} clips={[]} run={run} open={() => {}} />);
+    render(<Replay snapshot={{ status: null, replaySeconds: 30, hotkeys: [] }} clips={[]} run={run} show={() => {}} />);
     expect(screen.getByRole("heading", { name: "Recorder is not running" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save replay" })).toBeNull();
     expect(screen.getByRole("button", { name: "Start recorder" })).toBeTruthy();
@@ -21,7 +21,7 @@ describe("replay screen", () => {
     const { status } = await api.status();
     render(
       <Replay snapshot={{ status: { ...status!, phase: "StoragePaused" }, replaySeconds: 60, hotkeys: [] }} clips={[]} run={run}
-        open={() => {}} />,
+        show={() => {}} />,
     );
     expect(screen.getByRole("button", { name: "Save replay" })).toHaveProperty("disabled", true);
     expect(screen.getByText(/No clips are deleted/)).toBeTruthy();
@@ -29,7 +29,7 @@ describe("replay screen", () => {
 
   it("never offers a clip longer than the buffer", async () => {
     const { status } = await api.status();
-    render(<Replay snapshot={{ status, replaySeconds: 45, hotkeys: [] }} clips={[]} run={run} open={() => {}} />);
+    render(<Replay snapshot={{ status, replaySeconds: 45, hotkeys: [] }} clips={[]} run={run} show={() => {}} />);
     const lengths = screen.getAllByRole("radio").map((r) => r.closest("label")!.textContent);
     expect(lengths).toEqual(["0:15", "0:30", "0:45"]);
   });
@@ -37,6 +37,7 @@ describe("replay screen", () => {
   it("saves the chosen length", async () => {
     const save = vi.spyOn(api, "saveReplay");
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
     fireEvent.click(await screen.findByRole("radio", { name: "1:00" }));
     fireEvent.click(screen.getByRole("button", { name: "Save replay" }));
     await screen.findByText("Saved the last 1:00.");
@@ -49,6 +50,7 @@ describe("session recording", () => {
     const start = vi.spyOn(api, "startRecording");
     const stop = vi.spyOn(api, "stopRecording");
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
     fireEvent.click(await screen.findByRole("button", { name: "Start recording" }));
     await screen.findByText("Recording started.");
     expect(start).toHaveBeenCalled();
@@ -60,12 +62,12 @@ describe("session recording", () => {
   it("cannot start while the recorder is not capturing", async () => {
     const { status } = await api.status();
     const snapshot = (phase: "Paused" | "WaitingForGame") => ({ status: { ...status!, phase }, replaySeconds: 60, hotkeys: [] });
-    render(<Replay snapshot={snapshot("WaitingForGame")} clips={[]} run={run} open={() => {}} />);
+    render(<Replay snapshot={snapshot("WaitingForGame")} clips={[]} run={run} show={() => {}} />);
     expect(screen.getByRole("button", { name: "Start recording" })).toHaveProperty("disabled", true);
     cleanup();
     // A recording that is running can always be stopped.
     render(<Replay snapshot={{ status: { ...status!, phase: "Paused", recording_seconds: 75 }, replaySeconds: 60, hotkeys: [] }}
-      clips={[]} run={run} open={() => {}} />);
+      clips={[]} run={run} show={() => {}} />);
     expect(screen.getByRole("button", { name: "Stop recording (1:15)" })).toHaveProperty("disabled", false);
   });
 });
@@ -103,5 +105,36 @@ describe("rules", () => {
     expect(filterClips(clips, "All", "", "")).toHaveLength(clips.length - 1);
     expect(filterClips(clips, "Trash", "", "")).toEqual([clips[0]]);
     expect(filterClips(clips, "All", "Rocket League", "rocket")).toHaveLength(1);
+  });
+});
+
+describe("opening a clip", () => {
+  it("opens a recent clip in the Library", async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Replay" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Rocket League clip 3/ }));
+    await screen.findByRole("region", { name: "Rocket League clip 3" });
+  });
+
+  it("shows the clip Studio was started for", async () => {
+    const clips = await api.clips();
+    vi.spyOn(api, "startClip").mockResolvedValueOnce(clips[2].path);
+    render(<App />);
+    await screen.findByRole("region", { name: clips[2].name });
+  });
+
+  it("shows a clip the recorder asks for, but not one asked for before the window opened", async () => {
+    const clips = await api.clips();
+    const now = await api.status();
+    const asking = (id: number, path: string) => ({ ...now, status: { ...now.status!, show_clip: { id, path } } });
+    const status = vi.spyOn(api, "status").mockResolvedValue(asking(4, clips[3].path));
+    render(<App />);
+    await waitFor(() => expect(status).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 0));
+    expect(screen.queryByRole("region", { name: clips[3].name })).toBeNull();
+    // A click on the message: a new id. Showing the window polls at once.
+    status.mockResolvedValue(asking(5, clips[2].path));
+    fireEvent(document, new Event("visibilitychange"));
+    await screen.findByRole("region", { name: clips[2].name });
   });
 });

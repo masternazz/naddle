@@ -115,6 +115,11 @@ fn keep_session(partial: &Path) -> Result<Option<PathBuf>, ()> {
     // Windows may otherwise read only its beginning. A failure leaves the file as it was.
     let _ = naddle_windows::index_recording(&target);
     // Kept whether or not a picture can be made of it: this PC may lack the decoder.
+    let recording = naddle_core::ClipInfo {
+        session: true,
+        ..naddle_core::ClipInfo::default()
+    };
+    let _ = naddle_core::write_info(&target, &recording);
     let _ = naddle_windows::write_thumbnail(&target);
     Ok(Some(target))
 }

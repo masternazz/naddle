@@ -8,7 +8,7 @@ afterEach(cleanup);
 async function page(withKey: boolean) {
   const snapshot = await api.status();
   if (!withKey) snapshot.hotkeys = snapshot.hotkeys.filter((b) => b.action !== "ToggleRecording");
-  render(<Replay snapshot={snapshot} clips={[]} run={async () => true} open={() => {}} />);
+  render(<Replay snapshot={snapshot} clips={[]} run={async () => true} show={() => {}} />);
 }
 
 describe("replay page hotkeys", () => {

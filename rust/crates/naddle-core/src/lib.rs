@@ -53,8 +53,8 @@ pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, RECORD_KEY, default_hotkeys};
 pub use library::{
     ClipFile, ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, marker_path, read_info,
-    rename_clip, restore, scan, thumbnail_is_current, thumbnail_path, trash, unused_path,
-    write_info,
+    remember_length, rename_clip, restore, scan, thumbnail_at, thumbnail_is_current,
+    thumbnail_path, trash, unused_path, write_info,
 };
 pub use overlay::{Corner, OverlaySettings};
 pub use payload::{DiskStore, Payload};
@@ -66,9 +66,9 @@ pub use profile::{
 pub use quality::{PcFacts, QualityPreset, estimated_bytes, recommend};
 pub use replay::{AudioPacket, ClipJob, ReplayBuffer, ReplayError, VideoFrame};
 pub use share::{ShareQuality, share_crop, share_quality, share_size};
-pub use status::{CaptureKind, ChannelStatus, HostStatus, RecorderPhase, StorageHealth};
+pub use status::{CaptureKind, ChannelStatus, HostStatus, RecorderPhase, ShowClip, StorageHealth};
 pub use storage::{Document, LocalStore};
-pub use storage_limit::{Recycled, clips_to_recycle, enforce_storage_limit};
+pub use storage_limit::{Recycled, clips_to_recycle, empty_trash, enforce_storage_limit};
 pub use storage_policy::{StorageDecision, decide_storage};
 pub use update::{
     Asset, RELEASES_URL, Release, SUMS_FILE, UpdateSettings, Version, WebAddress, expected_sha256,

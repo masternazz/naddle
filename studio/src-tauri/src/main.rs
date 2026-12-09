@@ -1,6 +1,9 @@
 // Release builds open no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::ffi::OsString;
+use std::path::PathBuf;
+
 mod commands;
 mod edit_commands;
 
@@ -23,12 +26,22 @@ fn fit_screen(app: &tauri::App) {
     }
 }
 
+/// The file after `--clip`, when the recorder started Studio to show a clip.
+fn clip_argument(args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
+    args.skip_while(|arg| arg != "--clip")
+        .nth(1)
+        .map(PathBuf::from)
+}
+
 fn main() {
     // One window, however Naddle is opened.
     if naddle_windows::show_running_copy(WINDOW_CLASS) {
         return;
     }
     tauri::Builder::default()
+        .manage(commands::StartClip(std::sync::Mutex::new(clip_argument(
+            std::env::args_os().skip(1),
+        ))))
         .setup(|app| {
             // Unreadable settings are reported by the window, so they must not stop it opening.
             let _ = commands::allow_clip_folder(app.handle());
@@ -55,10 +68,13 @@ fn main() {
             commands::set_favorite,
             commands::trash_clip,
             commands::restore_clip,
+            commands::empty_trash,
+            commands::rename_clip,
             commands::reveal_clip,
             commands::thumbnail,
             commands::copy_clip,
             commands::clip_markers,
+            commands::start_clip,
             edit_commands::clip_details,
             edit_commands::track_preview,
             edit_commands::export_edit,
@@ -83,4 +99,16 @@ fn main() {
 fn the_window_has_the_class_a_second_copy_looks_for() {
     let window = format!("\"windowClassname\": \"{WINDOW_CLASS}\"");
     assert!(include_str!("../tauri.conf.json").contains(&window));
+}
+
+#[cfg(test)]
+#[test]
+fn the_clip_comes_after_its_switch() {
+    let args = |list: &[&str]| clip_argument(list.iter().map(std::ffi::OsString::from));
+    assert_eq!(
+        args(&["--clip", r"C:\c b.mp4"]),
+        Some(PathBuf::from(r"C:\c b.mp4"))
+    );
+    assert_eq!(args(&["--clip"]), None);
+    assert_eq!(args(&[]), None);
 }

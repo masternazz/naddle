@@ -45,6 +45,8 @@ pub enum TrayAction {
     Run(HotkeyAction),
     OpenClips,
     OpenStudio,
+    /// A click on a message such as "Clip saved": Naddle opens on that clip.
+    OpenSavedClip,
     Quit,
 }
 
@@ -345,7 +347,7 @@ fn show_icon(window: HWND, balloon: Option<&str>) {
 
 /// Passes on what was chosen in the menu, on the icon or in the overlay's panel.
 pub(crate) fn act(action: TrayAction) {
-    if action == TrayAction::OpenStudio {
+    if matches!(action, TrayAction::OpenStudio | TrayAction::OpenSavedClip) {
         // SAFETY: takes a handle of this thread. Windows lets only a program started by the one in
         // front come to the front itself, so this one goes there first.
         unsafe { SetForegroundWindow(WINDOW.get()) };
@@ -451,7 +453,8 @@ unsafe extern "system" fn window_procedure(
             PANEL_KEY.set(request.panel);
         }
         TRAY_MESSAGE => match lparam as u32 {
-            WM_LBUTTONUP | NIN_BALLOONUSERCLICK => act(TrayAction::OpenStudio),
+            WM_LBUTTONUP => act(TrayAction::OpenStudio),
+            NIN_BALLOONUSERCLICK => act(TrayAction::OpenSavedClip),
             WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(window),
             _ => {}
         },

@@ -19,9 +19,15 @@ export interface Api {
   clipMarkers(path: string): Promise<number[]>;
   recommendedQuality(): Promise<QualityPreset>;
   clips(): Promise<Clip[]>;
+  /** The clip Studio was started to show (`--clip`), once; else null. */
+  startClip(): Promise<string | null>;
   setFavorite(path: string, favorite: boolean): Promise<void>;
   trash(path: string): Promise<void>;
   restore(path: string): Promise<void>;
+  /** Moves everything in the trash to the Windows Recycle Bin. */
+  emptyTrash(): Promise<void>;
+  /** Gives the clip a new name and returns its new path. */
+  rename(path: string, name: string): Promise<string>;
   reveal(path: string): Promise<void>;
   clipDetails(path: string): Promise<ClipDetails>;
   trackPreview(path: string, track: number, cleanVoice: boolean, mono: boolean): Promise<TrackPreview>;
@@ -67,9 +73,12 @@ const tauriApi: Api = {
   clipMarkers: (path) => invoke("clip_markers", { path }),
   recommendedQuality: () => invoke("recommended_quality"),
   clips: () => invoke("list_clips"),
+  startClip: () => invoke("start_clip"),
   setFavorite: (path, favorite) => invoke("set_favorite", { path, favorite }),
   trash: (path) => invoke("trash_clip", { path }),
   restore: (path) => invoke("restore_clip", { path }),
+  emptyTrash: () => invoke("empty_trash"),
+  rename: (path, name) => invoke("rename_clip", { path, name }),
   reveal: (path) => invoke("reveal_clip", { path }),
   clipDetails: (path) => invoke("clip_details", { path }),
   trackPreview: (path, track, cleanVoice, mono) => invoke("track_preview", { path, track, cleanVoice, mono }),

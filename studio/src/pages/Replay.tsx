@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { Page, Run } from "../App";
+import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { Clip, HotkeyAction, Snapshot } from "../lib/contracts";
 import { Mixer } from "./Mixer";
-import { ago, canSave, clock, PHASES, size } from "../lib/format";
+import { canSave, clock, PHASES, size, when } from "../lib/format";
 
 const describe = (action: HotkeyAction) =>
   action === "PauseResume" ? "pauses or resumes"
@@ -17,10 +17,11 @@ interface Props {
   snapshot: Snapshot;
   clips: Clip[];
   run: Run;
-  open: (page: Page) => void;
+  /** Opens a clip in the Library. */
+  show: (path: string) => void;
 }
 
-export function Replay({ snapshot, clips, run, open }: Props) {
+export function Replay({ snapshot, clips, run, show }: Props) {
   const { status, replaySeconds, hotkeys } = snapshot;
   const phase = PHASES[status?.phase ?? "Offline"];
   const lengths = LENGTHS.filter((s) => s < replaySeconds).concat(replaySeconds);
@@ -105,10 +106,10 @@ export function Replay({ snapshot, clips, run, open }: Props) {
           <ul className="recent">
             {recent.map((clip) => (
               <li key={clip.path}>
-                <button onClick={() => open("Library")}>
+                <button onClick={() => show(clip.path)}>
                   <strong>{clip.name}</strong>
                   <span>
-                    {ago(clip.modifiedMs)} · {size(clip.bytes)}
+                    {when(clip.modifiedMs)} · {size(clip.bytes)}
                   </span>
                 </button>
               </li>
