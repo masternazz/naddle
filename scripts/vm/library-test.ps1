@@ -70,7 +70,7 @@ try {
   Check 'renamed on disk' (Test-Path "$folder\boss fight.mp4")
   Check 'its thumbnail went with it' (Test-Path "$folder\.thumbs\boss fight.mp4.2.jpg")
   Type-In 'Search clips' 'boss'
-  $found = Cards '*Today*'
+  $found = @(Cards '*Today*')
   Write-Output "cards while searching: $($found -join ' | ')"
   Check 'search finds the new name and nothing else' ($found.Count -eq 1 -and $found[0] -like '*boss fight*')
   Shot 'library-search'

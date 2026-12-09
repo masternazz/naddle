@@ -165,3 +165,18 @@ updater 18 (0.5.3 to a stand-in 0.5.4), tray and window 13, overlay 10, recordin
 message first failed twice because the earlier one-device sound test had left the VM's settings with only one save
 key; on clean settings it passes, and that test now puts the settings back. Voice clipping itself is still covered by
 automated tests only.
+
+## 0.6.0, 2026-12-08
+
+Library: rename (F2), cards with the length and the time in words, play sessions, edits under their original,
+clips opened from Recent clips, the saved message and Show clip, double-click and arrow keys, picking several clips,
+Empty trash to the Windows Recycle Bin, Newest or Biggest. All automated checks pass (Studio 126). On VM 159 with
+`Naddle-Setup-0.6.0.exe`: setup 29, updater 18 (0.6.0 to a stand-in 0.6.1), overlay 10, recording key 4, panel 6,
+editor, and the Library 10 (`library-test.ps1`): three clips saved with the key, one renamed with F2 and found by
+search, two moved to the trash and from there to the Recycle Bin, and posted clicks on the saved message opened that
+clip, in a new Studio and in one already open. The first VM run found that Studio went blank when the viewer closed
+(after a rename, an arrow key or another pick): the viewer's scroll effect returned `scrollIntoView`'s result, which
+WebView2's Chromium now gives as a promise, and React called it on unmount. Fixed, with a test that returns a promise.
+Tray and window passed 13 on the first build; on the final one it passed 12 of 13 in each of three runs, a different
+"in front" check each time (Windows focus timing on the VM; the code that brings Studio forward did not change). The
+panel needed a fresh VM session for 6 of 6. Not tried with a real game or by the owner yet.
