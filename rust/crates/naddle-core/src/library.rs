@@ -231,16 +231,35 @@ pub fn write_info(clip: &Path, info: &ClipInfo) -> io::Result<()> {
 /// The info of a clip. Missing or unreadable files give nothing, and so do files written by a
 /// version this build does not know. Files from before tracks were kept have only markers.
 pub fn read_info(clip: &Path) -> ClipInfo {
-    let Some(text) = marker_path(clip).and_then(|path| fs::read_to_string(path).ok()) else {
-        return ClipInfo::default();
-    };
-    let Ok(file) = serde_json::from_str::<InfoFile>(&text) else {
-        return ClipInfo::default();
-    };
-    if file.version != MARKER_FILE_VERSION {
-        return ClipInfo::default();
+    parse_info(clip).unwrap_or_default()
+}
+
+/// Records the clip's length in its info file if it is not known yet, keeping the rest. Does
+/// nothing when the file exists but cannot be read, so a half-written or newer file is never
+/// replaced by one holding only the length.
+pub fn remember_length(clip: &Path, length: Duration) {
+    if length.is_zero() {
+        return;
     }
-    ClipInfo {
+    let exists = marker_path(clip).is_some_and(|path| path.exists());
+    let mut info = match parse_info(clip) {
+        Some(info) => info,
+        None if exists => return,
+        None => ClipInfo::default(),
+    };
+    if info.length.is_none() {
+        info.length = Some(length);
+        let _ = write_info(clip, &info);
+    }
+}
+
+fn parse_info(clip: &Path) -> Option<ClipInfo> {
+    let text = marker_path(clip).and_then(|path| fs::read_to_string(path).ok())?;
+    let file = serde_json::from_str::<InfoFile>(&text).ok()?;
+    if file.version != MARKER_FILE_VERSION {
+        return None;
+    }
+    Some(ClipInfo {
         markers: file
             .markers
             .into_iter()
@@ -252,7 +271,7 @@ pub fn read_info(clip: &Path) -> ClipInfo {
             .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
         edited_from: file.edited_from,
         session: file.session,
-    }
+    })
 }
 
 /// A thumbnail older than its clip was made from an earlier file and must be made again.
@@ -287,8 +306,7 @@ pub fn scan(root: &Path, favorites: &Favorites) -> io::Result<Vec<ClipFile>> {
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_millis() as u64);
-        // ponytail: one small file read per clip per listing; keep a cache by modified time if a
-        // large library lists slowly.
+        // One small file read per clip per listing; cache by modified time if that gets slow.
         let info = read_info(&path);
         found.push(ClipFile {
             name: name_of(path.file_stem()),

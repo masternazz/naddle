@@ -3,8 +3,8 @@
 /// BT.709 studio range, matching the GPU path. `bgra` has `stride` bytes per row and holds a
 /// `source` sized picture; the result is `out` sized (even dimensions), each output pixel taking
 /// the source pixel at its centre.
-// ponytail: point sampling aliases fine detail on big reductions; average a block per pixel if
-// the fallback path is ever judged on looks.
+// Point sampling aliases fine detail on big reductions; average a block per pixel if the
+// fallback path is ever judged on looks.
 pub(crate) fn from_bgra(
     bgra: &[u8],
     stride: usize,

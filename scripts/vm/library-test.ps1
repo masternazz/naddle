@@ -6,9 +6,10 @@
 # shot-library-*.png. Never run on a real PC: it presses keys and fills the Recycle Bin.
 #
 # Needs in C:\naddle: naddle-host.exe and naddle-studio.exe (release builds), studio-common.ps1 and this script.
-# Start it like run-test.sh does, in the desktop session:
-#   schtasks /create /f /tn naddle-library /sc once /st 23:59 /it /ru naddle /tr "powershell -NoProfile
-#     -ExecutionPolicy Bypass -File C:\naddle\library-test.ps1"   then   schtasks /run /tn naddle-library
+# Start it like run-test.sh does, in the desktop session, through its voice.exe launcher (a copy of powershell.exe):
+#   copy /y C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe C:\naddle\voice.exe
+#   schtasks /create /f /tn naddle-library /sc once /st 23:59 /it /ru naddle /tr "C:\naddle\voice.exe -NoProfile
+#     -WindowStyle Minimized -ExecutionPolicy Bypass -File C:\naddle\library-test.ps1"   then   schtasks /run /tn naddle-library
 $ErrorActionPreference = 'Continue'
 Start-Transcript C:\naddle\library.log -Force | Out-Null
 . C:\naddle\studio-common.ps1
@@ -60,7 +61,7 @@ try {
   Check 'Studio opens on the Library' ((Names) -contains 'Search clips')
   Shot 'library-open'
 
-  # Rename the newest: F2, a name, Enter.
+  # Rename the first: F2, a name, Enter.
   Press '*Today*' 0
   Tap 0x71
   [Windows.Forms.SendKeys]::SendWait('^aboss fight{ENTER}'); Start-Sleep 2
@@ -100,6 +101,8 @@ try {
   $new = Saved | Where-Object { $before.FullName -notcontains $_.FullName } | Select-Object -First 1
   $tray = [N.L]::FindWindowW('NaddleV3HostWindow', [NullString]::Value)
   # WM_APP + 1 is the tray icon's message; NIN_BALLOONUSERCLICK (0x405) is a click on its balloon.
+  # The host announces a clip only once its thumbnail is written, which can outlast Save-Clip's wait.
+  for ($n = 0; $n -lt 20 -and -not (Test-Path "$($new.DirectoryName)\.thumbs\$($new.Name).2.jpg"); $n++) { Start-Sleep 1 }; Start-Sleep 1
   [N.L]::PostMessageW($tray, 0x8001, [IntPtr]::Zero, [IntPtr]0x405) | Out-Null
   for ($n = 0; $n -lt 30 -and -not (Get-Process naddle-studio -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }); $n++) { Start-Sleep 1 }
   $studio = Get-Process naddle-studio | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
@@ -112,6 +115,8 @@ try {
   $before = Saved
   Save-Clip
   $newer = Saved | Where-Object { $before.FullName -notcontains $_.FullName } | Select-Object -First 1
+  # The host announces a clip only once its thumbnail is written, which can outlast Save-Clip's wait.
+  for ($n = 0; $n -lt 20 -and -not (Test-Path "$($newer.DirectoryName)\.thumbs\$($newer.Name).2.jpg"); $n++) { Start-Sleep 1 }; Start-Sleep 1
   [N.L]::PostMessageW($tray, 0x8001, [IntPtr]::Zero, [IntPtr]0x405) | Out-Null
   Start-Sleep 3
   Check 'an open Studio shows the clip the message announced' ((Names) -contains $newer.BaseName)

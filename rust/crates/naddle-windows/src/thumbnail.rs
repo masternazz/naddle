@@ -3,7 +3,7 @@
 use crate::CapabilityError;
 use crate::capability::frame_size;
 use crate::media_foundation::MediaFoundation;
-use naddle_core::{ClipInfo, read_info, thumbnail_at, thumbnail_path, write_info};
+use naddle_core::{ClipInfo, read_info, remember_length, thumbnail_at, thumbnail_path};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::Win32::Foundation::GENERIC_WRITE;
@@ -27,8 +27,7 @@ pub fn write_thumbnail(clip: &Path) -> Result<PathBuf, CapabilityError> {
     std::fs::create_dir_all(folder).map_err(|error| CapabilityError(error.to_string()))?;
     let temporary = target.with_extension("jpg.partial");
     let _started = MediaFoundation::start()?;
-    let mut info = read_info(clip);
-    let (pixels, width, height, length) = frame_for_thumbnail(clip, &info)?;
+    let (pixels, width, height, length) = frame_for_thumbnail(clip, &read_info(clip))?;
     if let Err(error) = write_jpeg(&pixels, width, height, &temporary) {
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
@@ -41,11 +40,8 @@ pub fn write_thumbnail(clip: &Path) -> Result<PathBuf, CapabilityError> {
     if let Some(name) = clip.file_name() {
         let _ = std::fs::remove_file(folder.join(format!("{}.jpg", name.to_string_lossy())));
     }
-    if info.length.is_none() && !length.is_zero() {
-        info.length = Some(length);
-        // A convenience, like the thumbnail itself.
-        let _ = write_info(clip, &info);
-    }
+    // A convenience, like the thumbnail itself; re-reads the info so nothing written meanwhile is lost.
+    remember_length(clip, length);
     Ok(target)
 }
 

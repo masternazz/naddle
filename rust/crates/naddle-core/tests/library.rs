@@ -1,8 +1,8 @@
 mod common;
 use common::scratch;
 use naddle_core::{
-    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, read_info, rename_clip, restore, scan,
-    trash, unused_path, write_info,
+    ClipInfo, ClipTrack, Favorites, clip_inside, clip_key, read_info, remember_length, rename_clip,
+    restore, scan, trash, unused_path, write_info,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -237,4 +237,34 @@ fn edits_and_the_favorite_follow_a_renamed_original() {
     assert!(!favorites.clips.contains(&clip_key(&clip)));
     // Not a favorite: nothing changes.
     assert!(!favorites.moved(&edit, &root.join("Game").join("other.mp4")));
+}
+
+#[test]
+fn remembering_a_length_keeps_the_markers_and_only_fills_a_gap() {
+    let (_, clip) = library("remember");
+    let info = ClipInfo {
+        markers: vec![Duration::from_secs(5)],
+        ..ClipInfo::default()
+    };
+    write_info(&clip, &info).unwrap();
+    remember_length(&clip, Duration::from_secs(30));
+    let read = read_info(&clip);
+    assert_eq!(read.markers, info.markers);
+    assert_eq!(read.length, Some(Duration::from_secs(30)));
+    remember_length(&clip, Duration::from_secs(99));
+    assert_eq!(read_info(&clip).length, Some(Duration::from_secs(30)));
+}
+
+#[test]
+fn remembering_a_length_writes_a_new_file_but_never_replaces_an_unreadable_one() {
+    let (_, clip) = library("remember2");
+    remember_length(&clip, Duration::from_secs(7));
+    assert_eq!(read_info(&clip).length, Some(Duration::from_secs(7)));
+
+    let (_, other) = library("remember3");
+    let path = naddle_core::marker_path(&other).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "not json {").unwrap();
+    remember_length(&other, Duration::from_secs(7));
+    assert_eq!(fs::read(&path).unwrap(), b"not json {");
 }
