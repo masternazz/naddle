@@ -50,10 +50,12 @@ pub struct PcFacts {
 
 /// Size of a full replay: the video bitrate plus 192 kbit/s for each audio track.
 pub fn estimated_bytes(settings: &RecorderSettings) -> u64 {
-    // Separate audio splits what the PC plays into game and voice chat. Two or more sources also
-    // get a mixed track.
+    // Separate audio splits what the PC plays into game, voice chat and, with a music list,
+    // music. Two or more sources also get a mixed track.
     let (sources, planned) = if settings.channels.is_empty() {
-        let played = u64::from(settings.system_audio) * (1 + u64::from(settings.separate_audio));
+        let programs =
+            u64::from(settings.separate_audio) * (1 + u64::from(settings.has_music_programs()));
+        let played = u64::from(settings.system_audio) * (1 + programs);
         let sources = played + u64::from(settings.microphone);
         (sources, sources)
     } else {
@@ -148,8 +150,13 @@ mod tests {
             system_audio: true,
             ..RecorderSettings::default()
         };
-        // (20 Mbps + mix, game, voice and microphone at 192 kbps) x 120 s / 8
-        assert_eq!(estimated_bytes(&settings), 311_520_000);
+        // (20 Mbps + mix, game, voice, music and microphone at 192 kbps) x 120 s / 8
+        assert_eq!(estimated_bytes(&settings), 314_400_000);
+        let no_music = RecorderSettings {
+            music_programs: Vec::new(),
+            ..settings.clone()
+        };
+        assert_eq!(estimated_bytes(&no_music), 311_520_000);
         let silent = RecorderSettings {
             microphone: false,
             system_audio: false,

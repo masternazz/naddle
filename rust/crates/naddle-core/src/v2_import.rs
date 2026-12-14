@@ -135,11 +135,6 @@ pub fn import_v2(text: &str, default_clip_root: PathBuf) -> Result<V2Import, Str
     if fields.get("settings.capture_mode") != Some(&"automatic_game") {
         notes.push("V2 recorded a chosen screen or window. V3 will use Auto Game.".into());
     }
-    if fields.get("settings.audio.voice_chat_track") == Some(&"true")
-        || fields.get("settings.audio.music_track") == Some(&"true")
-    {
-        notes.push("Separate voice chat and music tracks are not in V3 yet.".into());
-    }
     notes.push("Hotkeys stay Ctrl+Shift+F8, F9 and F10.".into());
 
     let count = fields

@@ -44,12 +44,15 @@ describe("suggested channels", () => {
     expect(channels.map((c) => c.name)).toEqual(["Voicemeeter", "Voicemeeter Aux", "Voicemeeter VAIO3", "Wave Link Music"]);
   });
 
-  it("starts from game, voice chat and microphone otherwise", () => {
-    const { found, channels } = suggestChannels(ordinary, ["Discord.exe"]);
+  it("starts from game, voice chat, music and microphone otherwise", () => {
+    const { found, channels } = suggestChannels(ordinary, ["Discord.exe"], ["Spotify.exe"]);
     expect(found).toEqual([]);
     expect(channels.map((c) => [c.name, c.source, c.voice])).toEqual([
-      ["Game", "Game", false], ["Voice chat", { Programs: ["Discord.exe"] }, false], ["Microphone", { Input: null }, true],
+      ["Game", "Game", false], ["Voice chat", { Programs: ["Discord.exe"] }, false],
+      ["Music", { Programs: ["Spotify.exe"] }, false], ["Microphone", { Input: null }, true],
     ]);
+    // No music programs, no Music channel.
+    expect(suggestChannels(ordinary, ["Discord.exe"]).channels.map((c) => c.name)).toEqual(["Game", "Voice chat", "Microphone"]);
   });
 });
 
@@ -107,5 +110,12 @@ describe("size estimate", () => {
     // 100 s at (8 Mbps + tracks * 192 kbps)
     expect(await mb([a, b, c])).toBe(Math.round(((8_000_000 + 4 * 192_000) * 100) / 8 / 1e6));
     expect(await mb([a, { ...b, record: false }])).toBe(Math.round(((8_000_000 + 192_000) * 100) / 8 / 1e6));
+  });
+
+  it("counts the Music track of Automatic, like naddle-core", async () => {
+    const automatic = await base([]);
+    // 100 s at (8 Mbps + mix, game, voice chat, music and microphone at 192 kbps)
+    expect(estimateMb(automatic)).toBe(Math.round(((8_000_000 + 5 * 192_000) * 100) / 8 / 1e6));
+    expect(estimateMb({ ...automatic, music_programs: [] })).toBe(Math.round(((8_000_000 + 4 * 192_000) * 100) / 8 / 1e6));
   });
 });

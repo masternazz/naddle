@@ -98,6 +98,8 @@ export interface Settings {
   output_device: string | null;
   separate_audio: boolean;
   voice_programs: string[];
+  /** The first running one is the Music track of Automatic with separate tracks. None named: no Music track. */
+  music_programs: string[];
   buffer: "Auto" | "Memory" | "Disk";
   /** Empty is Automatic. */
   channels: AudioChannel[];

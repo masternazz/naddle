@@ -70,7 +70,7 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
   const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...settings, ...edit } });
   const own = settings.channels.length > 0;
   // What the owner's mixer program offers, or a plain start.
-  const suggestion = suggestChannels(devices ?? [], settings.voice_programs.filter(Boolean));
+  const suggestion = suggestChannels(devices ?? [], settings.voice_programs.filter(Boolean), settings.music_programs.filter(Boolean));
   const setChannels = (channels: AudioChannel[]) => {
     if (!own) switches.current = { microphone: settings.microphone, system_audio: settings.system_audio };
     set(withChannels(settings, channels, switches.current));
