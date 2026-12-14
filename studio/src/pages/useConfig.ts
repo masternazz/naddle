@@ -31,7 +31,9 @@ export function useConfig(run: Run) {
       if (!draft) return;
       let next = draft;
       const done = await run(async () => {
-        next = withSavedVolumes(draft, await api.settings());
+        const fresh = await api.settings();
+        // Settings never edits the editor's Save as, so the draft's copy may be stale.
+        next = { ...withSavedVolumes(draft, fresh), edit_choices: fresh.edit_choices };
         await api.saveSettings(next);
       }, "Settings saved.");
       if (!done) return;
