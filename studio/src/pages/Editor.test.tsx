@@ -107,6 +107,37 @@ describe("editor", () => {
     await waitFor(() => expect(onShow).toHaveBeenCalledWith("C:\\v\\clip-0 edited.mp4"));
     expect(trash).toHaveBeenCalledWith(clip.path);
   });
+
+  it("disables Move the original to trash while there are unsaved edits", async () => {
+    vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edited.mp4");
+    await open();
+    save();
+    const button = await screen.findByRole("button", { name: "Move the original to trash" });
+    expect(button).toHaveProperty("disabled", false);
+    fireEvent.click(screen.getByRole("button", { name: "Marker at 0:47" }));
+    fireEvent.keyDown(document.body, { key: "s" });
+    expect(screen.getByRole("button", { name: "Move the original to trash" })).toHaveProperty("disabled", true);
+  });
+
+  it("shows the failure and stays put when moving the original to the trash fails", async () => {
+    vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edited.mp4");
+    vi.spyOn(api, "trash").mockRejectedValue(new Error("no"));
+    const failing = vi.fn(async (action: () => Promise<unknown>) => {
+      try {
+        await action();
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const onShow = vi.fn();
+    render(<Editor clip={clip} run={failing} onBack={() => undefined} onDirty={() => undefined} onShow={onShow} />);
+    await screen.findByRole("group", { name: "Game" });
+    save();
+    fireEvent.click(await screen.findByRole("button", { name: "Move the original to trash" }));
+    await waitFor(() => expect(failing).toHaveBeenCalled());
+    expect(onShow).not.toHaveBeenCalled();
+  });
   it("starts from the clip's own settings and sends mute, mix and volume in the export request", async () => {
     const send = vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edit.mp4");
     await open();

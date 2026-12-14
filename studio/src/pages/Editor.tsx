@@ -472,7 +472,7 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
           <p className="note">The original is never changed.</p>
           {saveError && <p className="taken" role="alert">{saveError}</p>}
           {saved && (
-            <AfterSave original={clip.path} saved={saved} run={run} onShow={onShow}>
+            <AfterSave original={clip.path} saved={saved} run={run} onShow={onShow} unsaved={dirty}>
               <button onClick={() => run(() => api.copy(saved), "Copied. Paste it in Discord or Explorer.")}>Copy</button>
               <button onClick={() => setSaved(null)}>Keep editing</button>
             </AfterSave>
