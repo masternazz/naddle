@@ -37,6 +37,7 @@ without `panel_hotkey` there is no panel. `"hide_overlay": true` in the `overrid
 ```powershell
 cargo run -p naddle-doctor -- capture --probe-first-display
 cargo run -p naddle-doctor -- audio --list
+cargo run -p naddle-doctor -- audio --playing
 cargo run -p naddle-doctor -- encoder
 cargo run -p naddle-doctor -- overlay <new file.png>
 cargo run -p naddle-doctor -- save-sound <new file.wav>
@@ -45,6 +46,8 @@ cargo run -p naddle-doctor -- voice
 
 They report metadata only. The frame probe drops its one frame unread and no audio stream is
 opened. A listed encoder has not been test-encoded.
+
+`audio --playing` lists the programs Windows has sound open for (the list Studio's Sound page offers), by file name.
 
 `voice` lists the installed Windows speech recognizers (SAPI 5) for voice clipping. It does not open the microphone.
 

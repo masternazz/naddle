@@ -319,6 +319,12 @@ pub fn list_audio_devices() -> Outcome<Vec<AudioDevice>> {
         .collect())
 }
 
+/// The programs Windows lists with sound open now, as its volume mixer does, by file name.
+#[tauri::command]
+pub fn playing_programs() -> Vec<String> {
+    naddle_windows::playing_programs()
+}
+
 #[tauri::command]
 pub fn recommended_quality() -> Outcome<QualityPreset> {
     let facts = naddle_windows::system_facts::read().map_err(text)?;

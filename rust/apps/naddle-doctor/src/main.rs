@@ -15,6 +15,7 @@ use std::time::Duration;
 const USAGE: &str = "usage: naddle-doctor capture [--probe-first-display]
        naddle-doctor audio --list
        naddle-doctor audio --process <program.exe>
+       naddle-doctor audio --playing
        naddle-doctor encoder
        naddle-doctor overlay <new file.png>
        naddle-doctor save-sound <new file.wav> [volume 0-100]
@@ -82,6 +83,19 @@ fn audio_report() -> Result<(), CapabilityError> {
         );
     }
     println!("no audio stream was opened");
+    Ok(())
+}
+
+/// The programs Windows lists with sound open, as Studio offers them. No stream is opened.
+fn playing_report() -> Result<(), CapabilityError> {
+    let programs = naddle_windows::playing_programs();
+    for program in &programs {
+        println!("playing: {program}");
+    }
+    println!(
+        "{} programs with sound open; no audio stream was opened",
+        programs.len()
+    );
     Ok(())
 }
 
@@ -410,6 +424,7 @@ fn main() -> ExitCode {
         ["capture"] => capture_report(false),
         ["capture", "--probe-first-display"] => capture_report(true),
         ["audio", "--list"] => audio_report(),
+        ["audio", "--playing"] => playing_report(),
         ["audio", "--process", executable] => process_audio_report(executable),
         ["encoder"] => encoder_report(),
         ["overlay", path] => naddle_windows::write_overlay_sheet(path.as_ref()),

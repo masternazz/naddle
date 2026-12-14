@@ -163,6 +163,7 @@ export function demoApi(): Api {
       { id: "focusrite-in", name: "Analogue 1 + 2 (Focusrite USB Audio)", input: true, default: true },
       { id: "cable", name: "CABLE Input (VB-Audio Virtual Cable)", input: false, default: false },
     ],
+    playingPrograms: async () => ["chrome.exe", "Discord.exe", "Spotify.exe", "vlc.exe"],
     clipMarkers: async (path) => (path.endsWith("clip-0.mp4") ? [12, 47] : []),
     recommendedQuality: async () => "High",
     clips: async () => clips,
