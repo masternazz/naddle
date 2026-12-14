@@ -44,6 +44,6 @@ Programs are named by typing their file names ("Discord.exe"), one per line. Peo
 ## Done
 
 All automated checks pass. The VM check plays a tone from a stand-in music program while a game window and a stand-in
-voice program play their own tones, saves a clip and finds the music tone on track 3 only (the one-device stems test
+voice program play their own tones, saves a clip and finds the music tone on the Music track and in the mix only (the one-device stems test
 is the model). `VALIDATION.md` records what the VM showed; nothing is claimed for a real game until the owner has
 tried it.
