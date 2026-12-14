@@ -180,3 +180,25 @@ WebView2's Chromium now gives as a promise, and React called it on unmount. Fixe
 Tray and window passed 13 on the first build; on the final one it passed 12 of 13 in each of three runs, a different
 "in front" check each time (Windows focus timing on the VM; the code that brings Studio forward did not change). The
 panel needed a fresh VM session for 6 of 6. Not tried with a real game or by the owner yet.
+
+## 0.7.0, 2026-12-14
+
+Sound: a Music track in Automatic with separate tracks (`music_programs`, `Spotify.exe` to start), the programs
+playing sound now offered wherever programs are listed, and the note on what separate tracks leave out. All automated
+checks pass (Rust 328, Studio 132). On VM 159 with `Naddle-Setup-0.7.0.exe`: setup 29, updater 18 (0.7.0 to a
+stand-in 0.7.1), overlay 10, recording key 4, panel 6, editor, the Library 10, and one output device
+(`stems-test.ps1`, default sound settings, 8 of 8): a game with a profile (440 Hz), `Discord.exe` (1000 Hz) and
+`Spotify.exe` (2500 Hz) playing at once. In the saved 30 s clip, measured per track with a narrow band-pass:
+
+| Track | 440 Hz | 1000 Hz | 2500 Hz |
+|---|---|---|---|
+| Mix | -15.3 dB | -15.4 dB | -15.4 dB |
+| Game | -15.3 dB | -48.5 dB | -66.1 dB |
+| Voice chat | -41.5 dB | -15.4 dB | -57.9 dB |
+| Music | -51.1 dB | -49.9 dB | -15.4 dB |
+| Microphone | silent (no microphone) | | |
+
+`naddle-doctor audio --playing` and Studio's Sound page listed `game.exe`, `Discord.exe` and `Spotify.exe`, and not
+Naddle. Tray and window passed 12 of 13, failing "again, behind another window: in front", the same Windows focus
+timing on the VM as in 0.6.0 (the code that brings Studio forward did not change). Not tried with a real game, a real
+music player or by the owner yet.

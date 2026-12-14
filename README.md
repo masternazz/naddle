@@ -92,8 +92,8 @@ chat.
 
 ## Everyone gets their own track
 
-The game, your voice chat and your microphone are recorded apart, next to a normal mix. So you can turn down the loud
-friend later and keep the game as it was.
+The game, your voice chat, your music and your microphone are recorded apart, next to a normal mix. So you can turn
+down the loud friend later and keep the game as it was.
 
 ![The mixer with game, voice chat, music and microphone](docs/images/mixer.png)
 
@@ -108,7 +108,8 @@ extra volume, all off until you turn them on.
 ![Sound channel settings with the list of tracks in the clip](docs/images/channels.png)
 
 - Track 1 is always the mix. Your channels follow in the order you set.
-- Programs you did not choose, such as a music player, are left out.
+- Programs on neither the voice chat list nor the music list are left out. Settings, Sound shows the programs playing
+  sound now; click one to add it to a list.
 - Clips are ordinary MP4 files. Players and editors show the tracks by number, because MP4 tracks have no names here.
 - Sound from single programs needs Windows 11, or Windows 10 build 20348 or newer.
 
