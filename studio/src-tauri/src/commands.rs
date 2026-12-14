@@ -321,8 +321,11 @@ pub fn list_audio_devices() -> Outcome<Vec<AudioDevice>> {
 
 /// The programs Windows lists with sound open now, as its volume mixer does, by file name.
 #[tauri::command]
-pub fn playing_programs() -> Vec<String> {
-    naddle_windows::playing_programs()
+pub async fn playing_programs() -> Vec<String> {
+    // Asking Windows can be slow, so it stays off the main thread.
+    tauri::async_runtime::spawn_blocking(naddle_windows::playing_programs)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]

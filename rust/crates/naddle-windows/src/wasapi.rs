@@ -4,6 +4,7 @@
 use crate::CapabilityError;
 use std::path::PathBuf;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::S_OK;
 use windows::Win32::Media::Audio::{
     AudioSessionStateExpired, DEVICE_STATE_ACTIVE, IAudioClient, IAudioSessionControl2,
     IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eConsole,
@@ -141,7 +142,11 @@ fn session_programs() -> Result<Vec<PathBuf>, CapabilityError> {
                 if matches!(session.GetState(), Ok(state) if state == AudioSessionStateExpired) {
                     continue;
                 }
-                // Process 0 is the system sounds.
+                // The system sounds: S_OK means it is, and some builds give it a real process id.
+                if session.IsSystemSoundsSession() == S_OK {
+                    continue;
+                }
+                // Process 0 is the system sounds too.
                 match session.GetProcessId() {
                     Ok(process) if process != 0 => {
                         found.extend(crate::foreground::executable(process));
