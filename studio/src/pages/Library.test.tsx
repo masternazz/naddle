@@ -59,7 +59,7 @@ describe("sessions", () => {
 
 const run: Run = async (action) => (await action(), true);
 async function page(props: Partial<Parameters<typeof Library>[0]> = {}) {
-  render(<Library clips={await api.clips()} run={run} onEdit={() => undefined} want={null} onWanted={() => undefined} saveKey="Ctrl+Shift+F8" {...props} />);
+  render(<Library clips={await api.clips()} run={run} onEdit={() => undefined} want={null} onWanted={() => undefined} saveKey="Ctrl+Shift+F8" onShow={() => undefined} {...props} />);
 }
 
 describe("moving around", () => {
@@ -202,5 +202,41 @@ describe("empty", () => {
     cleanup();
     await page({ clips: [], saveKey: null });
     expect(screen.getByText("No clips here yet. Set a save key in Settings.")).toBeTruthy();
+  });
+});
+
+describe("quick trim", () => {
+  it("cuts the end with the keyboard and saves a full quality copy with every track as it is", async () => {
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", { configurable: true, get: () => 0, set: () => undefined });
+    const original = (await api.clips())[0].path;
+    const send = vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edited.mp4");
+    const trash = vi.spyOn(api, "trash").mockResolvedValue();
+    const onShow = vi.fn();
+    await page({ onShow });
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
+    expect(screen.queryByRole("region", { name: "Quick trim" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Quick trim" }));
+    const trim = within(await screen.findByRole("region", { name: "Quick trim" }));
+    const end = await trim.findByRole("slider", { name: "End of part 1" });
+    expect(trim.getByRole("button", { name: "Save trimmed" })).toHaveProperty("disabled", true);
+    fireEvent.keyDown(end, { key: "ArrowLeft", shiftKey: true });
+    // The handle keeps the arrow keys: the Library does not move to the next clip.
+    expect(screen.getByRole("region", { name: "Deadlock clip 1" })).toBeTruthy();
+    expect(trim.getByText(/Keeping 1:33 of 1:34\. The picture is not re-encoded\. It starts right at your cut\./)).toBeTruthy();
+    fireEvent.click(trim.getByRole("button", { name: "Save trimmed" }));
+    await trim.findByRole("button", { name: "Show clip" });
+    expect(send.mock.calls[0][0]).toBe(original);
+    expect(send.mock.calls[0][1]).toEqual({
+      keep: [{ start: 0, end: 93.3 }],
+      tracks: [
+        { volume_percent: 100, in_mix: true, muted: false, clean_voice: false, mono: false, balance: 0 },
+        { volume_percent: 120, in_mix: true, muted: false, clean_voice: false, mono: false, balance: 0 },
+        { volume_percent: 100, in_mix: false, muted: false, clean_voice: false, mono: false, balance: 0 },
+      ],
+      output: "Copy",
+    });
+    fireEvent.click(trim.getByRole("button", { name: "Move the original to trash" }));
+    await vi.waitFor(() => expect(onShow).toHaveBeenCalledWith("C:\\v\\clip-0 edited.mp4"));
+    expect(trash).toHaveBeenCalledWith(original);
   });
 });
