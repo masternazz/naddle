@@ -1,4 +1,4 @@
-# Library, trim editor, settings and add-ons (0.6 to 0.8)
+# Library, trim editor, settings and add-ons (0.6, 0.8 and 0.9)
 
 Status: approved design, 2026-12-08. Evidence and file references: `2026-12-08-ux-feature-audit.md` in this folder.
 
@@ -62,7 +62,7 @@ name clash), the thumbnail position, trash and empty trash. Studio tests for sel
 New VM check `library-test.ps1`: save three clips, rename one and find it by search, select two and move them to the
 trash, empty the trash and find them in the Recycle Bin, open a clip from the balloon. Then the full VM run.
 
-## 0.7: Trim editor
+## 0.8: Trim editor
 
 The editor opens for the common case: cut the start and end, maybe turn a track down.
 
@@ -80,7 +80,7 @@ The editor opens for the common case: cut the start and end, maybe turn a track 
 `trim-test.ps1`: trim a clip with the keys, check the new file's length, move the original to trash, quick trim from
 the Library.
 
-## 0.8: Settings and add-ons
+## 0.9: Settings and add-ons
 
 **Settings in five tabs**
 
@@ -125,6 +125,6 @@ Measure each add-on's memory and CPU on the VM for its card.
 
 ## Order and done
 
-0.6, 0.7, 0.8, each its own branch, pull request and pre-release. A release is done when all automated checks pass,
+0.6, then 0.7 (sound: the music track, `2026-12-14-sound-music-track.md`), 0.8 and 0.9, each its own branch, pull request and pre-release. A release is done when all automated checks pass,
 its new VM check and the full VM run pass, `VALIDATION.md`, `HANDOFF.md` and the release notes say what was tested, and
 the owner has tried it.
