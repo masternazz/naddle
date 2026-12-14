@@ -53,6 +53,8 @@ describe("suggested channels", () => {
     ]);
     // No music programs, no Music channel.
     expect(suggestChannels(ordinary, ["Discord.exe"]).channels.map((c) => c.name)).toEqual(["Game", "Voice chat", "Microphone"]);
+    // A list of only blanks is no list.
+    expect(suggestChannels(ordinary, ["Discord.exe"], ["  ", ""]).channels.map((c) => c.name)).toEqual(["Game", "Voice chat", "Microphone"]);
   });
 });
 

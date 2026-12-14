@@ -96,3 +96,13 @@ it("offers what is playing for a program channel of your own", async () => {
   fireEvent.click(offers[1]);
   expect(lists[1].value).toBe("Spotify.exe\nTIDAL.exe");
 });
+
+it("shows no list, only Look again, when Windows does not answer", async () => {
+  const look = vi.spyOn(api, "playingPrograms").mockRejectedValue(new Error("no answer"));
+  render(<SoundPage start={await api.settings()} />);
+  await vi.waitFor(() => expect(look).toHaveBeenCalledTimes(1));
+  await Promise.resolve();
+  expect(screen.queryByText("Nothing else is playing sound.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "game.exe" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Look again" }).length).toBe(2);
+});

@@ -79,8 +79,19 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
 
   // The programs Windows lists as playing sound: asked when this page opens, and by Look again.
   const [playing, setPlaying] = useState<string[] | null>(null);
-  const look = () => void api.playingPrograms().then(setPlaying, () => setPlaying([]));
-  useEffect(look, []);
+  // Only the newest answer counts, and none after the page is gone. When Windows does not answer, no list is shown.
+  const latest = useRef(0);
+  const look = () => {
+    const mine = ++latest.current;
+    void api.playingPrograms().then(
+      (names) => { if (mine === latest.current) setPlaying(names); },
+      () => { if (mine === latest.current) setPlaying(null); },
+    );
+  };
+  useEffect(() => {
+    look();
+    return () => { latest.current++; };
+  }, []);
 
   return (
     <>
