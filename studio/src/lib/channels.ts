@@ -45,7 +45,7 @@ export function suggestChannels(devices: AudioDevice[], voicePrograms: string[] 
   }
 
   if (found.length === 0) {
-    const music = musicPrograms.length > 0 ? [channel("Music", { Programs: musicPrograms })] : [];
+    const music = musicPrograms.some((p) => p.trim()) ? [channel("Music", { Programs: musicPrograms })] : [];
     return { found, channels: [channel("Game", "Game"), channel("Voice chat", { Programs: voicePrograms }), ...music, channel("Microphone", { Input: null }, true)] };
   }
   return { found, channels: channels.slice(0, MAX_CHANNELS) };
