@@ -30,17 +30,17 @@ try {
   Find 'Split*' | Out-Null
   Start-Sleep 6
   Shot 'editor'
-  Press 'Play'; $played = $clock.Elapsed.TotalSeconds; Start-Sleep 5
+  Press 'Play*'; $played = $clock.Elapsed.TotalSeconds; Start-Sleep 5
   Press 'Mute' 1; Start-Sleep 4
-  Press 'In mix' 2; Start-Sleep 3
-  Press 'Pause'
+  Press 'More' 2; Press 'In mix'; Start-Sleep 3
+  Press 'Pause*'
   Shot 'played'
   Write-Host 'names while muted:'; (Names | Select-Object -Unique | Where-Object { $_ -match 'mix|Left out|preview|/ ' }) -join ' | '
   Key 0x11 $false; Key 0x10 $false; Tap 0x78; Key 0x10 $true; Key 0x11 $true
   Start-Sleep 5
   # Back to all channels in, with the voice chat muted and the microphone out of the mix kept as edits.
-  Press 'Split'
-  Press 'Remove part'
+  Press 'Split*'
+  Press 'Remove part*'
   Shot 'cut'
   Press 'Save as a new clip'
   Find 'Show clip' | Out-Null

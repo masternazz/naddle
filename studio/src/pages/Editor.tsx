@@ -5,9 +5,10 @@ import type { Clip, ClipDetails, EditOutput, Shape, TrackEdit } from "../lib/con
 import { clock } from "../lib/format";
 import { Preview } from "../lib/preview";
 import {
-  MIN_PART, ZOOMS, buildRequest, commit, cropBox, earlyStarts, keptSeconds, parseMegabytes, partIndexAt, preciseClock, redo,
-  removePart, replace, setEdge, settle, split, startHistory, undo, type History, type Part,
+  ZOOMS, buildRequest, commit, copyNote, cropBox, earlyStarts, endAt, keptSeconds, parseMegabytes, partIndexAt, preciseClock,
+  redo, removePart, replace, setEdge, settle, split, startAt, startHistory, undo, unchangedTracks, type History, type Part,
 } from "../lib/timeline";
+import { AfterSave } from "./editor/AfterSave";
 import { Timeline, type Row } from "./editor/Timeline";
 
 type Made = { url: string; peaks: Uint8Array } | { failed: string };
@@ -36,6 +37,8 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
   const [zoom, setZoom] = useState(0);
   const [aspect, setAspect] = useState(16 / 9);
   const [made, setMade] = useState<Record<string, Made>>({});
+  /** Tracks whose More is open. */
+  const [more, setMore] = useState<ReadonlySet<number>>(new Set());
 
   const [kind, setKind] = useState<"copy" | "share">("copy");
   const [shapeKind, setShapeKind] = useState<Kind>("Original");
@@ -65,7 +68,7 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
     api.clipDetails(clip.path).then(
       (d) => {
         if (gone.current) return;
-        const initial = d.tracks.map((x) => ({ volume_percent: x.volume_percent, in_mix: x.in_mix, muted: false, clean_voice: false, mono: false, balance: 0 }));
+        const initial = unchangedTracks(d);
         const whole = [{ start: 0, end: d.seconds }];
         setDetails(d);
         setHistory(startHistory({ parts: whole, tracks: initial }));
@@ -183,8 +186,13 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
   const here = partIndexAt(parts, t);
   const canSplit = split(parts, t) !== parts;
   const canRemove = parts.length > 1 && here >= 0;
+  const canStart = startAt(parts, t) !== parts;
+  const canEnd = endAt(parts, t) !== parts;
   const doSplit = () => edit(split(docRef.current.parts, t));
   const doRemove = () => canRemove && edit(removePart(docRef.current.parts, here));
+  // Start here and End here: everything before or after the playhead goes.
+  const doStart = () => edit(startAt(docRef.current.parts, t));
+  const doEnd = () => edit(endAt(docRef.current.parts, t));
   const doUndo = () => setHistory(undo);
   const doRedo = () => setHistory(redo);
   const onEdgeKey = (i: number, edge: "start" | "end", to: number) => {
@@ -215,6 +223,8 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
     if (e.key === " ") (e.preventDefault(), toggle());
     else if (e.key === "s" || e.key === "S") doSplit();
     else if (e.key === "Delete") doRemove();
+    else if (e.key === "i" || e.key === "I" || e.key === "[") doStart();
+    else if (e.key === "o" || e.key === "O" || e.key === "]") doEnd();
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
       seek(t + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1));
@@ -239,6 +249,12 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
     sliderBase.current = null;
     if (base) setHistory((h) => settle(h, base));
   };
+  const toggleMore = (i: number) =>
+    setMore((now) => {
+      const next = new Set(now);
+      if (!next.delete(i)) next.add(i);
+      return next;
+    });
 
   // --- Saving ---
   const shape: Shape = shapeKind === "Original" ? "Original" : shapeKind === "Vertical" ? { Vertical: { center_percent: center } } : { Square: { center_percent: center } };
@@ -307,26 +323,31 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
                       onPointerUp={endSlide} onKeyUp={endSlide} onBlur={endSlide} />
                     <span>{edit.volume_percent}%</span>
                   </label>
-                  {details.has_mix && (
-                    <button aria-pressed={edit.in_mix} onClick={() => setTrack(i, { in_mix: !edit.in_mix })}>In mix</button>
-                  )}
                   <button aria-pressed={edit.muted} onClick={() => setTrack(i, { muted: !edit.muted })}>Mute</button>
-                  <button aria-pressed={edit.clean_voice} onClick={() => setTrack(i, { clean_voice: !edit.clean_voice })}>
-                    Clean up voice
-                  </button>
-                  <select aria-label={`${track.name} stereo or mono`} value={edit.mono ? "mono" : "stereo"}
-                    onChange={(e) => setTrack(i, { mono: e.target.value === "mono" })}>
-                    <option value="stereo">Stereo</option>
-                    <option value="mono">Mono: both ears</option>
-                  </select>
-                  <label className="rvol">
-                    Balance
-                    <input type="range" min={-100} max={100} step={5} value={edit.balance}
-                      onChange={(e) => slide(i, { balance: Number(e.target.value) })}
-                      onDoubleClick={() => setTrack(i, { balance: 0 })}
-                      onPointerUp={endSlide} onKeyUp={endSlide} onBlur={endSlide} />
-                    <span>{balanceText(edit.balance)}</span>
-                  </label>
+                  <button aria-expanded={more.has(i)} onClick={() => toggleMore(i)}>More</button>
+                  {more.has(i) && (
+                    <>
+                      {details.has_mix && (
+                        <button aria-pressed={edit.in_mix} onClick={() => setTrack(i, { in_mix: !edit.in_mix })}>In mix</button>
+                      )}
+                      <button aria-pressed={edit.clean_voice} onClick={() => setTrack(i, { clean_voice: !edit.clean_voice })}>
+                        Clean up voice
+                      </button>
+                      <select aria-label={`${track.name} stereo or mono`} value={edit.mono ? "mono" : "stereo"}
+                        onChange={(e) => setTrack(i, { mono: e.target.value === "mono" })}>
+                        <option value="stereo">Stereo</option>
+                        <option value="mono">Mono: both ears</option>
+                      </select>
+                      <label className="rvol">
+                        Balance
+                        <input type="range" min={-100} max={100} step={5} value={edit.balance}
+                          onChange={(e) => slide(i, { balance: Number(e.target.value) })}
+                          onDoubleClick={() => setTrack(i, { balance: 0 })}
+                          onPointerUp={endSlide} onKeyUp={endSlide} onBlur={endSlide} />
+                        <span>{balanceText(edit.balance)}</span>
+                      </label>
+                    </>
+                  )}
                   {edit.muted && <span className="note">Left out of the new clip.</span>}
                   {!edit.muted && details.has_mix && !edit.in_mix && <span className="note">Kept as its own track, not in the mix.</span>}
                   {!details.has_mix && details.tracks.length === 1 && (
@@ -338,7 +359,7 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
           })
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [details, tracks, made],
+    [details, tracks, made, more],
   );
 
   if (problem) {
@@ -352,7 +373,6 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
   if (!details) return <section className="editor"><p className="note" role="status">Opening {clip.name}…</p></section>;
 
   const saving = progress !== null;
-  const early = lines?.length ?? 0;
   return (
     <section className="editor" aria-label={`Edit ${clip.name}`}>
       <header className="ed-head">
@@ -379,22 +399,22 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
             )}
           </div>
           <div className="playbar">
-            <button onClick={toggle}>{playing ? "Pause" : "Play"}</button>
+            <button onClick={toggle}>{playing ? "Pause (Space)" : "Play (Space)"}</button>
             <span className="clock">{preciseClock(t)} / {preciseClock(duration)}</span>
           </div>
         </div>
         <div className="toolbar" role="toolbar" aria-label="Cutting">
-          <button onClick={doSplit} disabled={!canSplit}>Split</button>
-          <button onClick={doRemove} disabled={!canRemove}>Remove part</button>
-          <button onClick={doUndo} disabled={history.past.length === 0}>Undo</button>
-          <button onClick={doRedo} disabled={history.future.length === 0}>Redo</button>
+          <button onClick={doStart} disabled={!canStart}>Start here (I)</button>
+          <button onClick={doEnd} disabled={!canEnd}>End here (O)</button>
+          <button onClick={doSplit} disabled={!canSplit}>Split (S)</button>
+          <button onClick={doRemove} disabled={!canRemove}>Remove part (Delete)</button>
+          <button onClick={doUndo} disabled={history.past.length === 0}>Undo (Ctrl+Z)</button>
+          <button onClick={doRedo} disabled={history.future.length === 0}>Redo (Ctrl+Y)</button>
           <span className="spacer" />
           <button onClick={() => setZoom((z) => Math.max(0, z - 1))} disabled={zoom === 0}>Zoom out</button>
           <button onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))} disabled={zoom === ZOOMS.length - 1}>Zoom in</button>
           <button onClick={() => setZoom(0)} disabled={zoom === 0}>Fit</button>
         </div>
-        <p className="note ed-hint">Space plays, S splits, Delete removes the part under the playhead, Ctrl+Z undoes. Drag the ends of a part, or focus one and use the arrow keys (Shift for 1 s). A part is at least {MIN_PART} s.</p>
-  
         </div>
 
         <fieldset className="saveas">
@@ -403,10 +423,7 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
             <input type="radio" name="kind" checked={kind === "copy"} onChange={() => setKind("copy")} />
             Full quality copy
           </label>
-          <p className="note">
-            The picture is not re-encoded.
-            {early > 0 ? ` The thin lines show where each part really starts, up to one keyframe early.` : " Each part starts at the keyframe before your cut."}
-          </p>
+          <p className="note">{copyNote(parts, details.keyframes)}</p>
           <label className="check">
             <input type="radio" name="kind" checked={kind === "share"} onChange={() => setKind("share")} />
             Smaller file for sharing
@@ -455,14 +472,10 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
           <p className="note">The original is never changed.</p>
           {saveError && <p className="taken" role="alert">{saveError}</p>}
           {saved && (
-            <div className="done" role="status">
-              <p>Saved a new clip. Your original is untouched.</p>
-              <div className="actions">
-                <button onClick={() => onShow(saved)}>Show clip</button>
-                <button onClick={() => run(() => api.copy(saved), "Copied. Paste it in Discord or Explorer.")}>Copy</button>
-                <button onClick={() => setSaved(null)}>Keep editing</button>
-              </div>
-            </div>
+            <AfterSave original={clip.path} saved={saved} run={run} onShow={onShow}>
+              <button onClick={() => run(() => api.copy(saved), "Copied. Paste it in Discord or Explorer.")}>Copy</button>
+              <button onClick={() => setSaved(null)}>Keep editing</button>
+            </AfterSave>
           )}
         </fieldset>
       </div>

@@ -218,9 +218,9 @@ dd { text-align: right; }
 .part { position: absolute; top: 6px; bottom: 6px; background: color-mix(in srgb, var(--ready) 28%, var(--surface-1)); border: 1px solid var(--ready); border-radius: 4px; }
 .part.current { background: color-mix(in srgb, var(--ready) 45%, var(--surface-1)); }
 .early { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--hold); pointer-events: none; }
-.handle { position: absolute; top: 0; bottom: 0; width: 18px; cursor: ew-resize; touch-action: none; display: grid; place-items: center; }
-.handle::after { content: ""; width: 4px; height: 24px; border-radius: 2px; background: var(--text); }
-.handle.end { transform: translateX(-100%); }
+.handle { position: absolute; top: 0; bottom: 0; width: 44px; cursor: ew-resize; touch-action: none; display: grid; place-items: center start; }
+.handle::after { content: ""; width: 6px; height: 32px; border-radius: 3px; background: var(--text); }
+.handle.end { transform: translateX(-100%); place-items: center end; }
 .handle:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .trow { border-bottom: 1px solid var(--line); }
 .trow:last-of-type { border-bottom: 0; }
@@ -240,7 +240,6 @@ dd { text-align: right; }
   .stage { order: 1; }
   .saveas { order: 2; }
   .toolbar { order: 3; }
-  .ed-hint { order: 4; }
 }
 
 /* A newer version, under Settings, Updates. */
