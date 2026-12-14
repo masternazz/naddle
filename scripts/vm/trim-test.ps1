@@ -23,10 +23,26 @@ function Seconds($file) {
 }
 # Shift held for each press: the editor's arrow keys and a handle's step a second with it.
 function Shifted($code, $times) { for ($i = 0; $i -lt $times; $i++) { Key 0x10 $false; Tap $code; Key 0x10 $true } }
-# The page gets the keyboard once one of its elements has the focus.
-function Focus-On($like, $type) {
-  $e = $script:win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object {
+Add-Type -Name W -Namespace N -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.UIntPtr e);
+'@
+function Element($like, $type) {
+  $script:win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object {
     $_.Current.Name -like $like -and $_.Current.ControlType.ProgrammaticName -match $type } | Select-Object -First 1
+}
+# A UI Automation focus does not give the page the keyboard, a click does. So first a click on the "Keeping" line,
+# which does nothing, then the focus on the element.
+function Focus-On($like, $type) {
+  $text = Element 'Keeping*' 'Text'
+  if ($text) {
+    $r = $text.Current.BoundingRectangle
+    [N.W]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null
+    Start-Sleep -Milliseconds 300
+    [N.W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [N.W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+  }
+  $e = Element $like $type
   if (-not $e) { throw "not found: $like" }
   $e.SetFocus(); Start-Sleep -Milliseconds 300
 }
@@ -71,7 +87,9 @@ try {
   Tap 0x4F          # O: end here
   Start-Sleep 1
   $names = @(Names)
-  $kept = $names | Where-Object { $_ -like 'Keeping *' } | Select-Object -First 1
+  # UI Automation gives the line in pieces ("Keeping ", "0:15", " of ", "0:30"), so they are put back together.
+  $at = [array]::IndexOf($names, ($names | Where-Object { $_ -like 'Keeping*' } | Select-Object -First 1))
+  $kept = if ($at -ge 0) { (($names[$at..($at + 3)] | ForEach-Object { $_.Trim() }) -join ' ') } else { '' }
   $note = $names | Where-Object { $_ -like 'The picture is not re-encoded*' } | Select-Object -First 1
   Write-Output "header: $kept"
   Write-Output "note: $note"
@@ -94,7 +112,9 @@ try {
   Shot 'trim-library'
 
   # Quick trim: 5 seconds off the end of the new clip, with the end handle's keys.
-  Press 'Quick trim'
+  # The toggle is drawn again as it opens, which UI Automation may report as an error.
+  try { Press 'Quick trim' } catch { Write-Output "quick trim toggle: $_" }
+  Find 'Save trimmed' | Out-Null
   Start-Sleep 2
   Focus-On 'End of part 1' 'Slider'
   Shifted 0x25 5    # Shift+Left x5

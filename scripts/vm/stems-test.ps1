@@ -95,6 +95,18 @@ $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
     $game = Get-Process game -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
   }
   [N.U]::SetForegroundWindow($game.MainWindowHandle) | Out-Null
+  # Windows lets a program come to the front only after real input, and a notification left from an earlier test
+  # can keep the front. A click in the game's window brings it there, as a player's would.
+  Add-Type -Name W -Namespace N -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.UIntPtr e);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out System.Drawing.Rectangle r);
+'@ -ReferencedAssemblies System.Drawing
+  $r = New-Object Drawing.Rectangle
+  [void][N.W]::GetWindowRect($game.MainWindowHandle, [ref]$r)
+  [void][N.W]::SetCursorPos([int](($r.X + $r.Width) / 2), [int](($r.Y + $r.Height) / 2))
+  Start-Sleep -Milliseconds 300
+  [N.W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [N.W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
   Start-Sleep 3
   foreach ($name in 'Discord', 'Spotify') {
     $started += Start-Process "$dir\$name.exe" -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "$dir\$name.ps1" -PassThru
