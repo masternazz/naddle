@@ -59,9 +59,11 @@ speech recognition on your PC, and has not been tried with a real microphone yet
 
 ## Cut it
 
-Trim the ends, take out the boring middle and turn each track up or down. Each track also has a left/right balance
-and a Mono switch, so a microphone that only plays in one ear comes out in both. A full-quality copy does not re-encode the
-picture, and your original is never changed.
+Set where the clip starts and ends with the two big handles, or press I and O while it plays. Take out the boring
+middle and turn each track up or down; under More, each track also has a left/right balance and a Mono switch, so a
+microphone that only plays in one ear comes out in both. Quick trim in the Library cuts the ends without opening the
+editor. A full-quality copy does not re-encode the picture and says how far before your cut it starts. Your original
+is never changed; after saving you can move it to the trash.
 
 ![The editor with the middle of a clip cut out and a volume for game, voice chat and microphone](docs/images/editor.png)
 
