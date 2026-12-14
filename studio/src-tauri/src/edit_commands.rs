@@ -3,8 +3,8 @@
 
 use crate::commands::{Outcome, checked, load_config, text};
 use naddle_core::{
-    ClipInfo, ClipTrack, EditOutput, EditRequest, KeepRange, TrackEdit, edited_tracks, marker_path,
-    move_markers, read_info, thumbnail_path, unused_path, write_info,
+    ClipInfo, ClipTrack, EditChoices, EditOutput, EditRequest, KeepRange, LocalStore, TrackEdit,
+    edited_tracks, marker_path, move_markers, read_info, thumbnail_path, unused_path, write_info,
 };
 use naddle_ipc::data_dir;
 use serde::Serialize;
@@ -243,6 +243,16 @@ pub fn close_editor() -> Outcome<()> {
     stop(Making::Preview);
     empty(&preview_folder()?);
     Ok(())
+}
+
+/// Remembers the editor's Save as for the next edit. The settings are read fresh and only this part
+/// changes; the recorder is not asked to reload, since it does not use it.
+#[tauri::command]
+pub fn save_edit_choices(choices: EditChoices) -> Outcome<()> {
+    choices.validate()?;
+    let mut config = load_config()?;
+    config.edit_choices = choices;
+    LocalStore::save_atomic(&data_dir().map_err(text)?.join("config.json"), &config).map_err(text)
 }
 
 #[cfg(test)]

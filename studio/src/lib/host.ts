@@ -1,6 +1,6 @@
 // The only way the page reaches the computer: named commands handled by the Rust side.
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AudioDevice, ChannelStatus, Clip, ClipDetails, Config, Display, EditRequest, TrackPreview, QualityPreset, Snapshot, UpdateInfo, V2State, VoiceSettings } from "./contracts";
+import type { AudioDevice, ChannelStatus, Clip, ClipDetails, Config, Display, EditChoices, EditRequest, TrackPreview, QualityPreset, Snapshot, UpdateInfo, V2State, VoiceSettings } from "./contracts";
 import { demoApi } from "./demo";
 
 export interface Api {
@@ -38,6 +38,8 @@ export interface Api {
   cancelEdit(): Promise<void>;
   /** Empties the preview files. */
   closeEditor(): Promise<void>;
+  /** Remembers the editor's Save as for the next edit. */
+  saveEditChoices(choices: EditChoices): Promise<void>;
   thumbnail(path: string): Promise<string>;
   copy(path: string): Promise<void>;
   v2State(): Promise<V2State>;
@@ -92,6 +94,7 @@ const tauriApi: Api = {
   },
   cancelEdit: () => invoke("cancel_edit"),
   closeEditor: () => invoke("close_editor"),
+  saveEditChoices: (choices) => invoke("save_edit_choices", { choices }),
   thumbnail: (path) => invoke("thumbnail", { path }),
   copy: (path) => invoke("copy_clip", { path }),
   v2State: () => invoke("v2_state"),

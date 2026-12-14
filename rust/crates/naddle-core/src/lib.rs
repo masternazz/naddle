@@ -46,8 +46,9 @@ pub use config::{
     window_value,
 };
 pub use edit::{
-    EditOutput, EditRequest, KeepRange, MIN_PART, Shape, TrackEdit, align_to_keyframes,
-    check_preview, edited_tracks, join_touching, keeps_sound, move_markers, track_layout,
+    EditChoices, EditOutput, EditRequest, KeepRange, MIN_PART, Shape, TrackEdit,
+    align_to_keyframes, check_preview, edited_tracks, join_touching, keeps_sound, move_markers,
+    track_layout,
 };
 pub use error::StoreError;
 pub use hotkey::{Chord, HotkeyAction, HotkeyBinding, RECORD_KEY, default_hotkeys};

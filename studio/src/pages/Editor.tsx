@@ -5,7 +5,7 @@ import type { Clip, ClipDetails, EditOutput, Shape, TrackEdit } from "../lib/con
 import { clock } from "../lib/format";
 import { Preview } from "../lib/preview";
 import {
-  ZOOMS, buildRequest, commit, copyNote, cropBox, earlyStarts, endAt, keptSeconds, parseMegabytes, partIndexAt, preciseClock,
+  SHARE_HEIGHTS, ZOOMS, buildRequest, commit, copyNote, cropBox, earlyStarts, endAt, keptSeconds, parseMegabytes, partIndexAt, preciseClock,
   redo, removePart, replace, setEdge, settle, split, startAt, startHistory, undo, unchangedTracks, type History, type Part,
 } from "../lib/timeline";
 import { AfterSave } from "./editor/AfterSave";
@@ -77,6 +77,14 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
       (error) => !gone.current && setProblem(`This clip cannot be opened for editing: ${String(error)}`),
     );
     api.clipMarkers(clip.path).then((m) => !gone.current && setMarkers(m), () => undefined);
+    // The next edit starts with the Save as of the last one.
+    api.settings().then((config) => {
+      if (gone.current) return;
+      const last = config.edit_choices;
+      setKind(last.share ? "share" : "copy");
+      setMegabytes(last.max_megabytes === null ? "" : String(last.max_megabytes));
+      setHeight(SHARE_HEIGHTS.includes(last.height) ? last.height : 1080);
+    }, () => undefined);
     return () => {
       gone.current = true;
       if (busy.current) void api.cancelEdit();
@@ -275,6 +283,8 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
     setProgress(0);
     setSaveError(null);
     setSaved(null);
+    // Remembered for the next edit; not being able to remember it does not stop the save.
+    void api.saveEditChoices({ share: kind === "share", max_megabytes: limitBad ? 20 : limit, height }).catch(() => undefined);
     try {
       const path = await api.exportEdit(clip.path, buildRequest(parts, tracks, output), (done) => setProgress(done));
       if (gone.current) return;
@@ -438,7 +448,7 @@ export function Editor({ clip, run, onBack, onDirty, onShow }: {
                 <label>
                   Height
                   <select value={height} onChange={(e) => setHeight(Number(e.target.value))}>
-                    {[1080, 720, 480].map((h) => <option key={h} value={h}>{h}p</option>)}
+                    {SHARE_HEIGHTS.map((h) => <option key={h} value={h}>{h}p</option>)}
                   </select>
                 </label>
               </div>

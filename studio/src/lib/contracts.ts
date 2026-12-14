@@ -187,6 +187,8 @@ export interface Config {
   overlay: OverlaySettings;
   updates: UpdateSettings;
   voice_clip: VoiceClipSettings;
+  /** The editor's Save as as it was last used; the next edit starts the same way. */
+  edit_choices: EditChoices;
 }
 
 export interface Display {
@@ -267,4 +269,14 @@ export interface EditRequest {
   keep: KeepRange[];
   tracks: TrackEdit[];
   output: EditOutput;
+}
+
+/** Mirrors naddle-core's `EditChoices`. */
+export interface EditChoices {
+  /** A smaller file for sharing rather than a full quality copy. */
+  share: boolean;
+  /** The biggest shared file in MB; null is no limit. */
+  max_megabytes: number | null;
+  /** 1080, 720 or 480. */
+  height: number;
 }

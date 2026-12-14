@@ -197,6 +197,8 @@ export function reducePeaks(peaks: ArrayLike<number>, perSecond: number, from: n
 }
 
 export const ZOOMS = [1, 2, 4, 8, 16, 32];
+/** The heights a smaller file for sharing can have; naddle-core's `EditChoices` takes the same. */
+export const SHARE_HEIGHTS = [1080, 720, 480];
 
 /** The part of the video a vertical or square export keeps, in percent of the video's width. */
 export function cropBox(shape: Shape, videoAspect: number): { left: number; width: number } | null {

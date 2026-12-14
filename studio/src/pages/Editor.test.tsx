@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { Clip } from "../lib/contracts";
 import { api } from "../lib/host";
@@ -15,6 +15,11 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+// The demo settings are shared by every test in this file: no test may change the remembered Save as.
+beforeEach(() => {
+  vi.spyOn(api, "saveEditChoices").mockResolvedValue();
 });
 
 const clip: Clip = { path: "C:\\v\\clip-0.mp4", name: "Deadlock clip 1", game: "Deadlock", bytes: 1, modifiedMs: 0, favorite: false, trashed: false, lengthMs: null, editedFrom: null };
@@ -379,5 +384,25 @@ describe("leaving the editor", () => {
     await screen.findByRole("button", { name: "Show clip" });
     fireEvent.click(screen.getByRole("button", { name: "Back to Library" }));
     await screen.findByRole("heading", { name: "Library" });
+  });
+  it("starts with the last Save as and remembers it when saving", async () => {
+    const config = await api.settings();
+    vi.spyOn(api, "settings").mockResolvedValue({ ...config, edit_choices: { share: true, max_megabytes: 8, height: 720 } });
+    const send = vi.spyOn(api, "exportEdit").mockResolvedValue("x.mp4");
+    await open();
+    expect(await screen.findByLabelText("Biggest file (MB)")).toHaveProperty("value", "8");
+    expect(screen.getByRole("radio", { name: "Smaller file for sharing" })).toHaveProperty("checked", true);
+    expect(screen.getByLabelText("Height")).toHaveProperty("value", "720");
+    fireEvent.change(screen.getByLabelText("Biggest file (MB)"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Height"), { target: { value: "480" } });
+    save();
+    await screen.findByRole("button", { name: "Show clip" });
+    expect(api.saveEditChoices).toHaveBeenCalledWith({ share: true, max_megabytes: null, height: 480 });
+    expect(send.mock.calls[0][1].output).toEqual({ Share: { height: 480, shape: "Original", max_megabytes: null } });
+  });
+
+  it("starts as a full quality copy when nothing was remembered", async () => {
+    await open();
+    expect(screen.getByRole("radio", { name: "Full quality copy" })).toHaveProperty("checked", true);
   });
 });

@@ -81,6 +81,7 @@ fn main() {
             edit_commands::export_edit,
             edit_commands::cancel_edit,
             edit_commands::close_editor,
+            edit_commands::save_edit_choices,
             commands::channel_levels,
             commands::measure_noise,
             commands::get_autostart,
