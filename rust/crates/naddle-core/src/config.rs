@@ -72,6 +72,10 @@ fn seventy() -> u8 {
     70
 }
 
+fn default_music_programs() -> Vec<String> {
+    vec!["Spotify.exe".into()]
+}
+
 fn default_voice_programs() -> Vec<String> {
     [
         "Discord.exe",
@@ -114,9 +118,13 @@ pub struct RecorderSettings {
     pub separate_audio: bool,
     #[serde(default = "default_voice_programs")]
     pub voice_programs: Vec<String>,
+    /// The first running one is the Music track of Automatic with separate tracks. A list
+    /// without a program has no Music track.
+    #[serde(default = "default_music_programs")]
+    pub music_programs: Vec<String>,
     #[serde(default)]
     pub buffer: BufferStorage,
-    /// Empty is Automatic: the game, voice chat and the microphone.
+    /// Empty is Automatic: the game, voice chat, music and the microphone.
     #[serde(default)]
     pub channels: Vec<AudioChannel>,
     /// Clean-up of the channels marked as the microphone.
@@ -151,6 +159,7 @@ impl Default for RecorderSettings {
             output_device: None,
             separate_audio: true,
             voice_programs: default_voice_programs(),
+            music_programs: default_music_programs(),
             buffer: BufferStorage::default(),
             channels: Vec::new(),
             voice: VoiceSettings::default(),
@@ -162,6 +171,11 @@ impl Default for RecorderSettings {
 }
 
 impl RecorderSettings {
+    /// Whether the music list names a program, so Automatic with separate tracks has a Music track.
+    pub fn has_music_programs(&self) -> bool {
+        self.music_programs.iter().any(|p| !p.trim().is_empty())
+    }
+
     fn validate(&self) -> Result<(), String> {
         if !(5..=1200).contains(&self.replay_seconds) {
             return Err("replay length must be 5 to 1200 seconds".into());
@@ -361,6 +375,25 @@ mod tests {
         let loaded: RecorderSettings = serde_json::from_str(old).unwrap();
         assert_eq!(loaded, RecorderSettings::default());
         assert!(loaded.separate_audio);
+        assert_eq!(loaded.music_programs, ["Spotify.exe"]);
+        assert!(loaded.has_music_programs());
+        // A list emptied by the person stays empty, and blank lines name nothing.
+        let none = RecorderSettings {
+            music_programs: vec![" ".into()],
+            ..RecorderSettings::default()
+        };
+        assert!(!none.has_music_programs());
+        let empty = RecorderSettings {
+            music_programs: Vec::new(),
+            ..RecorderSettings::default()
+        };
+        let text = serde_json::to_string(&empty).unwrap();
+        assert!(
+            serde_json::from_str::<RecorderSettings>(&text)
+                .unwrap()
+                .music_programs
+                .is_empty()
+        );
         assert_eq!(loaded.codec, VideoCodec::H264);
         assert!(loaded.show_cursor);
         assert_eq!(loaded.rate_control, RateControl::Variable);

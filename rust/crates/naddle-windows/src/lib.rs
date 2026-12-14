@@ -74,3 +74,4 @@ pub use time::local_timestamp;
 pub use tray::{MenuLine, Notifier, Shell, ShellEvent, TrayAction, TrayView};
 pub use tray_icon::TrayIcon;
 pub use usage::{Usage, process_usage};
+pub use wasapi::playing_programs;

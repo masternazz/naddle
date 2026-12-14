@@ -194,6 +194,7 @@ pub async fn save_settings(app: AppHandle, mut config: V3Config) -> Outcome<()> 
     // The text boxes give one entry per line, blank lines included.
     tidy_lines(&mut config.defaults.excluded_executables);
     tidy_lines(&mut config.defaults.voice_programs);
+    tidy_lines(&mut config.defaults.music_programs);
     let path = data_dir().map_err(text)?.join("config.json");
     LocalStore::save_atomic(&path, &config).map_err(text)?;
     allow_clip_folder(&app)?;
@@ -316,6 +317,15 @@ pub fn list_audio_devices() -> Outcome<Vec<AudioDevice>> {
             default: e.is_default,
         })
         .collect())
+}
+
+/// The programs Windows lists with sound open now, as its volume mixer does, by file name.
+#[tauri::command]
+pub async fn playing_programs() -> Vec<String> {
+    // Asking Windows can be slow, so it stays off the main thread.
+    tauri::async_runtime::spawn_blocking(naddle_windows::playing_programs)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]

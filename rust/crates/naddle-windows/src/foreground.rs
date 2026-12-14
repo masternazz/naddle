@@ -132,7 +132,7 @@ pub fn window_owner(window: isize) -> Option<(u32, PathBuf)> {
     Some((process, executable(process)?))
 }
 
-fn executable(process: u32) -> Option<PathBuf> {
+pub(crate) fn executable(process: u32) -> Option<PathBuf> {
     let mut buffer = [0u16; 1024];
     let mut length = buffer.len() as u32;
     // SAFETY: the buffer length is passed in and the handle is closed after use.

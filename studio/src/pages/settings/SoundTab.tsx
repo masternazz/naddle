@@ -1,8 +1,9 @@
-import { useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { AudioChannel, AudioDevice, Config, Settings } from "../../lib/contracts";
 import { suggestChannels, withChannels, type SoundSwitches } from "../../lib/channels";
 import { api } from "../../lib/host";
 import { ChannelList } from "./ChannelList";
+import { ProgramPicker } from "./ProgramPicker";
 import { DeviceSelect } from "../DeviceSelect";
 
 /** Mirrors the limit in naddle-windows. */
@@ -70,11 +71,27 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
   const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...settings, ...edit } });
   const own = settings.channels.length > 0;
   // What the owner's mixer program offers, or a plain start.
-  const suggestion = suggestChannels(devices ?? [], settings.voice_programs.filter(Boolean));
+  const suggestion = suggestChannels(devices ?? [], settings.voice_programs.filter((p) => p.trim()), settings.music_programs.filter((p) => p.trim()));
   const setChannels = (channels: AudioChannel[]) => {
     if (!own) switches.current = { microphone: settings.microphone, system_audio: settings.system_audio };
     set(withChannels(settings, channels, switches.current));
   };
+
+  // The programs Windows lists as playing sound: asked when this page opens, and by Look again.
+  const [playing, setPlaying] = useState<string[] | null>(null);
+  // Only the newest answer counts, and none after the page is gone. When Windows does not answer, no list is shown.
+  const latest = useRef(0);
+  const look = () => {
+    const mine = ++latest.current;
+    void api.playingPrograms().then(
+      (names) => { if (mine === latest.current) setPlaying(names); },
+      () => { if (mine === latest.current) setPlaying(null); },
+    );
+  };
+  useEffect(() => {
+    look();
+    return () => { latest.current++; };
+  }, []);
 
   return (
     <>
@@ -85,7 +102,7 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
             kept.current = settings.channels;
             setChannels([]);
           }} />
-          Automatic: game, voice chat and microphone
+          Automatic: game, voice chat, music and microphone
         </label>
         <label className="check">
           <input type="radio" name="sound-mode" checked={own} onChange={() => !own && setChannels(kept.current ?? suggestion.channels)} />
@@ -96,7 +113,7 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
 
       {own ? (
         <ChannelList channels={settings.channels} devices={devices} onChange={setChannels}
-          offer={suggestion.found.length > 0 ? suggestion : null} />
+          offer={suggestion.found.length > 0 ? suggestion : null} playing={playing} onLook={look} />
       ) : (
         <fieldset>
           <legend>Automatic</legend>
@@ -117,18 +134,21 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
           <label className="check">
             <input type="checkbox" checked={settings.separate_audio}
               onChange={(e) => set({ separate_audio: e.target.checked })} />
-            Separate tracks for game, voice chat and microphone
+            Separate tracks for game, voice chat, music and microphone
           </label>
           <p className="note">
-            With separate tracks, other programs, such as music, are left out while a game is recorded.
-            Needs Windows 10 build 20348 or Windows 11.
+            With separate tracks, programs on neither list are not recorded while a game is recorded. Add a program
+            to a list to keep it. Needs Windows 10 build 20348 or Windows 11.
           </p>
           {settings.separate_audio && (
-            <label>
-              Voice chat programs, one per line
-              <textarea rows={4} placeholder="Discord.exe" value={settings.voice_programs.join("\n")}
-                onChange={(e) => set({ voice_programs: e.target.value.split("\n") })} />
-            </label>
+            <>
+              <ProgramPicker label="Voice chat programs, one per line" placeholder="Discord.exe" rows={4}
+                value={settings.voice_programs} onChange={(next) => set({ voice_programs: next })}
+                playing={playing} onLook={look} />
+              <ProgramPicker label="Music programs, one per line" placeholder="Spotify.exe" rows={2}
+                value={settings.music_programs} onChange={(next) => set({ music_programs: next })}
+                playing={playing} onLook={look} />
+            </>
           )}
           {suggestion.found.length > 0 && (
             <button type="button" onClick={() => setChannels(suggestion.channels)}>

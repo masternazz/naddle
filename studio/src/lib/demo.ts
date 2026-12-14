@@ -48,6 +48,7 @@ export function demoApi(): Api {
       output_device: null,
       separate_audio: true,
       voice_programs: ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe", "Vesktop.exe", "ts3client_win64.exe", "TeamSpeak.exe", "mumble.exe"],
+      music_programs: ["Spotify.exe"],
       buffer: "Auto",
       channels: [],
       voice: { noise_suppression: false, gate: false, gate_open_db: -45, gain_db: 0 },
@@ -105,11 +106,12 @@ export function demoApi(): Api {
   const change = (path: string, edit: Partial<Clip>) => {
     clips = clips.map((clip) => (clip.path === path ? { ...clip, ...edit } : clip));
   };
-  // Automatic is game, voice chat and microphone. Levels wobble so the bars can be seen moving.
+  // Automatic is game, voice chat, music and microphone. Levels wobble so the bars can be seen moving.
   const channelStatus = (): ChannelStatus[] => {
+    const music = config.defaults.music_programs.some((p) => p.trim() !== "") ? ["Music"] : [];
     const names = config.defaults.channels.length > 0
       ? config.defaults.channels.map(({ name, record }) => ({ name, record }))
-      : ["Game", "Voice chat", "Microphone"].map((name) => ({ name, record: true }));
+      : ["Game", "Voice chat", ...music, "Microphone"].map((name) => ({ name, record: true }));
     return names.map(({ name, record }, index) => ({
       name,
       record,
@@ -161,6 +163,7 @@ export function demoApi(): Api {
       { id: "focusrite-in", name: "Analogue 1 + 2 (Focusrite USB Audio)", input: true, default: true },
       { id: "cable", name: "CABLE Input (VB-Audio Virtual Cable)", input: false, default: false },
     ],
+    playingPrograms: async () => ["chrome.exe", "Discord.exe", "Spotify.exe", "vlc.exe"],
     clipMarkers: async (path) => (path.endsWith("clip-0.mp4") ? [12, 47] : []),
     recommendedQuality: async () => "High",
     clips: async () => clips,

@@ -2,6 +2,7 @@ import { MAX_CHANNELS } from "../../lib/contracts";
 import type { AudioChannel, AudioDevice, ChannelSource } from "../../lib/contracts";
 import { trackNote } from "../../lib/channels";
 import { DeviceSelect } from "../DeviceSelect";
+import { ProgramPicker } from "./ProgramPicker";
 
 const kindOf = (source: ChannelSource) => (source === "Game" ? "Game" : "Programs" in source ? "Programs" : "Output" in source ? "Output" : "Input");
 
@@ -9,12 +10,15 @@ function sourceOfKind(kind: string): ChannelSource {
   return kind === "Game" ? "Game" : kind === "Programs" ? { Programs: [] } : kind === "Output" ? { Output: null } : { Input: null };
 }
 
-export function ChannelList({ channels, devices, onChange, offer }: {
+export function ChannelList({ channels, devices, onChange, offer, playing, onLook }: {
   channels: AudioChannel[];
   devices: AudioDevice[] | null;
   onChange: (next: AudioChannel[]) => void;
   /** What the mixer programs found on this PC suggest, or null. */
   offer: { found: string[]; channels: AudioChannel[] } | null;
+  /** The programs playing sound now, for a program channel; null until asked. */
+  playing: string[] | null;
+  onLook: () => void;
 }) {
   const edit = (at: number, change: Partial<AudioChannel>) =>
     onChange(channels.map((channel, i) => (i === at ? { ...channel, ...change } : channel)));
@@ -50,11 +54,8 @@ export function ChannelList({ channels, devices, onChange, offer }: {
               </select>
             </label>
             {typeof source === "object" && "Programs" in source && (
-              <label>
-                Programs, one per line
-                <textarea rows={2} placeholder="Spotify.exe" value={source.Programs.join("\n")}
-                  onChange={(e) => edit(at, { source: { Programs: e.target.value.split("\n") } })} />
-              </label>
+              <ProgramPicker label="Programs, one per line" placeholder="Spotify.exe" rows={2} value={source.Programs}
+                onChange={(next) => edit(at, { source: { Programs: next } })} playing={playing} onLook={onLook} />
             )}
             {typeof source === "object" && "Output" in source && (
               <DeviceSelect label="Output device" devices={devices} input={false} value={source.Output}

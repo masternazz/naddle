@@ -1,17 +1,26 @@
-# Runs in the test VM's desktop session with Naddle installed: does Naddle keep game, voice chat and other
-# sound apart when every program plays on the same, only output device, with default settings? Three
-# stand-in programs each play their own tone at once: game.exe (a window with a profile) 440 Hz,
-# Discord.exe 1000 Hz, Spotify.exe 2500 Hz. A 30-second replay is saved and copied to
-# C:\naddle\stems-clip.mp4, to be measured per track on the lead PC. Writes C:\naddle\stems.log.
-# Never run on a real PC: it plays sound and presses keys.
+# Runs in the test VM's desktop session with Naddle installed: does Naddle keep game, voice chat, music and other
+# sound apart when every program plays on the same, only output device, with default settings? Three stand-in
+# programs each play their own tone at once: game.exe (a window with a profile) 440 Hz, Discord.exe 1000 Hz (on the
+# voice chat list), Spotify.exe 2500 Hz (on the music list). A 30-second replay is saved and copied to
+# C:\naddle\stems-clip.mp4, to be measured per track on the lead PC. While the tones still play, it checks that
+# naddle-doctor and Studio's Sound page list the stand-ins as playing, and not Naddle. Writes C:\naddle\stems.log and
+# shot-sound-playing.png. Never run on a real PC: it plays sound and presses keys.
+#
+# On the lead PC, with ffmpeg; audio 0 is the mix, then Game, Voice chat, Music, Microphone:
+#   for t in 0 1 2 3 4; do for hz in 440 1000 2500; do printf 'audio %s, %s Hz: ' $t $hz
+#     ffmpeg -nostdin -hide_banner -i stems-clip.mp4 -map 0:a:$t -af "bandpass=f=$hz:width_type=h:w=40,volumedetect" \
+#       -f null - 2>&1 | sed -n 's/.*mean_volume: //p'; done; done
+# A tone that is there is about -15 dB; one that is not is -40 dB or lower.
 $ErrorActionPreference = 'Continue'
 Start-Transcript C:\naddle\stems.log -Force | Out-Null
 . C:\naddle\studio-common.ps1
+$clock = [Diagnostics.Stopwatch]::StartNew()
 $app = "$env:LOCALAPPDATA\Programs\Naddle V3"
 $config = "$env:LOCALAPPDATA\Naddle\v3\config.json"
 $dir = 'C:\naddle\stems'
 $clips = "$env:USERPROFILE\Videos\Naddle stems"
 function Chord($key) { Key 0x11 $false; Key 0x10 $false; Tap $key; Key 0x10 $true; Key 0x11 $true }
+function Check($name, $ok) { Write-Output ("{0}: {1}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name) }
 
 # A looping sine as a 16-bit stereo 48 kHz WAV.
 function Tone($path, $hz) {
@@ -55,7 +64,7 @@ $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
     Set-Content "$dir\$name.ps1" "`$p = New-Object Media.SoundPlayer '$dir\$name.wav'; `$p.PlaySync(); while (`$true) { `$p.PlaySync() }"
   }
 
-  # Default sound settings (no own channels), game capture, a profile for the stand-in game.
+  # Default sound settings (no own channels, the default music list), game capture, a profile for the stand-in game.
   if (-not (Test-Path $config)) { Copy-Item C:\naddle\run\Naddle\v3\config.json $config }
   # Put the settings back afterwards: other VM tests rely on the save keys they had.
   Copy-Item $config "$config.stems-backup" -Force
@@ -67,11 +76,13 @@ $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
   $c.defaults.system_audio = $true
   $c.defaults.output_device = $null
   $c.defaults.replay_seconds = 60
+  $c.defaults | Add-Member -NotePropertyName music_programs -NotePropertyValue @('Spotify.exe') -Force
   $c.overlay.enabled = $false
   $c.hotkeys = @([pscustomobject]@{ keys = 'Ctrl+Shift+F8'; action = [pscustomobject]@{ SaveReplay = [pscustomobject]@{ seconds = 30 } } })
   $c.profiles = @([pscustomobject]@{ name = 'Stand-in game'; matcher = [pscustomobject]@{ FileName = 'game.exe' }; overrides = [pscustomobject]@{} })
   [IO.File]::WriteAllText($config, ($c | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
   Write-Output "voice programs: $($c.defaults.voice_programs -join ', ')"
+  Write-Output "music programs: $($c.defaults.music_programs -join ', ')"
   Write-Output "output devices: $((Get-CimInstance Win32_SoundDevice | ForEach-Object Name) -join ' | ')"
 
   $hostp = Start-Process "$app\naddle-host.exe" -WorkingDirectory $app -RedirectStandardOutput C:\naddle\host-out.txt -PassThru
@@ -96,12 +107,38 @@ $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
   }
   Start-Sleep 3
   Write-Output "clip: $($clip.FullName) $($clip.Length)"
+  Check 'a clip was saved' ($null -ne $clip)
   if ($clip) { Copy-Item $clip.FullName C:\naddle\stems-clip.mp4 -Force }
+
+  # What Windows lists as playing, through the doctor and through Studio, while the tones still play.
+  $playing = @(& "$app\naddle-doctor.exe" audio --playing)
+  $playing | ForEach-Object { Write-Output "doctor: $_" }
+  foreach ($name in 'game.exe', 'Discord.exe', 'Spotify.exe') { Check "the doctor lists $name" ($playing -contains "playing: $name") }
+  Check 'the doctor leaves Naddle out' (-not ($playing -contains 'playing: naddle-host.exe'))
+  $studio = Start-Process "$app\naddle-studio.exe" -PassThru
+  for ($n = 0; $n -lt 60 -and $studio.MainWindowHandle -eq 0; $n++) { Start-Sleep -Milliseconds 500; $studio.Refresh() }
+  [N.U]::ShowWindow($studio.MainWindowHandle, 3) | Out-Null
+  [N.U]::SetForegroundWindow($studio.MainWindowHandle) | Out-Null
+  $script:win = [Windows.Automation.AutomationElement]::FromHandle($studio.MainWindowHandle)
+  Start-Sleep 3
+  Press 'Settings'
+  $tab = $script:win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object {
+    $_.Current.Name -eq 'Sound' -and $_.Current.ControlType.ProgrammaticName -match 'TabItem|Button' } | Select-Object -First 1
+  $p = $null
+  if ($tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() } else { $tab.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  Start-Sleep 3
+  $names = @(Names)
+  Check 'Studio shows the programs playing sound' ($names -contains 'Playing sound now')
+  Check 'Studio offers the stand-in game' ($names -contains 'game.exe')
+  Check 'Studio leaves Naddle out' (-not ($names -contains 'naddle-host.exe'))
+  Shot 'sound-playing'
 } catch {
   Write-Output "FAIL: $_"
+  Shot 'stems-failed'
+  if ($win) { (Names | Select-Object -Unique -First 80) -join ' | ' }
 } finally {
   $started | Stop-Process -Force -ErrorAction SilentlyContinue
-  Get-Process naddle-host, game, Discord, Spotify -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process naddle-host, naddle-studio, game, Discord, Spotify -ErrorAction SilentlyContinue | Stop-Process -Force
   if (Test-Path "$config.stems-backup") { Move-Item "$config.stems-backup" $config -Force }
   Get-Content C:\naddle\host-out.txt -ErrorAction SilentlyContinue | Select-Object -Last 10
   Stop-Transcript | Out-Null

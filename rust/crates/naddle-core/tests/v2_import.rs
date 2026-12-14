@@ -14,6 +14,14 @@ fn settings_profiles_and_the_clip_folder_carry_over() {
     assert_eq!(config.defaults.capture, CaptureMode::AutoGame);
     assert_eq!(config.defaults.excluded_executables, ["obs64.exe"]);
     assert!(config.defaults.microphone && config.defaults.system_audio);
+    assert_eq!(config.defaults.music_programs, ["Spotify.exe"]);
+    // The fixture had V2's voice chat track on; V3 has that track and a music one now.
+    assert!(
+        !imported
+            .notes
+            .iter()
+            .any(|note| note.contains("not in V3 yet"))
+    );
     let [profile] = config.profiles.as_slice() else {
         panic!("one profile");
     };

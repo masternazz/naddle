@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Config } from "../../lib/contracts";
+import type { SoundSwitches } from "../../lib/channels";
+import type { AudioChannel, Config } from "../../lib/contracts";
 import { api } from "../../lib/host";
-import { SaveSound } from "./SoundTab";
+import { SaveSound, SoundTab } from "./SoundTab";
 
 afterEach(() => {
   cleanup();
@@ -51,4 +52,57 @@ it("refuses a file over 2 MB before reading it", async () => {
   fireEvent.change(screen.getByLabelText("Sound file"), { target: { files: [big] } });
   expect((await screen.findByRole("alert")).textContent).toContain("larger than 2 MB");
   expect(choose).not.toHaveBeenCalled();
+});
+
+function SoundPage({ start }: { start: Config }) {
+  const [draft, setDraft] = useState(start);
+  const kept = useRef<AudioChannel[] | null>(null);
+  const switches = useRef<SoundSwitches | null>(null);
+  return <SoundTab draft={draft} setDraft={setDraft} devices={[]} kept={kept} switches={switches} />;
+}
+
+it("has a music list beside voice chat, offers what is playing, and looks again", async () => {
+  const config = await api.settings();
+  const look = vi.spyOn(api, "playingPrograms")
+    .mockResolvedValueOnce(["Discord.exe", "game.exe"])
+    .mockResolvedValueOnce(["TIDAL.exe"]);
+  render(<SoundPage start={config} />);
+  expect(screen.getByLabelText("Automatic: game, voice chat, music and microphone")).toBeTruthy();
+  const music = screen.getByLabelText("Music programs, one per line") as HTMLTextAreaElement;
+  expect(music.value).toBe("Spotify.exe");
+  expect(screen.getByText(/programs on neither list are not recorded while a game is recorded/)).toBeTruthy();
+  await screen.findAllByRole("button", { name: "game.exe" });
+  const [voice, offer] = screen.getAllByRole("group", { name: "Playing sound now" });
+  // Discord.exe is on the voice chat list already, so only the music list offers it.
+  expect(within(voice).queryByRole("button", { name: "Discord.exe" })).toBeNull();
+  fireEvent.click(within(offer).getByRole("button", { name: "Discord.exe" }));
+  expect(music.value).toBe("Spotify.exe\nDiscord.exe");
+  fireEvent.click(within(offer).getByRole("button", { name: "Look again" }));
+  await screen.findAllByRole("button", { name: "TIDAL.exe" });
+  expect(look).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByLabelText("Separate tracks for game, voice chat, music and microphone"));
+  expect(screen.queryByLabelText("Music programs, one per line")).toBeNull();
+});
+
+it("offers what is playing for a program channel of your own", async () => {
+  vi.spyOn(api, "playingPrograms").mockResolvedValue(["TIDAL.exe"]);
+  render(<SoundPage start={await api.settings()} />);
+  fireEvent.click(screen.getByLabelText("My own channels"));
+  // The plain start: Game, Voice chat, Music, Microphone; two of them are program channels.
+  const lists = screen.getAllByLabelText("Programs, one per line") as HTMLTextAreaElement[];
+  expect(lists.length).toBe(2);
+  expect(lists[1].value).toBe("Spotify.exe");
+  const offers = await screen.findAllByRole("button", { name: "TIDAL.exe" });
+  fireEvent.click(offers[1]);
+  expect(lists[1].value).toBe("Spotify.exe\nTIDAL.exe");
+});
+
+it("shows no list, only Look again, when Windows does not answer", async () => {
+  const look = vi.spyOn(api, "playingPrograms").mockRejectedValue(new Error("no answer"));
+  render(<SoundPage start={await api.settings()} />);
+  await vi.waitFor(() => expect(look).toHaveBeenCalledTimes(1));
+  await Promise.resolve();
+  expect(screen.queryByText("Nothing else is playing sound.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "game.exe" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Look again" }).length).toBe(2);
 });

@@ -9,7 +9,7 @@ const channel = (name: string, source: ChannelSource, voice = false): AudioChann
 const SONAR: [string, string][] = [["Gaming", "Game"], ["Chat", "Voice chat"], ["Media", "Music"], ["Aux", "Aux"]];
 
 /** Channels for the virtual mixers found among the devices; "found" names them. Nothing found gives a plain start. */
-export function suggestChannels(devices: AudioDevice[], voicePrograms: string[] = []): { found: string[]; channels: AudioChannel[] } {
+export function suggestChannels(devices: AudioDevice[], voicePrograms: string[] = [], musicPrograms: string[] = []): { found: string[]; channels: AudioChannel[] } {
   const found: string[] = [];
   const channels: AudioChannel[] = [];
   const outputs = devices.filter((d) => !d.input);
@@ -45,7 +45,8 @@ export function suggestChannels(devices: AudioDevice[], voicePrograms: string[] 
   }
 
   if (found.length === 0) {
-    return { found, channels: [channel("Game", "Game"), channel("Voice chat", { Programs: voicePrograms }), channel("Microphone", { Input: null }, true)] };
+    const music = musicPrograms.some((p) => p.trim()) ? [channel("Music", { Programs: musicPrograms })] : [];
+    return { found, channels: [channel("Game", "Game"), channel("Voice chat", { Programs: voicePrograms }), ...music, channel("Microphone", { Input: null }, true)] };
   }
   return { found, channels: channels.slice(0, MAX_CHANNELS) };
 }
@@ -103,8 +104,9 @@ export function estimateMb(settings: Settings): number {
     const recorded = settings.channels.filter((c) => c.record).length;
     tracks = recorded > 1 ? recorded + 1 : recorded;
   } else {
-    // Separate audio splits what plays into game and voice chat; several sources also get a mix.
-    const played = settings.system_audio ? (settings.separate_audio ? 2 : 1) : 0;
+    // Separate audio splits what plays into game, voice chat and, with a music list, music; several sources also get a mix.
+    const music = settings.music_programs.some((p) => p.trim() !== "");
+    const played = settings.system_audio ? (settings.separate_audio ? 2 + Number(music) : 1) : 0;
     const sources = played + Number(settings.microphone);
     tracks = sources > 1 ? sources + 1 : sources;
   }

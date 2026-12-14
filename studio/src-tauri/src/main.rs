@@ -60,6 +60,7 @@ fn main() {
             commands::save_settings,
             commands::list_displays,
             commands::list_audio_devices,
+            commands::playing_programs,
             commands::recommended_quality,
             commands::v2_state,
             commands::v2_import,

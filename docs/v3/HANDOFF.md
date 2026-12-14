@@ -1,4 +1,4 @@
-# Naddle handoff (2026-12-08)
+# Naddle handoff (2026-12-14)
 
 Read this first, then `VALIDATION.md` (what is tested) and `RESEARCH-FEATURES.md` (gaps, risks,
 build order, open questions).
@@ -126,6 +126,15 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - The owner's installed V3 may be recording: ask before closing or updating it.
 - Do not replace the installed V2 copy at `I:\Downloads\Naddle-0.1.0`, or touch real
   `Videos\Naddle` data in tests.
+
+**Music track (0.7.0, 2026-12).** Automatic with separate tracks records Game, Voice chat, Music and Microphone. Music
+is the first running program of `music_programs` (`Spotify.exe` to start; a 0.6 settings file gets it from the serde
+default), recorded like Voice chat by process loopback; a list without a program has no Music track. Wherever Studio
+edits a list of programs (`ProgramPicker`: voice chat, music, a program channel) it offers the programs Windows lists
+with sound open, from `naddle_windows::playing_programs()` (the audio sessions of every active output, named with
+`QueryFullProcessImageNameW`, without Naddle and the system sounds). Several programs mixed into one track, and
+"everything else" as a track (Windows has no capture for it), are not built. Doctor: `naddle-doctor audio --playing`.
+VM check: `scripts/vm/stems-test.ps1`.
 
 **Library (0.6.0, 2026-12).** Clips are renamed in the viewer (F2), cards show the name without the game, the length
 and the time in words, clips are grouped by play session (one game, less than 30 minutes apart, worked out in Studio),

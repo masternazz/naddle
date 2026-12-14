@@ -101,6 +101,13 @@ pub fn plan_audio(
                         AudioSource::Program(settings.voice_programs.clone()),
                         false,
                     );
+                    if settings.has_music_programs() {
+                        add(
+                            "Music",
+                            AudioSource::Program(settings.music_programs.clone()),
+                            false,
+                        );
+                    }
                 }
                 _ => {
                     plan.process_audio_unsupported =
@@ -224,16 +231,36 @@ mod tests {
     }
 
     #[test]
-    fn game_with_separate_audio_gets_game_voice_and_mic() {
+    fn game_with_separate_audio_gets_game_voice_music_and_mic() {
         let plan = plan_audio(&settings(), Some(42), true);
-        assert_eq!(names(&plan), ["Game", "Voice chat", "Microphone"]);
+        assert_eq!(names(&plan), ["Game", "Voice chat", "Music", "Microphone"]);
         assert_eq!(plan.channels[0].source, AudioSource::Process(42));
         assert_eq!(
             plan.channels[2].source,
+            AudioSource::Program(vec!["Spotify.exe".into()])
+        );
+        assert_eq!(
+            plan.channels[3].source,
             AudioSource::Input(Some("mic".into()))
         );
-        assert!(plan.channels[2].voice && !plan.channels[0].voice);
+        assert!(plan.channels[3].voice && !plan.channels[0].voice && !plan.channels[2].voice);
+        let ids: Vec<_> = plan.channels.iter().map(|c| c.id.0).collect();
+        assert_eq!(ids, [0, 1, 2, 3]);
         assert!(!plan.process_audio_unsupported);
+    }
+
+    #[test]
+    fn a_music_list_without_a_program_has_no_music_track() {
+        for music in [Vec::new(), vec![" ".to_string()]] {
+            let quiet = RecorderSettings {
+                music_programs: music,
+                ..settings()
+            };
+            assert_eq!(
+                names(&plan_audio(&quiet, Some(42), true)),
+                ["Game", "Voice chat", "Microphone"]
+            );
+        }
     }
 
     #[test]
