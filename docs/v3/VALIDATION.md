@@ -198,7 +198,7 @@ stand-in 0.7.1), overlay 10, recording key 4, panel 6, editor, the Library 10, a
 | Music | -51.1 dB | -49.9 dB | -15.4 dB |
 | Microphone | silent (no microphone) | | |
 
-`naddle-doctor audio --playing` and Studio's Sound page listed `game.exe`, `Discord.exe` and `Spotify.exe`, and not
-Naddle. Tray and window passed 12 of 13, failing "again, behind another window: in front", the same Windows focus
+`naddle-doctor audio --playing` listed `game.exe`, `Discord.exe` and `Spotify.exe`, and not Naddle; Studio's Sound
+page showed "Playing sound now" and offered `game.exe`, and not Naddle. Tray and window passed 12 of 13, failing "again, behind another window: in front", the same Windows focus
 timing on the VM as in 0.6.0 (the code that brings Studio forward did not change). Not tried with a real game, a real
 music player or by the owner yet.
