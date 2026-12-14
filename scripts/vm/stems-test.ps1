@@ -3,7 +3,8 @@
 # programs each play their own tone at once: game.exe (a window with a profile) 440 Hz, Discord.exe 1000 Hz (on the
 # voice chat list), Spotify.exe 2500 Hz (on the music list). A 30-second replay is saved and copied to
 # C:\naddle\stems-clip.mp4, to be measured per track on the lead PC. While the tones still play, it checks that
-# naddle-doctor and Studio's Sound page list the stand-ins as playing, and not Naddle. Writes C:\naddle\stems.log and
+# naddle-doctor lists the stand-ins as playing, and not Naddle, and that Studio's Sound page offers none of them
+# again (the game has a profile, the others are on a list). Writes C:\naddle\stems.log and
 # shot-sound-playing.png. Never run on a real PC: it plays sound and presses keys.
 #
 # On the lead PC, with ffmpeg; audio 0 is the mix, then Game, Voice chat, Music, Microphone:
@@ -129,7 +130,8 @@ $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)
   Start-Sleep 3
   $names = @(Names)
   Check 'Studio shows the programs playing sound' ($names -contains 'Playing sound now')
-  Check 'Studio offers the stand-in game' ($names -contains 'game.exe')
+  # The game has a profile and the other two are on the lists, so neither list offers them again.
+  Check 'Studio does not offer the game or a listed program again' (-not ($names -contains 'game.exe') -and -not ($names -contains 'Discord.exe') -and -not ($names -contains 'Spotify.exe'))
   Check 'Studio leaves Naddle out' (-not ($names -contains 'naddle-host.exe'))
   Shot 'sound-playing'
 } catch {

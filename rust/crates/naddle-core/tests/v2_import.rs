@@ -14,8 +14,8 @@ fn settings_profiles_and_the_clip_folder_carry_over() {
     assert_eq!(config.defaults.capture, CaptureMode::AutoGame);
     assert_eq!(config.defaults.excluded_executables, ["obs64.exe"]);
     assert!(config.defaults.microphone && config.defaults.system_audio);
-    assert_eq!(config.defaults.music_programs, ["Spotify.exe"]);
-    // The fixture had V2's voice chat track on; V3 has that track and a music one now.
+    // The fixture had V2's music track off: no Music track. Its voice chat track was on, which V3 has.
+    assert!(config.defaults.music_programs.is_empty());
     assert!(
         !imported
             .notes
@@ -75,4 +75,32 @@ fn a_network_or_drive_root_clip_folder_in_the_file_is_not_taken_over() {
     }
     let ok = import_v2(&with(r"E:\Games\Clips"), default()).unwrap();
     assert_eq!(ok.config.clip_root, PathBuf::from(r"E:\Games\Clips"));
+}
+
+#[test]
+fn v2s_music_track_becomes_the_music_list() {
+    // The V2 file writes every backslash doubled.
+    let with = |on: &str, program: &str| {
+        V2.replace(
+            "\nsettings.audio.music_track=false",
+            &format!("\nsettings.audio.music_track={on}"),
+        )
+        .replace(
+            "\nsettings.audio.music_process=\"\"",
+            &format!(
+                "\nsettings.audio.music_process=\"{}\"",
+                program.replace('\\', r"\\")
+            ),
+        )
+    };
+    let music = |text: String| {
+        import_v2(&text, PathBuf::from(r"C:\default"))
+            .unwrap()
+            .config
+            .defaults
+            .music_programs
+    };
+    assert!(music(with("false", "Spotify.exe")).is_empty());
+    assert_eq!(music(with("true", r"C:\Apps\TIDAL.exe")), ["TIDAL.exe"]);
+    assert_eq!(music(with("true", "")), ["Spotify.exe"]);
 }

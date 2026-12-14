@@ -108,8 +108,8 @@ extra volume, all off until you turn them on.
 ![Sound channel settings with the list of tracks in the clip](docs/images/channels.png)
 
 - Track 1 is always the mix. Your channels follow in the order you set.
-- Programs on neither the voice chat list nor the music list are left out. Settings, Sound shows the programs playing
-  sound now; click one to add it to a list.
+- The Voice chat and Music tracks each record the first running program on their list; other programs are left out.
+  Settings, Sound shows the programs playing sound now; click one to add it to a list.
 - Clips are ordinary MP4 files. Players and editors show the tracks by number, because MP4 tracks have no names here.
 - Sound from single programs needs Windows 11, or Windows 10 build 20348 or newer.
 
