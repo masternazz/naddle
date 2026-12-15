@@ -4,28 +4,10 @@ import { api } from "../../lib/host";
 import { estimateMb } from "../../lib/channels";
 import type { Config, Corner, Display, FocusPrivacy, HotkeyAction, HotkeyBinding, OverlaySettings, Settings } from "../../lib/contracts";
 import { V2Import } from "../V2Import";
+import { PRESET_NAMES, PRESETS, presetOf, type Preset } from "../../lib/quality";
 import { VoiceClipSection } from "./VoiceClipSection";
 
 const GB = 1024 ** 3;
-
-type Preset = "Low" | "Medium" | "High" | "Native";
-const PRESET_NAMES: Preset[] = ["Low", "Medium", "High", "Native"];
-const PRESETS: Record<Preset, Pick<Settings, "output_height" | "frames_per_second" | "bitrate_bits_per_second">> = {
-  Low: { output_height: 720, frames_per_second: 30, bitrate_bits_per_second: 5_000_000 },
-  Medium: { output_height: 1080, frames_per_second: 60, bitrate_bits_per_second: 12_000_000 },
-  High: { output_height: 1440, frames_per_second: 60, bitrate_bits_per_second: 20_000_000 },
-  Native: { output_height: null, frames_per_second: 60, bitrate_bits_per_second: 30_000_000 },
-};
-
-/** The preset whose values these are, or "Custom". */
-function presetOf(settings: Settings): Preset | "Custom" {
-  return PRESET_NAMES.find((name) => {
-    const preset = PRESETS[name];
-    return preset.output_height === settings.output_height
-      && preset.frames_per_second === settings.frames_per_second
-      && preset.bitrate_bits_per_second === settings.bitrate_bits_per_second;
-  }) ?? "Custom";
-}
 
 const NAMED_KEYS: Record<string, string> = {
   Insert: "Insert", Delete: "Delete", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown",

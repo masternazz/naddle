@@ -22,24 +22,26 @@ export function useConfig(run: Run) {
   useEffect(reload, [reload]);
 
   return {
+    saved,
     draft,
     setDraft,
     reload,
     changed: JSON.stringify(saved) !== JSON.stringify(draft),
     discard: () => setDraft(saved),
-    save: async () => {
-      if (!draft) return;
+    save: async (): Promise<boolean> => {
+      if (!draft) return false;
       let next = draft;
       const done = await run(async () => {
         const fresh = await api.settings();
-        // Settings never edits the editor's Save as, so the draft's copy may be stale.
-        next = { ...withSavedVolumes(draft, fresh), edit_choices: fresh.edit_choices };
+        // Settings never edits the editor's Save as or the first-start flag, so the draft's copies may be stale.
+        next = { ...withSavedVolumes(draft, fresh), edit_choices: fresh.edit_choices, welcome_pending: fresh.welcome_pending };
         await api.saveSettings(next);
       }, "Settings saved.");
-      if (!done) return;
+      if (!done) return false;
       setSaved(next);
       // What was typed meanwhile stays.
       setDraft((now) => (now === draft ? next : now));
+      return true;
     },
   };
 }
