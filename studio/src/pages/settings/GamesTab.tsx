@@ -1,6 +1,4 @@
-import type { Run } from "../App";
-import type { Overrides, Profile } from "../lib/contracts";
-import { useConfig } from "./useConfig";
+import type { Config, Overrides, Profile, Settings } from "../../lib/contracts";
 
 const INHERIT: Overrides = {
   replay_seconds: null,
@@ -17,18 +15,16 @@ const heightShown = (height: Overrides["output_height"]) =>
 const heightFrom = (value: string): Overrides["output_height"] =>
   value === "" ? null : value === "native" ? "Native" : { Height: Number(value) };
 
-export function Profiles({ run }: { run: Run }) {
-  const { draft, setDraft, changed, discard, save } = useConfig(run);
-  if (!draft) return <p className="empty">Loading profiles…</p>;
+export function GamesTab({ draft, setDraft }: { draft: Config; setDraft: (next: Config) => void }) {
   const profiles = draft.profiles;
   const update = (next: Profile[]) => setDraft({ ...draft, profiles: next });
   const edit = (index: number, change: Partial<Profile>) =>
     update(profiles.map((profile, i) => (i === index ? { ...profile, ...change } : profile)));
   const defaults = draft.defaults;
+  const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...defaults, ...edit } });
 
   return (
-    <form className="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
-      <h1>Profiles</h1>
+    <>
       <p className="note">
         A profile gives one program its own settings, and lets Auto Game record it even in a window. Empty fields use
         your normal settings.
@@ -126,10 +122,15 @@ export function Profiles({ run }: { run: Run }) {
         onClick={() => update([...profiles, { name: "", matcher: { FileName: "" }, overrides: INHERIT }])}>
         Add profile
       </button>
-      <div className="savebar">
-        <button type="submit" className="primary" disabled={!changed}>Save profiles</button>
-        <button type="button" disabled={!changed} onClick={discard}>Discard</button>
-      </div>
-    </form>
+
+      <fieldset>
+        <legend>Never record</legend>
+        <label>
+          Programs Auto Game ignores, one per line
+          <textarea rows={3} placeholder="chat.exe" value={defaults.excluded_executables.join("\n")}
+            onChange={(e) => set({ excluded_executables: e.target.value.split("\n") })} />
+        </label>
+      </fieldset>
+    </>
   );
 }

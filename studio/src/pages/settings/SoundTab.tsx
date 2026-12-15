@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import type { AudioChannel, AudioDevice, Config, Profile, Settings } from "../../lib/contracts";
+import type { AudioChannel, AudioDevice, Config, Profile, Settings, VoiceSettings } from "../../lib/contracts";
+import { micChoice, probablyCleaned } from "../../lib/advanced";
 import { suggestChannels, withChannels, type SoundSwitches } from "../../lib/channels";
 import { api } from "../../lib/host";
 import { ChannelList } from "./ChannelList";
@@ -74,11 +75,39 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
   const settings = draft.defaults;
   const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...settings, ...edit } });
   const own = settings.channels.length > 0;
+  const setVoice = (edit: Partial<VoiceSettings>) => set({ voice: { ...settings.voice, ...edit } });
+  const voice = settings.voice;
   // What the owner's mixer program offers, or a plain start.
   const suggestion = suggestChannels(devices ?? [], settings.voice_programs.filter((p) => p.trim()), settings.music_programs.filter((p) => p.trim()));
   const setChannels = (channels: AudioChannel[]) => {
     if (!own) switches.current = { microphone: settings.microphone, system_audio: settings.system_audio };
     set(withChannels(settings, channels, switches.current));
+  };
+
+  // The wait for a measurement is long; the result goes into whatever the draft is by then.
+  const draftNow = useRef(draft);
+  draftNow.current = draft;
+
+  const mic = micChoice(settings);
+  const micName = mic.kind === "device" && mic.id !== null ? devices?.find((d) => d.id === mic.id)?.name : undefined;
+  const [count, setCount] = useState<number | null>(null);
+  const [measured, setMeasured] = useState<string | null>(null);
+  const measure = async () => {
+    if (mic.kind !== "device" || count !== null) return;
+    setMeasured(null);
+    setCount(3);
+    const tick = setInterval(() => setCount((n) => (n && n > 1 ? n - 1 : n)), 1000);
+    try {
+      const level = Math.round(await api.measureNoise(mic.id, voice));
+      const now = draftNow.current;
+      setDraft({ ...now, defaults: { ...now.defaults, voice: { ...now.defaults.voice, gate: true, gate_open_db: level } } });
+      setMeasured(`Done. The silence-when-quiet switch is now on and opens at ${level} dB. Save to keep it.`);
+    } catch (error) {
+      setMeasured(`Could not measure: ${String(error)}`);
+    } finally {
+      clearInterval(tick);
+      setCount(null);
+    }
   };
 
   // The programs Windows lists as playing sound: asked when this page opens, and by Look again.
@@ -168,6 +197,44 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
           )}
         </fieldset>
       )}
+
+      <fieldset>
+        <legend>Microphone</legend>
+        <label className="check">
+          <input type="checkbox" checked={voice.noise_suppression}
+            onChange={(e) => setVoice({ noise_suppression: e.target.checked })} />
+          Remove background noise
+        </label>
+        <p className="note">Noise suppression. Leave this off if Sonar, NVIDIA Broadcast, Krisp or similar already cleans this microphone.</p>
+        {probablyCleaned(micName) && <p className="note">{micName} looks like it is already cleaned, so this may do it twice.</p>}
+        <label className="check">
+          <input type="checkbox" checked={voice.gate} onChange={(e) => setVoice({ gate: e.target.checked })} />
+          Silence the mic when I am not talking
+        </label>
+        <p className="note">Noise gate. It opens above the noise floor of your room.</p>
+        {voice.gate && (
+          <label>
+            Opens at {voice.gate_open_db} dB
+            <input type="range" min={-80} max={-10} value={voice.gate_open_db}
+              onChange={(e) => setVoice({ gate_open_db: Number(e.target.value) })} />
+          </label>
+        )}
+        {mic.kind === "none" ? (
+          <p className="note">There is no microphone channel to measure. Mark one as your microphone on this tab.</p>
+        ) : (
+          <>
+            <button type="button" disabled={count !== null} onClick={measure}>
+              {count === null ? "Measure my room" : `Stay quiet… ${count}`}
+            </button>
+            {measured && <p className="note" role="status">{measured}</p>}
+          </>
+        )}
+        <label>
+          Microphone volume: {voice.gain_db > 0 ? "+" : ""}{voice.gain_db} dB
+          <input type="range" min={-20} max={30} value={voice.gain_db}
+            onChange={(e) => setVoice({ gain_db: Number(e.target.value) })} />
+        </label>
+      </fieldset>
     </>
   );
 }

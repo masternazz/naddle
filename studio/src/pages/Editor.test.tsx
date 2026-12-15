@@ -373,7 +373,7 @@ describe("leaving the editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByRole("alertdialog")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Leave" }));
-    await screen.findByRole("tab", { name: "General" });
+    await screen.findByRole("tab", { name: "Basics" });
   });
 
   it("does not ask after the edits are saved", async () => {

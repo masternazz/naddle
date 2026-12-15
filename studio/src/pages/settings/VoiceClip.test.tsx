@@ -30,7 +30,7 @@ afterEach(() => {
 const run: Run = async (action) => (await action(), true);
 
 it("voice clipping is off by default and hides phrase and naming settings until enabled", async () => {
-  render(<SettingsPage run={run} />);
+  render(<SettingsPage openAt="Keys & overlay" run={run} />);
   const toggle = (await screen.findByRole("checkbox", { name: /Listen for voice clip phrases/ })) as HTMLInputElement;
   expect(toggle.checked).toBe(false);
   expect(screen.queryByLabelText("Voice phrase")).toBeNull();
@@ -39,7 +39,7 @@ it("voice clipping is off by default and hides phrase and naming settings until 
 
 it("enabling voice clipping configures phrases, clip seconds, stop phrase, and character limit", async () => {
   const save = vi.spyOn(api, "saveSettings");
-  render(<SettingsPage run={run} />);
+  render(<SettingsPage openAt="Keys & overlay" run={run} />);
   const toggle = await screen.findByRole("checkbox", { name: /Listen for voice clip phrases/ });
   fireEvent.click(toggle);
 
@@ -77,7 +77,7 @@ it("enabling voice clipping configures phrases, clip seconds, stop phrase, and c
 });
 
 it("prevents saving when a voice phrase or stop phrase is blank", async () => {
-  render(<SettingsPage run={run} />);
+  render(<SettingsPage openAt="Keys & overlay" run={run} />);
   fireEvent.click(await screen.findByRole("checkbox", { name: /Listen for voice clip phrases/ }));
 
   const saveButton = screen.getByRole("button", { name: "Save settings" }) as HTMLButtonElement;
@@ -95,7 +95,7 @@ it("prevents saving when a voice phrase or stop phrase is blank", async () => {
 });
 
 it("prevents saving with voice clipping on and no phrases", async () => {
-  render(<SettingsPage run={run} />);
+  render(<SettingsPage openAt="Keys & overlay" run={run} />);
   fireEvent.click(await screen.findByRole("checkbox", { name: /Listen for voice clip phrases/ }));
   const saveButton = screen.getByRole("button", { name: "Save settings" }) as HTMLButtonElement;
   while (screen.queryAllByRole("button", { name: "Remove" }).length > 0) {
@@ -106,15 +106,15 @@ it("prevents saving with voice clipping on and no phrases", async () => {
 });
 
 it("says the microphone is listened to and shows the recorder's voice problem as it changes", async () => {
-  const { rerender } = render(<SettingsPage run={run} voiceClipError={null} />);
+  const { rerender } = render(<SettingsPage openAt="Keys & overlay" run={run} voiceClipError={null} />);
   fireEvent.click(await screen.findByRole("checkbox", { name: /Listen for voice clip phrases/ }));
   expect(screen.getByText(/Naddle listens to your microphone for these phrases/)).toBeTruthy();
   expect(screen.getByText(/No audio is kept or sent/)).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
 
-  rerender(<SettingsPage run={run} voiceClipError="Voice clipping is not listening: no microphone." />);
+  rerender(<SettingsPage openAt="Keys & overlay" run={run} voiceClipError="Voice clipping is not listening: no microphone." />);
   expect(screen.getByRole("alert").textContent).toBe("Voice clipping is not listening: no microphone.");
 
-  rerender(<SettingsPage run={run} voiceClipError={null} />);
+  rerender(<SettingsPage openAt="Keys & overlay" run={run} voiceClipError={null} />);
   expect(screen.queryByRole("alert")).toBeNull();
 });

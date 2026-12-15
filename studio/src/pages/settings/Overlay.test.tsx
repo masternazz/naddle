@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Run } from "../../App";
 import { api } from "../../lib/host";
 import { suggestChannels } from "../../lib/channels";
-import { Profiles } from "../Profiles";
 import { SettingsPage } from "../Settings";
 
 afterEach(() => {
@@ -19,7 +18,7 @@ it("the overlay is off until it is switched on, and its panel has no key until t
   config.defaults.channels = suggestChannels([]).channels;
   await api.saveSettings(config);
   const save = vi.spyOn(api, "saveSettings");
-  render(<SettingsPage run={run} />);
+  render(<SettingsPage openAt="Keys & overlay" run={run} />);
   const on = (await screen.findByRole("checkbox", { name: /on top of the game/ })) as HTMLInputElement;
   expect(on.checked).toBe(false);
   expect(screen.getByText(/not been tested with any anti-cheat/)).toBeTruthy();
@@ -53,7 +52,7 @@ it("the panel's suggested key is one no hotkey of Naddle uses", async () => {
   config.hotkeys = [{ keys: "Ctrl+Shift+F7", action: "Marker" }];
   config.overlay = { ...config.overlay, enabled: false, panel_hotkey: null };
   await api.saveSettings(config);
-  render(<SettingsPage run={run} />);
+  render(<SettingsPage openAt="Keys & overlay" run={run} />);
   fireEvent.click(await screen.findByRole("checkbox", { name: /on top of the game/ }));
   tick(/Open a panel with a key/);
   expect((screen.getByLabelText("Keys for the panel") as HTMLInputElement).value).toBe("Ctrl+Shift+F11");
@@ -64,12 +63,12 @@ it("a profile can switch the overlay off for its game", async () => {
   config.overlay.enabled = true;
   await api.saveSettings(config);
   const save = vi.spyOn(api, "saveSettings");
-  render(<Profiles run={run} />);
+  render(<SettingsPage openAt="Games" run={run} />);
   fireEvent.click(await screen.findByRole("button", { name: "Add profile" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Game" } });
-  fireEvent.change(screen.getByLabelText(/Program/), { target: { value: "game.exe" } });
+  fireEvent.change(screen.getByLabelText(/Program \(file/), { target: { value: "game.exe" } });
   tick(/on-screen overlay/);
-  fireEvent.click(screen.getByRole("button", { name: "Save profiles" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   expect(save.mock.calls[0][0].profiles[0].overrides.hide_overlay).toBe(true);
 });

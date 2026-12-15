@@ -5,11 +5,10 @@ import { PHASES } from "./lib/format";
 import { Editor } from "./pages/Editor";
 import { Library } from "./pages/Library";
 import { saveKey } from "./lib/library";
-import { Profiles } from "./pages/Profiles";
 import { Replay } from "./pages/Replay";
 import { SettingsPage } from "./pages/Settings";
 
-const PAGES = ["Replay", "Library", "Profiles", "Settings"] as const;
+const PAGES = ["Replay", "Library", "Settings"] as const;
 export type Page = (typeof PAGES)[number];
 
 /** Reports a command's outcome in the message line at the bottom of the window. */
@@ -160,7 +159,6 @@ export function App() {
         )}
         {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
         {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} saveKey={saveKey(snapshot.hotkeys)} onShow={show} />}
-        {!editing && page === "Profiles" && <Profiles run={run} />}
         {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} />}
       </main>
       <p className={`message${message?.failed ? " failed" : ""}`} role="status" aria-live="polite">
