@@ -7,6 +7,12 @@ Start-Transcript "$base\studio.log" -Force | Out-Null
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Value { (Get-ItemProperty $run -Name 'Naddle V3' -ErrorAction SilentlyContinue).'Naddle V3' }
 function Note($text) { Write-Host ("t={0,5:N1} {1}" -f $clock.Elapsed.TotalSeconds, $text) }
+function Tab($name) {
+  $tab = $script:win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
+  $p = $null
+  if ($tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() } else { $tab.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  Start-Sleep 1
+}
 try {
   Get-Process naddle* -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 1
@@ -40,16 +46,16 @@ try {
   Press 'Tone in mix'; Start-Sleep 6
   Press 'Tone in mix'; Start-Sleep 3
   Press 'Settings'
-  $tab = $script:win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -eq 'Advanced' } | Select-Object -First 1
-  $p = $null
-  if ($tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() } else { $tab.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  Tab 'Advanced'
   Start-Sleep 1
   Shot 'advanced'
   Note "start with Windows before: $(Value)"
+  Tab 'Basics'   # Start with Windows moved to Basics in 0.9
   Press '*Windows*' ; Start-Sleep 1
   Note "after one press: $(Value)"
   Press '*Windows*' ; Start-Sleep 1
   Note "after two: $(Value)"
+  Tab 'Sound'   # the noise clean-up is on Sound in 0.9
   Press '*noise*'
   Press 'Save settings'; Start-Sleep 4
   Shot 'advanced-saved'
