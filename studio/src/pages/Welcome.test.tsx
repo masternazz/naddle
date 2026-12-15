@@ -54,12 +54,14 @@ describe("firstStart", () => {
     vi.spyOn(api, "settings").mockResolvedValue({ ...config, welcome_pending: true });
     vi.spyOn(api, "recommendedQuality").mockRejectedValue(new Error("no"));
     vi.spyOn(api, "saveSettings").mockResolvedValue();
-    expect((await firstStart())?.preset).toBe("Medium");
+    const facts = await firstStart();
+    expect(facts?.preset).toBe("Medium");
+    expect(facts?.picked).toBe(false);
   });
 });
 
 describe("Welcome", () => {
-  const facts = { keys: "F9", seconds: 30, folder: "C:\\Clips", preset: "High" as const };
+  const facts = { keys: "F9", seconds: 30, folder: "C:\\Clips", preset: "High" as const, picked: true };
 
   it("shows the lines and sends each Change to its tab", () => {
     const onChange = vi.fn();

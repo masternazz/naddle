@@ -138,7 +138,8 @@ together. It counts any change to a game's settings, so the note may show once w
 Leaving Settings with unsaved changes asks Save, Discard or Stay: Settings reports `changed` and its `save` (which now
 returns whether it worked) to `App.tsx` (`settingsDirty`, `settingsSave`, `askSettings`); the status-driven show-clip
 goes through `leaveRef` so it asks too. First start: `V3Config::welcome_pending` is true only in `V3Config::new` (a
-missing field reads false, so existing users never see it; V2 import clears it). `pages/Welcome.tsx` `firstStart` sets
+missing field reads false, so people with a saved config never see it, though someone who never saved one has no file and
+gets it on upgrade; V2 import clears it). `pages/Welcome.tsx` `firstStart` sets
 the preset `api.recommendedQuality` gives, re-reading the file before it saves, and the card shows the save key, clip
 folder and quality with Change buttons that open Settings on a tab. `naddle_windows::running_programs` lists the
 programs with a visible window (titles never read; owners asked with `PROCESS_QUERY_LIMITED_INFORMATION` only) and

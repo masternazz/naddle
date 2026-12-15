@@ -174,7 +174,8 @@ export function App() {
                 if (await settingsSave.current?.()) go();
               }}>Save</button>
               <button onClick={() => { const go = askSettings; setAskSettings(null); go(); }}>Discard</button>
-              <button onClick={() => setAskSettings(null)}>Stay</button>
+              {/* Focus here scrolls the question into view: Settings is taller than the window. */}
+              <button autoFocus onClick={() => setAskSettings(null)}>Stay</button>
             </div>
           </div>
         )}

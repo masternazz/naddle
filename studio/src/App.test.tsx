@@ -97,6 +97,8 @@ describe("leaving Settings with unsaved changes", () => {
     await edit();
     nav("Library");
     expect(dialog()!.textContent).toContain("Save your changes to the settings before you go?");
+    // The focus goes to Stay, which also scrolls the question into view.
+    expect(document.activeElement).toBe(within(dialog()!).getByRole("button", { name: "Stay" }));
     inDialog("Stay");
     expect(dialog()).toBeNull();
     expect((screen.getByLabelText(/Keep the last/) as HTMLInputElement).value).toBe("45");
