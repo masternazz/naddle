@@ -33,7 +33,8 @@ Naddle in 100 seconds (voice: elevenlabs.io) · [1080p file](https://github.com/
    It installs for your account only and needs no administrator rights. Running it again updates Naddle.
 2. Start a game. Naddle is already recording, and it starts again when you sign in.
 
-Open **Naddle V3** from the Start menu for your clips and settings. Uninstalling keeps your clips.
+Open **Naddle V3** from the Start menu for your clips and settings. On first start Naddle picks a quality for your PC
+and shows where clips go and which key saves them; change any of it from there. Uninstalling keeps your clips.
 
 To update, open Settings, Advanced and press **Check for updates**. Naddle never checks by itself. 0.4.0 has no
 updater, so install 0.5.0 from Releases once by hand.
@@ -145,8 +146,8 @@ the recorder started and why it stopped. Naddle only contacts GitHub when you pr
 request for the list of releases that names only Naddle's version, while GitHub sees your IP address as with any
 website. Nothing is installed until you press Update now.
 
-**Which games.** Full-screen and borderless games are found by themselves. Add a profile for a windowed game, or to
-give one game its own quality. HDR games are saved as normal SDR video.
+**Which games.** Full-screen and borderless games are found by themselves. Add a windowed game, or give one game its own
+quality, on the Games tab in Settings; pick it from the programs that are running. HDR games are saved as normal SDR video.
 
 ## Before you rely on it
 

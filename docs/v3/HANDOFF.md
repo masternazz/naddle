@@ -127,6 +127,25 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - Do not replace the installed V2 copy at `I:\Downloads\Naddle-0.1.0`, or touch real
   `Videos\Naddle` data in tests.
 
+**Settings (0.9.0, 2026-12).** Settings has five tabs on one `useConfig` draft (`Settings.tsx`, `TABS`, `openAt`):
+`settings/BasicsTab.tsx` (what to record, replay length and buffer, quality preset, clip folder with Browse, free-space
+pause, storage limit, Start with Windows, which still applies at once outside the draft), `KeysTab.tsx` (hotkeys,
+overlay and panel key, voice clipping), `SoundTab.tsx` (now with the microphone clean-up), `GamesTab.tsx` (the old
+Profiles page on the shared draft: Add a game from `api.runningPrograms`, Type a name instead, Never record) and
+`AdvancedTab.tsx` (encoder, video format, recording, sync, updates, V2 import). The preset table is `lib/quality.ts`.
+`lib/restart.ts` `needsRestart` mirrors `pipeline_settings` and the `restart` test in `lifecycle.rs`; change both
+together. It counts any change to a game's settings, so the note may show once when that game is not being recorded.
+Leaving Settings with unsaved changes asks Save, Discard or Stay: Settings reports `changed` and its `save` (which now
+returns whether it worked) to `App.tsx` (`settingsDirty`, `settingsSave`, `askSettings`); the status-driven show-clip
+goes through `leaveRef` so it asks too. First start: `V3Config::welcome_pending` is true only in `V3Config::new` (a
+missing field reads false, so existing users never see it; V2 import clears it). `pages/Welcome.tsx` `firstStart` sets
+the preset `api.recommendedQuality` gives, re-reading the file before it saves, and the card shows the save key, clip
+folder and quality with Change buttons that open Settings on a tab. `naddle_windows::running_programs` lists the
+programs with a visible window (titles never read; owners asked with `PROCESS_QUERY_LIMITED_INFORMATION` only) and
+`naddle_windows::pick_folder` shows the Windows folder picker on its own STA thread, owned by Studio's window. VM
+check: `scripts/vm/settings-test.ps1`. In UI Automation a number field is a Spinner, the folder picker is a child of
+Studio's window, and its visible Folder box is not reachable, so the check types the path.
+
 **Trim editor (0.8.0, 2026-12).** The editor opens for cutting the ends: Start here / End here (`I`/`O`, `[`/`]`;
 `startAt`/`endAt` in `timeline.ts` drop everything on the far side of the playhead), two 44 px handles, one row per
 track (name, volume, Mute; More holds In mix, Clean up voice, mono and balance) and the shortcuts on the buttons
