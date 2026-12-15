@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { api } from "../../lib/host";
 import type { Config, Overrides, Profile, Settings } from "../../lib/contracts";
 
 const INHERIT: Overrides = {
@@ -21,7 +23,16 @@ export function GamesTab({ draft, setDraft }: { draft: Config; setDraft: (next: 
   const edit = (index: number, change: Partial<Profile>) =>
     update(profiles.map((profile, i) => (i === index ? { ...profile, ...change } : profile)));
   const defaults = draft.defaults;
-  const set = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...defaults, ...edit } });
+  const setDefaults = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...defaults, ...edit } });
+
+  const [running, setRunning] = useState<string[] | null>(null);
+  const look = () => { api.runningPrograms().then(setRunning, () => setRunning([])); };
+  useEffect(() => { look(); }, []);
+  const known = new Set(profiles.map((p) => ("FileName" in p.matcher ? p.matcher.FileName : p.matcher.ExactPath.split(/[\\/]/).pop() ?? "").toLowerCase()));
+  const offered = (running ?? []).filter((name) => !known.has(name.toLowerCase()));
+  const add = (program: string) => update([...profiles, {
+    name: program.replace(/\.exe$/i, ""), matcher: { FileName: program }, overrides: INHERIT,
+  }]);
 
   return (
     <>
@@ -29,6 +40,24 @@ export function GamesTab({ draft, setDraft }: { draft: Config; setDraft: (next: 
         A profile gives one program its own settings, and lets Auto Game record it even in a window. Empty fields use
         your normal settings.
       </p>
+
+      <fieldset>
+        <legend>Add a game</legend>
+        {running !== null && (
+          <div role="group" aria-label="Running now">
+            <h3>Running now</h3>
+            {offered.map((name) => (
+              <button key={name} type="button" onClick={() => add(name)}>{name}</button>
+            ))}
+            {offered.length === 0 && <p className="note">No other program has a window open.</p>}
+          </div>
+        )}
+        <button type="button" onClick={look}>Look again</button>
+        <button type="button"
+          onClick={() => update([...profiles, { name: "", matcher: { FileName: "" }, overrides: INHERIT }])}>
+          Type a name instead
+        </button>
+      </fieldset>
 
       {profiles.map((profile, index) => {
         const program = "FileName" in profile.matcher ? profile.matcher.FileName : profile.matcher.ExactPath;
@@ -118,17 +147,12 @@ export function GamesTab({ draft, setDraft }: { draft: Config; setDraft: (next: 
         );
       })}
 
-      <button type="button"
-        onClick={() => update([...profiles, { name: "", matcher: { FileName: "" }, overrides: INHERIT }])}>
-        Add profile
-      </button>
-
       <fieldset>
         <legend>Never record</legend>
         <label>
           Programs Auto Game ignores, one per line
           <textarea rows={3} placeholder="chat.exe" value={defaults.excluded_executables.join("\n")}
-            onChange={(e) => set({ excluded_executables: e.target.value.split("\n") })} />
+            onChange={(e) => setDefaults({ excluded_executables: e.target.value.split("\n") })} />
         </label>
       </fieldset>
     </>

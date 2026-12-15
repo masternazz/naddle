@@ -64,7 +64,7 @@ it("a profile can switch the overlay off for its game", async () => {
   await api.saveSettings(config);
   const save = vi.spyOn(api, "saveSettings");
   render(<SettingsPage openAt="Games" run={run} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Add profile" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Type a name instead" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Game" } });
   fireEvent.change(screen.getByLabelText(/Program \(file/), { target: { value: "game.exe" } });
   tick(/on-screen overlay/);

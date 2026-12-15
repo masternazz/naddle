@@ -9,6 +9,7 @@ import { AdvancedTab } from "./settings/AdvancedTab";
 import type { SoundSwitches } from "../lib/channels";
 import { SoundTab } from "./settings/SoundTab";
 import { voiceClipInvalid } from "./settings/VoiceClipSection";
+import { needsRestart } from "../lib/restart";
 import { useConfig } from "./useConfig";
 
 export const TABS = ["Basics", "Keys & overlay", "Sound", "Games", "Advanced"] as const;
@@ -16,7 +17,7 @@ export type Tab = (typeof TABS)[number];
 
 /** `voiceClipError` comes from the status the app polls, so it stays current while Settings is open. */
 export function SettingsPage({ run, voiceClipError = null, openAt }: { run: Run; voiceClipError?: string | null; openAt?: Tab }) {
-  const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
+  const { saved, draft, setDraft, reload, changed, discard, save } = useConfig(run);
   const [tab, setTab] = useState<Tab>(openAt ?? "Basics");
   const [displays, setDisplays] = useState<Display[]>([]);
   const [devices, setDevices] = useState<AudioDevice[] | null>(null);
@@ -54,7 +55,7 @@ export function SettingsPage({ run, voiceClipError = null, openAt }: { run: Run;
       <div className="savebar">
         <button type="submit" className="primary" disabled={!changed || draft.hotkeys.some((binding) => !binding.keys) || voiceClipInvalid(draft.voice_clip)}>Save settings</button>
         <button type="button" disabled={!changed} onClick={discard}>Discard</button>
-        <span className="note">Changing capture or quality restarts the buffer.</span>
+        {saved && needsRestart(saved, draft) && <span className="note">Saving these changes restarts the buffer, so the replay starts over.</span>}
       </div>
     </form>
   );

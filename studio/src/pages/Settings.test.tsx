@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { api } from "../lib/host";
 import type { Run } from "../App";
 import { SettingsPage, TABS } from "./Settings";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const run: Run = async (action) => (await action(), true);
 
@@ -11,7 +12,7 @@ const where: Record<string, RegExp[]> = {
   Basics: [/Source/i, /Keep the last/i, /Quality preset/i, /Clip folder/i, /Start with Windows/i, /Pause recording below/i, /Limit the space/i],
   "Keys & overlay": [/Keys for the panel|on top of the game/i, /Voice clipping|voice clip/i, /Add hotkey/i],
   Sound: [/Automatic/i, /Remove background noise/i, /Microphone volume/i],
-  Games: [/Never record|Programs Auto Game ignores/i, /Add profile/i],
+  Games: [/Never record|Programs Auto Game ignores/i, /Add a game/i],
   Advanced: [/Encoder/i, /Video format/i, /Keyframe/i, /Check for updates/i],
 };
 
@@ -49,4 +50,61 @@ it("a control is not shown on a tab that is not its own", async () => {
   expect(has(/Encoder/)).toBe(false);
   fireEvent.click(screen.getByRole("tab", { name: "Keys & overlay" }));
   expect(has(/Never record/i)).toBe(false);
+});
+
+const folder = () => screen.getByLabelText(/Clip folder/) as HTMLInputElement;
+
+it("Browse fills the clip folder, and a cancel leaves it", async () => {
+  const pick = vi.spyOn(api, "pickFolder").mockResolvedValue("E:\\Clips");
+  render(<SettingsPage run={run} />);
+  await screen.findAllByRole("tab");
+  const before = folder().value;
+  fireEvent.click(screen.getByRole("button", { name: "Browse" }));
+  await waitFor(() => expect(folder().value).toBe("E:\\Clips"));
+  expect(pick).toHaveBeenCalledWith(before);
+  pick.mockResolvedValue(null);
+  fireEvent.click(screen.getByRole("button", { name: "Browse" }));
+  await waitFor(() => expect(pick).toHaveBeenCalledTimes(2));
+  expect(folder().value).toBe("E:\\Clips");
+});
+
+it("adds a game from the programs running now", async () => {
+  const config = await api.settings();
+  config.profiles = [{ name: "chrome", matcher: { FileName: "chrome.exe" }, overrides: {
+    replay_seconds: null, frames_per_second: null, bitrate_bits_per_second: null, microphone: null,
+    system_audio: null, output_height: null, hide_overlay: false } }];
+  await api.saveSettings(config);
+  const ask = vi.spyOn(api, "runningPrograms").mockResolvedValue(["game.exe", "chrome.exe"]);
+  render(<SettingsPage openAt="Games" run={run} />);
+  const group = await screen.findByRole("group", { name: "Running now" });
+  await waitFor(() => expect(group.querySelectorAll("button").length).toBe(1));
+  expect(screen.queryByRole("button", { name: "chrome.exe" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "game.exe" }));
+  expect((screen.getAllByLabelText(/Program \(file/)[1] as HTMLInputElement).value).toBe("game.exe");
+  expect((screen.getAllByLabelText("Name")[1] as HTMLInputElement).value).toBe("game");
+  fireEvent.click(screen.getByRole("button", { name: "Look again" }));
+  await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Type a name instead" }));
+  expect(screen.getAllByLabelText("Name")).toHaveLength(3);
+});
+
+it("says so when no other program has a window", async () => {
+  vi.spyOn(api, "runningPrograms").mockResolvedValue([]);
+  render(<SettingsPage openAt="Games" run={run} />);
+  expect(await screen.findByText("No other program has a window open.")).toBeTruthy();
+});
+
+it("shows the restart note only when saving restarts the buffer", async () => {
+  const note = "Saving these changes restarts the buffer, so the replay starts over.";
+  render(<SettingsPage run={run} />);
+  const keep = (await screen.findByLabelText(/Keep the last/)) as HTMLInputElement;
+  expect(screen.queryByText(note)).toBeNull();
+  const old = keep.value;
+  fireEvent.change(keep, { target: { value: "45" } });
+  expect(screen.getByText(note)).toBeTruthy();
+  fireEvent.change(keep, { target: { value: old } });
+  expect(screen.queryByText(note)).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Keys & overlay" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /on top of the game/ }));
+  expect(screen.queryByText(note)).toBeNull();
 });
