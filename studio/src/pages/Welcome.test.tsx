@@ -6,6 +6,8 @@ import { firstStart, Welcome } from "./Welcome";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+const pick = (d: typeof PRESETS.Low) => ({ output_height: d.output_height, frames_per_second: d.frames_per_second, bitrate_bits_per_second: d.bitrate_bits_per_second });
+
 describe("firstStart", () => {
   it("sets the recommended quality once and then returns null", async () => {
     const config = await api.settings();
@@ -20,6 +22,8 @@ describe("firstStart", () => {
     const saved = save.mock.calls[0][0];
     expect(saved.welcome_pending).toBe(false);
     expect(saved.defaults).toMatchObject(PRESETS.Medium);
+    expect({ ...saved, welcome_pending: true, defaults: { ...saved.defaults, ...pick(config.defaults) } })
+      .toEqual({ ...config, welcome_pending: true });
     expect(await firstStart()).toBeNull();
     expect(save).toHaveBeenCalledTimes(1);
   });
@@ -28,8 +32,21 @@ describe("firstStart", () => {
     const config = await api.settings();
     vi.spyOn(api, "settings").mockResolvedValue({ ...config, welcome_pending: false });
     const ask = vi.spyOn(api, "recommendedQuality");
+    const save = vi.spyOn(api, "saveSettings");
     expect(await firstStart()).toBeNull();
     expect(ask).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("keeps a change another writer made while the recommendation was worked out", async () => {
+    const config = await api.settings();
+    const first = { ...config, welcome_pending: true };
+    const second = { ...first, save_sound: !first.save_sound };
+    vi.spyOn(api, "settings").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    vi.spyOn(api, "recommendedQuality").mockResolvedValue("Low");
+    const save = vi.spyOn(api, "saveSettings").mockResolvedValue();
+    await firstStart();
+    expect(save.mock.calls[0][0].save_sound).toBe(second.save_sound);
   });
 
   it("uses Medium when the recommendation fails", async () => {

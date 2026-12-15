@@ -80,7 +80,7 @@ export function App() {
 
   // Fresh install: sets the recommended quality once; the card shows once (one state value).
   useEffect(() => {
-    firstStart().then(setWelcome, (error) => setMessage({ text: String(error), failed: true }));
+    firstStart().then((facts) => { if (facts) setWelcome(facts); }, (error) => setMessage({ text: String(error), failed: true }));
   }, []);
 
   useEffect(() => {
@@ -198,7 +198,7 @@ export function App() {
         )}
         {!editing && page === "Replay" && welcome && (
           <Welcome facts={welcome} recording={["Buffering", "Saving"].includes(snapshot.status?.phase ?? "")}
-            onChange={(tab) => { setSettingsTab(tab); setPage("Settings"); setWelcome(null); }} onDone={() => setWelcome(null)} />
+            onChange={(tab) => { placed.current = true; setSettingsTab(tab); setPage("Settings"); setMessage(null); setWelcome(null); }} onDone={() => setWelcome(null)} />
         )}
         {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
         {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} saveKey={saveKey(snapshot.hotkeys)} onShow={show} />}

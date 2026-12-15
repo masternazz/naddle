@@ -12,10 +12,13 @@ export async function firstStart(): Promise<WelcomeFacts | null> {
   const config = await api.settings();
   if (!config.welcome_pending) return null;
   const preset = await api.recommendedQuality().catch((): Preset => "Medium");
-  await api.saveSettings({ ...config, defaults: { ...config.defaults, ...PRESETS[preset] }, welcome_pending: false });
-  const save = config.hotkeys.find(({ action }) => typeof action === "object" && "SaveReplay" in action);
-  const seconds = save && typeof save.action === "object" && "SaveReplay" in save.action ? save.action.SaveReplay.seconds : config.defaults.replay_seconds;
-  return { keys: save?.keys ?? null, seconds, folder: config.clip_root, preset };
+  // Read again: the recorder may have written to the file while the recommendation was worked out.
+  const fresh = await api.settings();
+  if (!fresh.welcome_pending) return null;
+  await api.saveSettings({ ...fresh, defaults: { ...fresh.defaults, ...PRESETS[preset] }, welcome_pending: false });
+  const save = fresh.hotkeys.find(({ action }) => typeof action === "object" && "SaveReplay" in action);
+  const seconds = save && typeof save.action === "object" && "SaveReplay" in save.action ? save.action.SaveReplay.seconds : fresh.defaults.replay_seconds;
+  return { keys: save?.keys ?? null, seconds, folder: fresh.clip_root, preset };
 }
 
 export function Welcome({ facts, recording, onChange, onDone }: {

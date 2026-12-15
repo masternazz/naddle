@@ -242,7 +242,7 @@ describe("first-start card", () => {
     const first = render(<App />);
     await screen.findByRole("region", { name: "Welcome" });
     fireEvent.click(screen.getByRole("button", { name: "Change the clip folder" }));
-    await screen.findByRole("tab", { name: "Basics" });
+    expect((await screen.findByRole("tab", { name: "Basics" })).getAttribute("aria-selected")).toBe("true");
     first.unmount();
     render(<App />);
     expect(await screen.findByRole("button", { name: "Save replay" })).toBeTruthy();
