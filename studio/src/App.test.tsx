@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, within, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { api } from "./lib/host";
@@ -77,6 +77,71 @@ describe("navigation", () => {
     render(<App />);
     await screen.findByRole("button", { name: "Settings" });
     expect(screen.queryByRole("button", { name: "Profiles" })).toBeNull();
+  });
+});
+
+describe("leaving Settings with unsaved changes", () => {
+  const edit = async (to = "45") => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const keep = (await screen.findByLabelText(/Keep the last/)) as HTMLInputElement;
+    const old = keep.value;
+    fireEvent.change(keep, { target: { value: to } });
+    return { old };
+  };
+  const dialog = () => screen.queryByRole("alertdialog", { name: "Save your settings?" });
+  const inDialog = (name: string) => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name }));
+  const nav = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("Stay keeps Settings and the edit", async () => {
+    await edit();
+    nav("Library");
+    expect(dialog()!.textContent).toContain("Save your changes to the settings before you go?");
+    inDialog("Stay");
+    expect(dialog()).toBeNull();
+    expect((screen.getByLabelText(/Keep the last/) as HTMLInputElement).value).toBe("45");
+  });
+
+  it("Discard leaves without saving", async () => {
+    const save = vi.spyOn(api, "saveSettings");
+    save.mockClear();
+    const { old } = await edit();
+    nav("Library");
+    inDialog("Discard");
+    expect(save).not.toHaveBeenCalled();
+    nav("Settings");
+    expect(((await screen.findByLabelText(/Keep the last/)) as HTMLInputElement).value).toBe(old);
+  });
+
+  it("Save saves and leaves", async () => {
+    const save = vi.spyOn(api, "saveSettings");
+    save.mockClear();
+    await edit();
+    nav("Library");
+    inDialog("Save");
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][0].defaults.replay_seconds).toBe(45);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-current")).toBe("page"));
+  });
+
+  it("a failed save keeps Settings open with the error", async () => {
+    vi.spyOn(api, "saveSettings").mockRejectedValueOnce("disk full");
+    await edit("50");
+    nav("Library");
+    inDialog("Save");
+    await screen.findByText(/disk full/);
+    expect(dialog()).toBeNull();
+    expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("does not ask without changes or when switching tabs", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await screen.findByLabelText(/Keep the last/);
+    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    nav("Library");
+    expect(dialog()).toBeNull();
+    expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-current")).toBe("page");
   });
 });
 

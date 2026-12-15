@@ -16,7 +16,15 @@ export const TABS = ["Basics", "Keys & overlay", "Sound", "Games", "Advanced"] a
 export type Tab = (typeof TABS)[number];
 
 /** `voiceClipError` comes from the status the app polls, so it stays current while Settings is open. */
-export function SettingsPage({ run, voiceClipError = null, openAt }: { run: Run; voiceClipError?: string | null; openAt?: Tab }) {
+export function SettingsPage({ run, voiceClipError = null, openAt, onDirty, saveRef }: {
+  run: Run;
+  voiceClipError?: string | null;
+  openAt?: Tab;
+  /** Told whether there are unsaved changes, so the app can ask before leaving. */
+  onDirty?: (dirty: boolean) => void;
+  /** Filled with this page's save, so the app can save from its own question. */
+  saveRef?: { current: (() => Promise<boolean>) | null };
+}) {
   const { saved, draft, setDraft, reload, changed, discard, save } = useConfig(run);
   const [tab, setTab] = useState<Tab>(openAt ?? "Basics");
   const [displays, setDisplays] = useState<Display[]>([]);
@@ -32,6 +40,13 @@ export function SettingsPage({ run, voiceClipError = null, openAt }: { run: Run;
     api.audioDevices().then(setDevices, () => undefined);
     api.status().then((snapshot) => setTaken(snapshot.status?.unavailable_hotkeys ?? []), () => setTaken([]));
   }, []);
+  useEffect(() => { onDirty?.(changed); }, [changed, onDirty]);
+  useEffect(() => () => { onDirty?.(false); }, [onDirty]);
+  useEffect(() => {
+    if (!saveRef) return;
+    saveRef.current = save;
+    return () => { saveRef.current = null; };
+  });
   if (!draft) return <p className="empty">Loading settings…</p>;
 
   return (

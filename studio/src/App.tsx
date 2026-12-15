@@ -23,6 +23,12 @@ export function App() {
   const dirty = useRef(false); // a ref: the click handler must see the value the editor reported a moment ago
   const setDirty = useCallback((d: boolean) => void (dirty.current = d), []);
   const [ask, setAsk] = useState<(() => void) | null>(null);
+  const settingsDirty = useRef(false);
+  const setSettingsDirty = useCallback((d: boolean) => void (settingsDirty.current = d), []);
+  const settingsSave = useRef<(() => Promise<boolean>) | null>(null);
+  const [askSettings, setAskSettings] = useState<(() => void) | null>(null);
+  // The status poll below is created once; it reaches the current `leave` through this.
+  const leaveRef = useRef<(go: () => void) => void>(() => undefined);
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
   // A clip to show in the Library as soon as it is listed.
   const [want, setWant] = useState<string | null>(null);
@@ -56,7 +62,7 @@ export function App() {
       setSnapshot(next);
       if (!next.status) return;
       const ask = next.status.show_clip ?? null;
-      if (ask && asked.current !== null && ask.id !== asked.current) show(ask.path);
+      if (ask && asked.current !== null && ask.id !== asked.current) leaveRef.current(() => show(ask.path));
       asked.current = ask?.id ?? 0;
     }, () => setSnapshot((s) => ({ ...s, status: null })));
   }, [show]);
@@ -109,11 +115,13 @@ export function App() {
     [refresh, refreshClips],
   );
 
-  /** Leaving the editor with unsaved edits asks first. */
+  /** Leaving the editor or Settings with unsaved changes asks first. */
   const leave = (go: () => void) => {
     if (editing && dirty.current) setAsk(() => go);
+    else if (!editing && page === "Settings" && settingsDirty.current) setAskSettings(() => go);
     else go();
   };
+  leaveRef.current = leave;
   const closeEditor = () => {
     setEditing(null);
     setDirty(false);
@@ -139,6 +147,20 @@ export function App() {
         <span className={`state ${phase.tone}`}>{phase.title}</span>
       </nav>
       <main>
+        {askSettings && (
+          <div className="leave" role="alertdialog" aria-label="Save your settings?">
+            <p>Save your changes to the settings before you go?</p>
+            <div className="actions">
+              <button className="primary" onClick={async () => {
+                const go = askSettings;
+                setAskSettings(null);
+                if (await settingsSave.current?.()) go();
+              }}>Save</button>
+              <button onClick={() => { const go = askSettings; setAskSettings(null); go(); }}>Discard</button>
+              <button onClick={() => setAskSettings(null)}>Stay</button>
+            </div>
+          </div>
+        )}
         {editing && (
           <>
             {ask && (
@@ -159,7 +181,7 @@ export function App() {
         )}
         {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
         {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} saveKey={saveKey(snapshot.hotkeys)} onShow={show} />}
-        {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} />}
+        {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} onDirty={setSettingsDirty} saveRef={settingsSave} />}
       </main>
       <p className={`message${message?.failed ? " failed" : ""}`} role="status" aria-live="polite">
         {message?.text}
