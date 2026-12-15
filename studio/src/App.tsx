@@ -62,7 +62,10 @@ export function App() {
       setSnapshot(next);
       if (!next.status) return;
       const ask = next.status.show_clip ?? null;
-      if (ask && asked.current !== null && ask.id !== asked.current) leaveRef.current(() => show(ask.path));
+      if (ask && asked.current !== null && ask.id !== asked.current) leaveRef.current(() => {
+        closeEditor();
+        show(ask.path);
+      });
       asked.current = ask?.id ?? 0;
     }, () => setSnapshot((s) => ({ ...s, status: null })));
   }, [show]);
@@ -135,7 +138,7 @@ export function App() {
       <nav aria-label="Sections">
         <span className="brand">Naddle</span>
         {PAGES.map((name) => (
-          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => leave(() => {
+          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => (name !== page || editing ? leave : (go: () => void) => go())(() => {
               placed.current = true;
               closeEditor();
               setPage(name);

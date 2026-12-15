@@ -130,8 +130,27 @@ describe("leaving Settings with unsaved changes", () => {
     nav("Library");
     inDialog("Save");
     await screen.findByText(/disk full/);
+    expect((screen.getByLabelText(/Keep the last/) as HTMLInputElement).value).toBe("50");
     expect(dialog()).toBeNull();
     expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("pressing the page you are on does nothing", async () => {
+    await edit("55");
+    nav("Settings");
+    expect(dialog()).toBeNull();
+  });
+
+  it("asks when the recorder wants a clip shown", async () => {
+    const clips = await api.clips();
+    const now = await api.status();
+    const asking = (id: number) => ({ ...now, status: { ...now.status!, show_clip: { id, path: clips[2].path } } });
+    const status = vi.spyOn(api, "status").mockResolvedValue(asking(1));
+    await edit("60");
+    status.mockResolvedValue(asking(2));
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(dialog()).toBeTruthy());
+    status.mockRestore();
   });
 
   it("does not ask without changes or when switching tabs", async () => {
