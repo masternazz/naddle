@@ -1,6 +1,6 @@
 use crate::{
-    AudioChannel, Chord, Document, GameProfile, HotkeyAction, HotkeyBinding, OverlaySettings,
-    RECORD_KEY, UpdateSettings, VoiceClipSettings, VoiceSettings, default_hotkeys,
+    AudioChannel, Chord, Document, EditChoices, GameProfile, HotkeyAction, HotkeyBinding,
+    OverlaySettings, RECORD_KEY, UpdateSettings, VoiceClipSettings, VoiceSettings, default_hotkeys,
     validate_channels,
 };
 use serde::{Deserialize, Serialize};
@@ -242,6 +242,9 @@ pub struct V3Config {
     pub updates: UpdateSettings,
     #[serde(default)]
     pub voice_clip: VoiceClipSettings,
+    /// The editor's Save as as it was last used. Studio writes it; the recorder does not use it.
+    #[serde(default)]
+    pub edit_choices: EditChoices,
 }
 
 /// The saved form of a chosen window: its handle, then the program that owned it.
@@ -272,6 +275,7 @@ impl V3Config {
             overlay: OverlaySettings::default(),
             updates: UpdateSettings::default(),
             voice_clip: VoiceClipSettings::default(),
+            edit_choices: EditChoices::default(),
         }
     }
 }
@@ -423,6 +427,7 @@ mod tests {
         assert!(!config.overlay.enabled);
         assert!(config.updates.test_versions);
         assert!(!config.voice_clip.enabled);
+        assert_eq!(config.edit_choices, EditChoices::default());
         assert!(config.validate().is_ok());
         for (gb, ok) in [(4, false), (5, true), (100_000, true), (100_001, false)] {
             config.storage_limit_gb = Some(gb);

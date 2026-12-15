@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { Clip } from "../lib/contracts";
 import { api } from "../lib/host";
@@ -15,6 +15,11 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+// The demo settings are shared by every test in this file: no test may change the remembered Save as.
+beforeEach(() => {
+  vi.spyOn(api, "saveEditChoices").mockResolvedValue();
 });
 
 const clip: Clip = { path: "C:\\v\\clip-0.mp4", name: "Deadlock clip 1", game: "Deadlock", bytes: 1, modifiedMs: 0, favorite: false, trashed: false, lengthMs: null, editedFrom: null };
@@ -39,9 +44,109 @@ describe("editor", () => {
     fireEvent.pointerMove(ruler, { clientX: 150, pointerId: 1 });
     expect(screen.getByText("0:23.6 / 1:34.3")).toBeTruthy();
   });
+
+  it("trims with Start here and End here, by button and with I, O, [ and ], and not while typing", async () => {
+    const send = vi.spyOn(api, "exportEdit").mockResolvedValue("x.mp4");
+    await open();
+    expect(screen.queryByText(/Space plays, S splits/)).toBeNull();
+    const seekTo = (at: string) => fireEvent.click(screen.getByRole("button", { name: `Marker at ${at}` }));
+    seekTo("0:47");
+    fireEvent.keyDown(document.body, { key: "o" });
+    expect(screen.getByText("Keeping 0:47 of 1:34")).toBeTruthy();
+    seekTo("0:12");
+    fireEvent.keyDown(document.body, { key: "[" });
+    expect(screen.getByText("Keeping 0:35 of 1:34")).toBeTruthy();
+    // Shift+Right steps a second: 0:12 to 0:20.
+    for (let i = 0; i < 8; i++) fireEvent.keyDown(document.body, { key: "ArrowRight", shiftKey: true });
+    // Typing in a field is typing, not a shortcut.
+    fireEvent.click(screen.getByRole("radio", { name: "Smaller file for sharing" }));
+    fireEvent.keyDown(screen.getByLabelText("Biggest file (MB)"), { key: "O" });
+    expect(screen.getByText("Keeping 0:35 of 1:34")).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "]" });
+    expect(screen.getByText("Keeping 0:08 of 1:34")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo (Ctrl+Z)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start here (I)" }));
+    expect(screen.getByText("Keeping 0:27 of 1:34")).toBeTruthy();
+    save();
+    await screen.findByRole("button", { name: "Show clip" });
+    expect(send.mock.calls[0][1].keep).toEqual([{ start: 20, end: 47 }]);
+  });
+
+  it("keeps In mix, Clean up voice, mono and balance behind each track's More", async () => {
+    await open();
+    expect(row("Game").getByRole("button", { name: "Mute" })).toBeTruthy();
+    expect(row("Game").getByRole("slider", { name: /Volume/ })).toBeTruthy();
+    expect(row("Game").queryByRole("button", { name: "Clean up voice" })).toBeNull();
+    const more = row("Game").getByRole("button", { name: "More" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(row("Game").getByRole("button", { name: "In mix" })).toBeTruthy();
+    expect(row("Game").getByRole("button", { name: "Clean up voice" })).toBeTruthy();
+    expect(row("Game").getByRole("combobox", { name: "Game stereo or mono" })).toBeTruthy();
+    expect(row("Game").getByRole("slider", { name: /Balance/ })).toBeTruthy();
+    // One track at a time.
+    expect(row("Voice chat").queryByRole("button", { name: "In mix" })).toBeNull();
+    fireEvent.click(more);
+    expect(row("Game").queryByRole("combobox")).toBeNull();
+  });
+
+  it("says how far before your cut a full quality copy starts", async () => {
+    await open();
+    expect(screen.getByText("The picture is not re-encoded. It starts right at your cut.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Marker at 0:47" }));
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    fireEvent.click(screen.getByRole("button", { name: "Start here (I)" }));
+    // The demo clip has a keyframe every 2 s: a cut at 0:47.4 starts at 0:46.
+    expect(screen.getByText("The picture is not re-encoded, so it starts 1.4 s before your cut.")).toBeTruthy();
+  });
+
+  it("moves the original to the trash after saving and shows the new clip", async () => {
+    vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edited.mp4");
+    const trash = vi.spyOn(api, "trash").mockResolvedValue();
+    const onShow = vi.fn();
+    render(<Editor clip={clip} run={run} onBack={() => undefined} onDirty={() => undefined} onShow={onShow} />);
+    await screen.findByRole("group", { name: "Game" });
+    save();
+    fireEvent.click(await screen.findByRole("button", { name: "Move the original to trash" }));
+    await waitFor(() => expect(onShow).toHaveBeenCalledWith("C:\\v\\clip-0 edited.mp4"));
+    expect(trash).toHaveBeenCalledWith(clip.path);
+  });
+
+  it("disables Move the original to trash while there are unsaved edits", async () => {
+    vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edited.mp4");
+    await open();
+    save();
+    const button = await screen.findByRole("button", { name: "Move the original to trash" });
+    expect(button).toHaveProperty("disabled", false);
+    fireEvent.click(screen.getByRole("button", { name: "Marker at 0:47" }));
+    fireEvent.keyDown(document.body, { key: "s" });
+    expect(screen.getByRole("button", { name: "Move the original to trash" })).toHaveProperty("disabled", true);
+  });
+
+  it("shows the failure and stays put when moving the original to the trash fails", async () => {
+    vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edited.mp4");
+    vi.spyOn(api, "trash").mockRejectedValue(new Error("no"));
+    const failing = vi.fn(async (action: () => Promise<unknown>) => {
+      try {
+        await action();
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const onShow = vi.fn();
+    render(<Editor clip={clip} run={failing} onBack={() => undefined} onDirty={() => undefined} onShow={onShow} />);
+    await screen.findByRole("group", { name: "Game" });
+    save();
+    fireEvent.click(await screen.findByRole("button", { name: "Move the original to trash" }));
+    await waitFor(() => expect(failing).toHaveBeenCalled());
+    expect(onShow).not.toHaveBeenCalled();
+  });
   it("starts from the clip's own settings and sends mute, mix and volume in the export request", async () => {
     const send = vi.spyOn(api, "exportEdit").mockResolvedValue("C:\\v\\clip-0 edit.mp4");
     await open();
+    fireEvent.click(row("Microphone").getByRole("button", { name: "More" }));
     expect(row("Microphone").getByRole("button", { name: "In mix" }).getAttribute("aria-pressed")).toBe("false");
     expect(row("Voice chat").getByRole("slider", { name: /Volume/ })).toHaveProperty("value", "120");
 
@@ -74,6 +179,8 @@ describe("editor", () => {
   it("sends mono and balance for each track, and notes a clip with one sound track", async () => {
     const send = vi.spyOn(api, "exportEdit").mockResolvedValue("x.mp4");
     await open();
+    fireEvent.click(row("Microphone").getByRole("button", { name: "More" }));
+    fireEvent.click(row("Game").getByRole("button", { name: "More" }));
     expect(screen.queryByText(/one sound track/)).toBeNull();
     const mono = row("Microphone").getByRole("combobox", { name: "Microphone stereo or mono" }) as HTMLSelectElement;
     expect(mono.value).toBe("stereo");
@@ -133,7 +240,7 @@ describe("editor", () => {
   it("keeps the editor keys working while a button has focus", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Marker at 0:12" }));
-    const split = screen.getByRole("button", { name: "Split" });
+    const split = screen.getByRole("button", { name: "Split (S)" });
     fireEvent.click(split);
     split.focus();
     expect(screen.getAllByRole("slider", { name: /of part/ })).toHaveLength(4);
@@ -148,12 +255,12 @@ describe("editor", () => {
     fireEvent.change(volume, { target: { value: "140" } });
     fireEvent.pointerUp(volume);
     fireEvent.click(row("Game").getByRole("button", { name: "Mute" }));
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo (Ctrl+Z)" }));
     expect(row("Game").getByRole("button", { name: "Mute" }).getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo (Ctrl+Z)" }));
     expect(row("Game").getByRole("slider", { name: /Volume/ })).toHaveProperty("value", "100");
-    expect(screen.getByRole("button", { name: "Undo" })).toHaveProperty("disabled", true);
-    fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+    expect(screen.getByRole("button", { name: "Undo (Ctrl+Z)" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Redo (Ctrl+Y)" }));
     expect(row("Game").getByRole("slider", { name: /Volume/ })).toHaveProperty("value", "140");
   });
 
@@ -161,9 +268,9 @@ describe("editor", () => {
     const send = vi.spyOn(api, "exportEdit").mockResolvedValue("x.mp4");
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Marker at 0:12" }));
-    fireEvent.click(screen.getByRole("button", { name: "Split" }));
+    fireEvent.click(screen.getByRole("button", { name: "Split (S)" }));
     expect(screen.getAllByRole("slider", { name: /of part/ })).toHaveLength(4);
-    fireEvent.click(screen.getByRole("button", { name: "Remove part" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove part (Delete)" }));
     fireEvent.keyDown(screen.getByRole("slider", { name: "End of part 1" }), { key: "ArrowLeft" });
     fireEvent.keyDown(screen.getByRole("slider", { name: "End of part 1" }), { key: "ArrowLeft", shiftKey: true });
     save();
@@ -171,7 +278,7 @@ describe("editor", () => {
     expect(send.mock.calls[0][1].keep).toEqual([{ start: 0, end: 10.9 }]);
 
     fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole("button", { name: "Undo (Ctrl+Z)" }));
     expect(screen.getAllByRole("slider", { name: /of part/ })).toHaveLength(2);
   });
 
@@ -180,11 +287,11 @@ describe("editor", () => {
     await screen.findByRole("group", { name: "Game" });
     const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
     click("Marker at 0:12");
-    click("Split");
+    click("Split (S)");
     click("Marker at 0:47");
-    click("Split");
+    click("Split (S)");
     click("Marker at 0:12");
-    click("Remove part"); // 0:12 to 0:47 goes; the part after it starts at 47, between the keyframes at 46 and 48
+    click("Remove part (Delete)"); // 0:12 to 0:47 goes; the part after it starts at 47, between the keyframes at 46 and 48
     expect(container.querySelectorAll(".early")).toHaveLength(1);
     fireEvent.click(screen.getByRole("radio", { name: "Smaller file for sharing" }));
     expect(container.querySelectorAll(".early")).toHaveLength(0);
@@ -277,5 +384,25 @@ describe("leaving the editor", () => {
     await screen.findByRole("button", { name: "Show clip" });
     fireEvent.click(screen.getByRole("button", { name: "Back to Library" }));
     await screen.findByRole("heading", { name: "Library" });
+  });
+  it("starts with the last Save as and remembers it when saving", async () => {
+    const config = await api.settings();
+    vi.spyOn(api, "settings").mockResolvedValue({ ...config, edit_choices: { share: true, max_megabytes: 8, height: 720 } });
+    const send = vi.spyOn(api, "exportEdit").mockResolvedValue("x.mp4");
+    await open();
+    expect(await screen.findByLabelText("Biggest file (MB)")).toHaveProperty("value", "8");
+    expect(screen.getByRole("radio", { name: "Smaller file for sharing" })).toHaveProperty("checked", true);
+    expect(screen.getByLabelText("Height")).toHaveProperty("value", "720");
+    fireEvent.change(screen.getByLabelText("Biggest file (MB)"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Height"), { target: { value: "480" } });
+    save();
+    await screen.findByRole("button", { name: "Show clip" });
+    expect(api.saveEditChoices).toHaveBeenCalledWith({ share: true, max_megabytes: null, height: 480 });
+    expect(send.mock.calls[0][1].output).toEqual({ Share: { height: 480, shape: "Original", max_megabytes: null } });
+  });
+
+  it("starts as a full quality copy when nothing was remembered", async () => {
+    await open();
+    expect(screen.getByRole("radio", { name: "Full quality copy" })).toHaveProperty("checked", true);
   });
 });

@@ -61,22 +61,34 @@ function SoundPage({ start }: { start: Config }) {
   return <SoundTab draft={draft} setDraft={setDraft} devices={[]} kept={kept} switches={switches} />;
 }
 
-it("has a music list beside voice chat, offers what is playing, and looks again", async () => {
+it("has a music list beside voice chat, offers only what is on neither list and not a game, and looks again", async () => {
   const config = await api.settings();
+  const overrides = { replay_seconds: null, frames_per_second: null, bitrate_bits_per_second: null, microphone: null, system_audio: null, output_height: null, hide_overlay: false };
+  const start: Config = {
+    ...config,
+    profiles: [
+      { name: "Aim", matcher: { FileName: "AIM.exe" }, overrides },
+      { name: "Hunt", matcher: { ExactPath: "D:\\Games\\Hunt\\hunt.exe" }, overrides },
+    ],
+  };
   const look = vi.spyOn(api, "playingPrograms")
-    .mockResolvedValueOnce(["Discord.exe", "game.exe"])
+    .mockResolvedValueOnce(["aim.exe", "Discord.exe", "hunt.exe", "Spotify.exe", "vlc.exe"])
     .mockResolvedValueOnce(["TIDAL.exe"]);
-  render(<SoundPage start={config} />);
+  render(<SoundPage start={start} />);
   expect(screen.getByLabelText("Automatic: game, voice chat, music and microphone")).toBeTruthy();
   const music = screen.getByLabelText("Music programs, one per line") as HTMLTextAreaElement;
   expect(music.value).toBe("Spotify.exe");
-  expect(screen.getByText(/programs on neither list are not recorded while a game is recorded/)).toBeTruthy();
-  await screen.findAllByRole("button", { name: "game.exe" });
+  expect(screen.getByText(/the first running program on each list gets its own track/)).toBeTruthy();
+  await screen.findAllByRole("button", { name: "vlc.exe" });
   const [voice, offer] = screen.getAllByRole("group", { name: "Playing sound now" });
-  // Discord.exe is on the voice chat list already, so only the music list offers it.
-  expect(within(voice).queryByRole("button", { name: "Discord.exe" })).toBeNull();
-  fireEvent.click(within(offer).getByRole("button", { name: "Discord.exe" }));
-  expect(music.value).toBe("Spotify.exe\nDiscord.exe");
+  // On a list already, or a game with a profile: its sound would land on two tracks, so neither list offers it.
+  for (const group of [voice, offer]) {
+    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["vlc.exe", "Look again"]);
+  }
+  fireEvent.click(within(offer).getByRole("button", { name: "vlc.exe" }));
+  expect(music.value).toBe("Spotify.exe\nvlc.exe");
+  expect(within(voice).queryByRole("button", { name: "vlc.exe" })).toBeNull();
+  expect(screen.getAllByText("Nothing else is playing sound.")).toHaveLength(2);
   fireEvent.click(within(offer).getByRole("button", { name: "Look again" }));
   await screen.findAllByRole("button", { name: "TIDAL.exe" });
   expect(look).toHaveBeenCalledTimes(2);

@@ -127,6 +127,22 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - Do not replace the installed V2 copy at `I:\Downloads\Naddle-0.1.0`, or touch real
   `Videos\Naddle` data in tests.
 
+**Trim editor (0.8.0, 2026-12).** The editor opens for cutting the ends: Start here / End here (`I`/`O`, `[`/`]`;
+`startAt`/`endAt` in `timeline.ts` drop everything on the far side of the playhead), two 44 px handles, one row per
+track (name, volume, Mute; More holds In mix, Clean up voice, mono and balance) and the shortcuts on the buttons
+instead of a hint line. Quick trim in the Library viewer (`library/QuickTrim.tsx`) uses the editor's `Timeline`,
+`buildRequest` and `exportEdit` with every track unchanged (`unchangedTracks`) and a full quality copy. After saving,
+`AfterSave` offers Show clip and Move the original to trash (`api.trash`, then the new clip in the Library; disabled
+while the editor has unsaved changes, since it still needs the original). The Save as choice, size limit and height
+are `edit_choices` in `config.json` (`naddle_core::EditChoices`, written by the Studio command `save_edit_choices`,
+which does not ask the recorder to reload; Settings takes `edit_choices` from a fresh read when it saves). A full
+quality copy's note says how far before the cut it starts (`copyNote`, from the keyframes `clip_details` gives).
+Sound follow-ups: the voice chat and music lists offer no program on either list and no game with a profile (a game
+recorded without a profile is not known to Studio), the separate-tracks note says only the first running program of
+each list is recorded, and a V2 import maps `music_track` (off: no Music track; on with `music_process`: that
+program). VM check: `scripts/vm/trim-test.ps1`. In the VM scripts a UI Automation focus does not give the page the
+keyboard and a script cannot bring a window to the front on its own; a real click does both.
+
 **Music track (0.7.0, 2026-12).** Automatic with separate tracks records Game, Voice chat, Music and Microphone. Music
 is the first running program of `music_programs` (`Spotify.exe` to start; a 0.6 settings file gets it from the serde
 default), recorded like Voice chat by process loopback; a list without a program has no Music track. Wherever Studio

@@ -109,6 +109,57 @@ impl EditRequest {
     }
 }
 
+/// The heights a smaller file for sharing can have, as Studio offers them (`SHARE_HEIGHTS`).
+const SHARE_HEIGHTS: [u32; 3] = [1080, 720, 480];
+
+fn twenty() -> Option<u32> {
+    Some(20)
+}
+
+fn full_hd() -> u32 {
+    1080
+}
+
+/// The editor's Save as as it was last used, so the next edit starts the same way. Kept in
+/// `config.json`; Studio writes it and the recorder does not use it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditChoices {
+    /// A smaller file for sharing rather than a full quality copy.
+    #[serde(default)]
+    pub share: bool,
+    /// The biggest shared file in MB; `None` is no limit.
+    #[serde(default = "twenty")]
+    pub max_megabytes: Option<u32>,
+    #[serde(default = "full_hd")]
+    pub height: u32,
+}
+
+impl Default for EditChoices {
+    fn default() -> Self {
+        Self {
+            share: false,
+            max_megabytes: twenty(),
+            height: full_hd(),
+        }
+    }
+}
+
+impl EditChoices {
+    /// Only what Studio offers: one of its heights and a limit its field takes.
+    pub fn validate(&self) -> Result<(), String> {
+        if !SHARE_HEIGHTS.contains(&self.height) {
+            return Err("the height must be 1080, 720 or 480".into());
+        }
+        if self
+            .max_megabytes
+            .is_some_and(|mb| !(1..=100_000).contains(&mb))
+        {
+            return Err("the size limit must be 1 to 100000 MB".into());
+        }
+        Ok(())
+    }
+}
+
 /// The last keyframe at or before `time`; `time` itself when none is.
 fn keyframe_before(keyframes: &[f64], time: f64) -> f64 {
     keyframes
@@ -466,5 +517,39 @@ mod tests {
         let kept = [range(2.0, 4.0), range(10.0, 12.0)];
         let moved = move_markers(&[at(1.0), at(3.0), at(5.0), at(11.5), at(12.0)], &kept);
         assert_eq!(moved, [at(1.0), at(3.5)]);
+    }
+
+    #[test]
+    fn edit_choices_start_as_a_copy_and_take_only_what_studio_offers() {
+        let old: EditChoices = serde_json::from_str("{}").unwrap();
+        assert_eq!(old, EditChoices::default());
+        assert_eq!(
+            old,
+            EditChoices {
+                share: false,
+                max_megabytes: Some(20),
+                height: 1080
+            }
+        );
+        let no_limit: EditChoices =
+            serde_json::from_str(r#"{"share":true,"max_megabytes":null,"height":720}"#).unwrap();
+        assert_eq!(no_limit.max_megabytes, None);
+        assert!(no_limit.validate().is_ok());
+        for bad in [
+            EditChoices {
+                height: 1440,
+                ..old
+            },
+            EditChoices {
+                max_megabytes: Some(0),
+                ..old
+            },
+            EditChoices {
+                max_megabytes: Some(100_001),
+                ..old
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     RecorderSettings, V3Config,
 };
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The settings V3 would use, and what could not be carried over, for the user to read first.
 #[derive(Clone, Debug)]
@@ -86,6 +86,21 @@ fn settings(fields: &Fields, prefix: &str, base: &RecorderSettings) -> RecorderS
         out.excluded_executables = (0..count.min(256))
             .filter_map(|i| get(&format!("excluded_executables.{i}")).and_then(unquote))
             .collect();
+    }
+    // V2's music track: off is no Music track, and on with its program (V2 asks for one) is that
+    // program. On without one keeps the default list.
+    let program = get("audio.music_process")
+        .and_then(unquote)
+        .filter(|p| !p.trim().is_empty());
+    match (flag("audio.music_track"), program) {
+        (Some(false), _) => out.music_programs = Vec::new(),
+        (Some(true), Some(program)) => {
+            let name = Path::new(&program)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            out.music_programs = vec![name.unwrap_or(program)];
+        }
+        _ => {}
     }
     out
 }

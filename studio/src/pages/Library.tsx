@@ -120,7 +120,7 @@ function Card({ clip, pressed, withGame, edit, onClick, onOpen }: {
   );
 }
 
-export function Library({ clips, run, onEdit, want, onWanted, saveKey }: {
+export function Library({ clips, run, onEdit, want, onWanted, saveKey, onShow }: {
   clips: Clip[];
   run: Run;
   /** The chord that saves a replay, or null. */
@@ -129,6 +129,8 @@ export function Library({ clips, run, onEdit, want, onWanted, saveKey }: {
   /** A clip to show as soon as it is listed. */
   want: string | null;
   onWanted: () => void;
+  /** Opens a clip in the Library once it is listed: the new one after a quick trim. */
+  onShow: (path: string) => void;
 }) {
   const [shelf, setShelf] = useState<Shelf>("All");
   const [game, setGame] = useState("");
@@ -222,7 +224,8 @@ export function Library({ clips, run, onEdit, want, onWanted, saveKey }: {
   keys.current = (e) => {
     const step = STEPS[e.key];
     if (step === undefined || order.length === 0) return;
-    if (/INPUT|SELECT|TEXTAREA|VIDEO/.test((e.target as HTMLElement).tagName ?? "")) return;
+    const target = e.target as HTMLElement;
+    if (/INPUT|SELECT|TEXTAREA|VIDEO/.test(target.tagName ?? "") || target.closest?.("[role=slider]")) return;
     e.preventDefault();
     const at = order.findIndex((clip) => clip.path === selected);
     const next = order[at < 0 ? 0 : Math.min(order.length - 1, Math.max(0, at + step))];
@@ -318,7 +321,7 @@ export function Library({ clips, run, onEdit, want, onWanted, saveKey }: {
         </div>
       )}
 
-      {current && <Viewer key={current.path} clip={current} run={run} onEdit={onEdit} onRenamed={setSelected} />}
+      {current && <Viewer key={current.path} clip={current} run={run} onEdit={onEdit} onRenamed={setSelected} onShow={onShow} />}
 
       {shown.length === 0 ? (
         <p className="empty">

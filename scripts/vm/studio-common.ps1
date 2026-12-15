@@ -33,6 +33,8 @@ function Press($like, $index = 0) {
   $e = Find $like $index; $p = $null
   if ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle() }
   elseif ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke() }
+  elseif ($e.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) {
+    if ($p.Current.ExpandCollapseState -eq 'Collapsed') { $p.Expand() } else { $p.Collapse() } }
   elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() }
   else { throw "cannot press $like" }
   Write-Host ("t={0,5:N1} {1}" -f $clock.Elapsed.TotalSeconds, $like); Start-Sleep -Milliseconds 200

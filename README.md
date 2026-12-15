@@ -59,9 +59,11 @@ speech recognition on your PC, and has not been tried with a real microphone yet
 
 ## Cut it
 
-Trim the ends, take out the boring middle and turn each track up or down. Each track also has a left/right balance
-and a Mono switch, so a microphone that only plays in one ear comes out in both. A full-quality copy does not re-encode the
-picture, and your original is never changed.
+Set where the clip starts and ends with the two big handles, or press I and O while it plays. Take out the boring
+middle and turn each track up or down; under More, each track also has a left/right balance and a Mono switch, so a
+microphone that only plays in one ear comes out in both. Quick trim in the Library cuts the ends without opening the
+editor. A full-quality copy does not re-encode the picture and says how far before your cut it starts. Your original
+is never changed; after saving you can move it to the trash.
 
 ![The editor with the middle of a clip cut out and a volume for game, voice chat and microphone](docs/images/editor.png)
 
@@ -108,8 +110,8 @@ extra volume, all off until you turn them on.
 ![Sound channel settings with the list of tracks in the clip](docs/images/channels.png)
 
 - Track 1 is always the mix. Your channels follow in the order you set.
-- Programs on neither the voice chat list nor the music list are left out. Settings, Sound shows the programs playing
-  sound now; click one to add it to a list.
+- The Voice chat and Music tracks each record the first running program on their list; other programs are left out.
+  Settings, Sound shows the programs playing sound now; click one to add it to a list.
 - Clips are ordinary MP4 files. Players and editors show the tracks by number, because MP4 tracks have no names here.
 - Sound from single programs needs Windows 11, or Windows 10 build 20348 or newer.
 

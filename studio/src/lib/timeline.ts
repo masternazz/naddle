@@ -1,5 +1,5 @@
 // Pure editing logic for the clip editor: no DOM, no clock. Times are seconds.
-import type { EditOutput, EditRequest, KeepRange, Shape, TrackEdit } from "./contracts";
+import type { ClipDetails, EditOutput, EditRequest, KeepRange, Shape, TrackEdit } from "./contracts";
 
 export const MIN_PART = 0.1;
 const EPS = 1e-6;
@@ -102,9 +102,50 @@ export function copyRanges(parts: Part[], keyframes: number[]): CopyRange[] {
 export const earlyStarts = (parts: Part[], keyframes: number[]) =>
   copyRanges(parts, keyframes).filter((r) => r.chosen - r.start > EPS).map((r) => r.start);
 
+/** "Start here": everything before `t` goes. Parts wholly before it are removed and the part that reaches past it
+ * starts at `t`, keeping at least MIN_PART. In a removed stretch the next part keeps its own start. */
+export function startAt(parts: Part[], t: number): Part[] {
+  const at = parts.findIndex((p) => p.end > t + EPS);
+  if (at < 0) return parts;
+  const p = parts[at];
+  const start = round(Math.max(p.start, Math.min(t, p.end - MIN_PART)));
+  if (at === 0 && start === p.start) return parts;
+  return [{ start, end: p.end }, ...parts.slice(at + 1)];
+}
+
+/** "End here": everything after `t` goes, the same way from the other side. */
+export function endAt(parts: Part[], t: number): Part[] {
+  let at = -1;
+  for (let i = 0; i < parts.length; i++) if (parts[i].start < t - EPS) at = i;
+  if (at < 0) return parts;
+  const p = parts[at];
+  const end = round(Math.min(p.end, Math.max(t, p.start + MIN_PART)));
+  if (at === parts.length - 1 && end === p.end) return parts;
+  return [...parts.slice(0, at), { start: p.start, end }];
+}
+
+/** What Save as says about a full quality copy: it starts at the keyframe before each cut, so by how much. */
+export function copyNote(parts: Part[], keyframes: number[]): string {
+  const ranges = copyRanges(parts, keyframes);
+  const most = Math.max(0, ...ranges.map((r) => r.chosen - r.start));
+  if (most <= EPS) {
+    return ranges.length > 1
+      ? "The picture is not re-encoded. Each part starts right at your cut."
+      : "The picture is not re-encoded. It starts right at your cut.";
+  }
+  const early = Math.max(0.1, Math.round(most * 10) / 10).toFixed(1);
+  return ranges.length > 1
+    ? `The picture is not re-encoded, so a part starts up to ${early} s before your cut.`
+    : `The picture is not re-encoded, so it starts ${early} s before your cut.`;
+}
+
 export function buildRequest(parts: Part[], tracks: TrackEdit[], output: EditOutput): EditRequest {
   return { keep: mergeTouching(parts).map(({ start, end }) => ({ start, end })), tracks, output };
 }
+
+/** The clip's tracks as they are: what the editor starts from and what a quick trim keeps. */
+export const unchangedTracks = (details: ClipDetails): TrackEdit[] =>
+  details.tracks.map((x) => ({ volume_percent: x.volume_percent, in_mix: x.in_mix, muted: false, clean_voice: false, mono: false, balance: 0 }));
 
 // --- Undo ---
 
@@ -156,6 +197,8 @@ export function reducePeaks(peaks: ArrayLike<number>, perSecond: number, from: n
 }
 
 export const ZOOMS = [1, 2, 4, 8, 16, 32];
+/** The heights a smaller file for sharing can have; naddle-core's `EditChoices` takes the same. */
+export const SHARE_HEIGHTS = [1080, 720, 480];
 
 /** The part of the video a vertical or square export keeps, in percent of the video's width. */
 export function cropBox(shape: Shape, videoAspect: number): { left: number; width: number } | null {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import type { AudioChannel, AudioDevice, Config, Settings } from "../../lib/contracts";
+import type { AudioChannel, AudioDevice, Config, Profile, Settings } from "../../lib/contracts";
 import { suggestChannels, withChannels, type SoundSwitches } from "../../lib/channels";
 import { api } from "../../lib/host";
 import { ChannelList } from "./ChannelList";
@@ -8,6 +8,10 @@ import { DeviceSelect } from "../DeviceSelect";
 
 /** Mirrors the limit in naddle-windows. */
 const MAX_SOUND_BYTES = 2 << 20;
+
+/** The program a profile matches, such as `aim.exe`. */
+const profileProgram = ({ matcher }: Profile) =>
+  "FileName" in matcher ? matcher.FileName : matcher.ExactPath.split(/[\\/]/).pop() ?? "";
 
 /** The sound of a saved clip: on or off, how loud, and which one. */
 export function SaveSound({ draft, setDraft }: { draft: Config; setDraft: (next: Config) => void }) {
@@ -93,6 +97,13 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
     return () => { latest.current++; };
   }, []);
 
+  // The voice chat and music lists are not offered a program on either list or a game with a profile: its sound
+  // would land on two tracks. The game being recorded without a profile is known only to the recorder, while it runs.
+  const taken = new Set(
+    [...settings.voice_programs, ...settings.music_programs, ...draft.profiles.map(profileProgram)].map((name) => name.trim().toLowerCase()),
+  );
+  const free = playing && playing.filter((name) => !taken.has(name.toLowerCase()));
+
   return (
     <>
       <fieldset>
@@ -137,17 +148,17 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
             Separate tracks for game, voice chat, music and microphone
           </label>
           <p className="note">
-            With separate tracks, programs on neither list are not recorded while a game is recorded. Add a program
-            to a list to keep it. Needs Windows 10 build 20348 or Windows 11.
+            With separate tracks, the first running program on each list gets its own track, and other programs are
+            not recorded while a game is recorded. Needs Windows 10 build 20348 or Windows 11.
           </p>
           {settings.separate_audio && (
             <>
               <ProgramPicker label="Voice chat programs, one per line" placeholder="Discord.exe" rows={4}
                 value={settings.voice_programs} onChange={(next) => set({ voice_programs: next })}
-                playing={playing} onLook={look} />
+                playing={free} onLook={look} />
               <ProgramPicker label="Music programs, one per line" placeholder="Spotify.exe" rows={2}
                 value={settings.music_programs} onChange={(next) => set({ music_programs: next })}
-                playing={playing} onLook={look} />
+                playing={free} onLook={look} />
             </>
           )}
           {suggestion.found.length > 0 && (

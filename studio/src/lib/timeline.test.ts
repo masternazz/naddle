@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  alignStart, buildRequest, commit, copyRanges, cropBox, earlyStarts, gaps, keptSeconds, mergeTouching, nextKept, parseMegabytes,
-  partIndexAt, preciseClock, reducePeaks, redo, removePart, replace, setEdge, settle, split, startHistory, tickStep, undo, visibleTicks,
+  alignStart, buildRequest, commit, copyNote, copyRanges, cropBox, earlyStarts, endAt, gaps, keptSeconds, mergeTouching, nextKept,
+  parseMegabytes, partIndexAt, preciseClock, reducePeaks, redo, removePart, replace, setEdge, settle, split, startAt, startHistory,
+  tickStep, undo, unchangedTracks, visibleTicks,
 } from "./timeline";
 
 const whole = [{ start: 0, end: 60 }];
@@ -174,5 +175,61 @@ describe("drawing", () => {
       .toEqual([20, 8, null, null, null, null]);
     expect(preciseClock(83.44)).toBe("1:23.4");
     expect(preciseClock(-2)).toBe("0:00.0");
+  });
+});
+
+describe("start here and end here", () => {
+  it("trims one part to the playhead", () => {
+    expect(startAt(whole, 5)).toEqual([{ start: 5, end: 60 }]);
+    expect(endAt(whole, 20)).toEqual([{ start: 0, end: 20 }]);
+    expect(endAt(startAt(whole, 5), 20)).toEqual([{ start: 5, end: 20 }]);
+  });
+  it("drops the parts on the far side, and leaves a removed stretch removed", () => {
+    const parts = [{ start: 0, end: 10 }, { start: 20, end: 30 }, { start: 40, end: 60 }];
+    expect(startAt(parts, 25)).toEqual([{ start: 25, end: 30 }, { start: 40, end: 60 }]);
+    expect(startAt(parts, 15)).toEqual([{ start: 20, end: 30 }, { start: 40, end: 60 }]);
+    expect(endAt(parts, 25)).toEqual([{ start: 0, end: 10 }, { start: 20, end: 25 }]);
+    expect(endAt(parts, 35)).toEqual([{ start: 0, end: 10 }, { start: 20, end: 30 }]);
+  });
+  it("keeps at least 0.1 s and changes nothing at the clip's own ends", () => {
+    expect(startAt(whole, 59.99)).toEqual([{ start: 59.9, end: 60 }]);
+    expect(endAt(whole, 0.05)).toEqual([{ start: 0, end: 0.1 }]);
+    expect(startAt(whole, 0)).toBe(whole);
+    expect(startAt(whole, 60)).toBe(whole);
+    expect(endAt(whole, 60)).toBe(whole);
+    expect(endAt(whole, 0)).toBe(whole);
+  });
+});
+
+describe("the note on a full quality copy", () => {
+  const keyframes = [0, 2, 4, 6];
+  it("says how far before the cut it starts", () => {
+    expect(copyNote([{ start: 5.4, end: 6 }], keyframes)).toBe("The picture is not re-encoded, so it starts 1.4 s before your cut.");
+    expect(copyNote([{ start: 1, end: 1.5 }, { start: 5.4, end: 6 }], keyframes))
+      .toBe("The picture is not re-encoded, so a part starts up to 1.4 s before your cut.");
+  });
+  it("says so when every part starts on a keyframe", () => {
+    expect(copyNote([{ start: 4, end: 6 }], keyframes)).toBe("The picture is not re-encoded. It starts right at your cut.");
+    expect(copyNote([{ start: 0, end: 1 }, { start: 4, end: 6 }], keyframes)).toBe("The picture is not re-encoded. Each part starts right at your cut.");
+  });
+  it("never says 0.0 s for a cut a hair after a keyframe", () => {
+    expect(copyNote([{ start: 4.01, end: 6 }], keyframes)).toBe("The picture is not re-encoded, so it starts 0.1 s before your cut.");
+  });
+});
+
+describe("a quick trim", () => {
+  it("keeps every track as the clip has it", () => {
+    const details = {
+      seconds: 30, keyframes: [0], has_mix: true,
+      tracks: [{ name: "Game", in_mix: true, volume_percent: 100 }, { name: "Microphone", in_mix: false, volume_percent: 80 }],
+    };
+    expect(buildRequest([{ start: 2, end: 20 }], unchangedTracks(details), "Copy")).toEqual({
+      keep: [{ start: 2, end: 20 }],
+      tracks: [
+        { volume_percent: 100, in_mix: true, muted: false, clean_voice: false, mono: false, balance: 0 },
+        { volume_percent: 80, in_mix: false, muted: false, clean_voice: false, mono: false, balance: 0 },
+      ],
+      output: "Copy",
+    });
   });
 });

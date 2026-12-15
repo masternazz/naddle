@@ -202,3 +202,22 @@ stand-in 0.7.1), overlay 10, recording key 4, panel 6, editor, the Library 10, a
 page showed "Playing sound now" and offered `game.exe`, and not Naddle. Tray and window passed 12 of 13, failing "again, behind another window: in front", the same Windows focus
 timing on the VM as in 0.6.0 (the code that brings Studio forward did not change). Not tried with a real game, a real
 music player or by the owner yet.
+
+## 0.8.0, 2026-12-14
+
+Trim editor: Start here and End here (I, O, [ and ]), two large handles, one row per track with More, the shortcuts on
+the buttons, Quick trim in the Library viewer, Move the original to trash after saving, the remembered Save as, size
+limit and height, and the note on how far before the cut a full quality copy starts. Sound follow-ups from 0.7: the
+voice chat and music lists offer no program that is on either list or is a game with a profile, the note says only the
+first running program of each list is recorded, and a V2 import with the music track off has no Music track. All
+automated checks pass (Rust 334, Studio 149). On VM 159 with `Naddle-Setup-0.8.0.exe`: setup 29, updater 18 (0.8.0
+to a stand-in 0.8.1), overlay 10, recording key 4, panel 6, editor (new button names and More), the Library 10, one
+output device 8 (`stems-test.ps1`; the levels matched 0.7.0's to 0.1 dB, and Studio offered none of the stand-ins
+again), and the trim editor 8 (`trim-test.ps1`): a 31.5 s clip trimmed with Shift+Right, I and O to 0:05-0:20 saved
+as a 16.0 s full quality copy ("The picture is not re-encoded, so it starts 1.0 s before your cut."), the original
+moved to the trash from the editor, and Quick trim took 5 s off the new clip's end (11.0 s). Lengths by ffprobe on
+the lead PC. The first full run failed both new checks for reasons in the test scripts, not in Naddle: a UI
+Automation focus did not give the page the keyboard, so I and O never arrived, and a notification left by an earlier
+test kept the front, so the stand-in game never came forward and no clip was saved. Both scripts now click first, as
+a person would, and passed. Tray and window passed 12 of 13, failing "again, behind another window: in front", the
+same Windows focus timing on the VM as in 0.6.0 and 0.7.0. Not tried with a real game or by the owner yet.

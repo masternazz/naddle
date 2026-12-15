@@ -83,6 +83,7 @@ export function demoApi(): Api {
         timeout_seconds: 8,
       },
     },
+    edit_choices: { share: false, max_megabytes: 20, height: 1080 },
   };
   let autostart = false;
   const hour = 3_600_000;
@@ -196,6 +197,9 @@ export function demoApi(): Api {
       cancelled = true;
     },
     closeEditor: async () => {},
+    saveEditChoices: async (choices) => {
+      config = { ...config, edit_choices: { ...choices } };
+    },
     thumbnail: async (path) => path,
     copy: async () => {},
     v2State: async () => ({
