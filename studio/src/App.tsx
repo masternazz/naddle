@@ -6,7 +6,8 @@ import { Editor } from "./pages/Editor";
 import { Library } from "./pages/Library";
 import { saveKey } from "./lib/library";
 import { Replay } from "./pages/Replay";
-import { SettingsPage } from "./pages/Settings";
+import { SettingsPage, type Tab } from "./pages/Settings";
+import { firstStart, Welcome, type WelcomeFacts } from "./pages/Welcome";
 
 const PAGES = ["Replay", "Library", "Settings"] as const;
 export type Page = (typeof PAGES)[number];
@@ -29,6 +30,8 @@ export function App() {
   const [askSettings, setAskSettings] = useState<(() => void) | null>(null);
   // The status poll below is created once; it reaches the current `leave` through this.
   const leaveRef = useRef<(go: () => void) => void>(() => undefined);
+  const [welcome, setWelcome] = useState<WelcomeFacts | null>(null);
+  const [settingsTab, setSettingsTab] = useState<Tab>("Basics");
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
   // A clip to show in the Library as soon as it is listed.
   const [want, setWant] = useState<string | null>(null);
@@ -74,6 +77,11 @@ export function App() {
   useEffect(() => {
     api.startClip().then((path) => path !== null && show(path), () => undefined);
   }, [show]);
+
+  // Fresh install: sets the recommended quality once; the card shows once (one state value).
+  useEffect(() => {
+    firstStart().then(setWelcome, (error) => setMessage({ text: String(error), failed: true }));
+  }, []);
 
   useEffect(() => {
     let status: ReturnType<typeof setInterval> | undefined;
@@ -142,6 +150,7 @@ export function App() {
               const go = () => {
                 placed.current = true;
                 closeEditor();
+                if (name === "Settings" && name !== page) setSettingsTab("Basics");
                 setPage(name);
                 setMessage(null);
               };
@@ -187,9 +196,13 @@ export function App() {
               })} />
           </>
         )}
+        {!editing && page === "Replay" && welcome && (
+          <Welcome facts={welcome} recording={["Buffering", "Saving"].includes(snapshot.status?.phase ?? "")}
+            onChange={(tab) => { setSettingsTab(tab); setPage("Settings"); setWelcome(null); }} onDone={() => setWelcome(null)} />
+        )}
         {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
         {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} saveKey={saveKey(snapshot.hotkeys)} onShow={show} />}
-        {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} onDirty={setSettingsDirty} saveRef={settingsSave} />}
+        {!editing && page === "Settings" && <SettingsPage run={run} openAt={settingsTab} voiceClipError={snapshot.status?.voice_clip_error ?? null} onDirty={setSettingsDirty} saveRef={settingsSave} />}
       </main>
       <p className={`message${message?.failed ? " failed" : ""}`} role="status" aria-live="polite">
         {message?.text}

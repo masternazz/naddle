@@ -231,3 +231,31 @@ describe("opening a clip", () => {
     await screen.findByRole("region", { name: clips[2].name });
   });
 });
+
+describe("first-start card", () => {
+  it("shows once on Replay, opens Settings on Basics, and is gone after Done", async () => {
+    const config = await api.settings();
+    let stored = { ...config, welcome_pending: true };
+    vi.spyOn(api, "settings").mockImplementation(async () => stored);
+    vi.spyOn(api, "saveSettings").mockImplementation(async (c) => { stored = c; });
+    vi.spyOn(api, "clips").mockResolvedValue([]);
+    const first = render(<App />);
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(screen.getByRole("button", { name: "Change the clip folder" }));
+    await screen.findByRole("tab", { name: "Basics" });
+    first.unmount();
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "Save replay" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Welcome" })).toBeNull();
+  });
+
+  it("closes with Done", async () => {
+    const config = await api.settings();
+    vi.spyOn(api, "settings").mockResolvedValue({ ...config, welcome_pending: true });
+    vi.spyOn(api, "saveSettings").mockResolvedValue();
+    vi.spyOn(api, "clips").mockResolvedValue([]);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("region", { name: "Welcome" })).toBeNull();
+  });
+});
