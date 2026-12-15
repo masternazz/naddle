@@ -226,17 +226,38 @@ $f = New-Object Windows.Forms.Form; $f.Text = 'Stand-in game'; $f.Width = 400; $
   Shot 'settings-picker'
   if ($dlg) {
     # The picker's visible Folder box and Select Folder button are not reachable through UI Automation (its Win32
-    # copies of them are hidden), so the path is typed as a person would: the box has the keyboard when it opens.
-    [N.U]::SetForegroundWindow([IntPtr]$dlg.Current.NativeWindowHandle) | Out-Null
-    Start-Sleep 1
-    [System.Windows.Forms.SendKeys]::SendWait($picked)
-    Start-Sleep 1
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    Start-Sleep 2
-    # Enter on a typed folder may open it rather than pick it; then one more Enter picks the folder now shown.
-    $open = [Windows.Automation.AutomationElement]::FromHandle($studio.MainWindowHandle).FindAll('Children', [Windows.Automation.Condition]::TrueCondition) |
-      Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1
-    if ($open) { Write-Output 'picker still open after one Enter'; Shot 'settings-picker-typed'; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2 }
+    # copies of them are hidden), so the path goes in as a person would: pasted into the box, which has the keyboard
+    # when it opens. Typing it is unreliable, as the box's autocomplete takes some of the keys.
+    [System.Windows.Forms.Clipboard]::SetText($picked)
+    for ($try = 1; $try -le 2; $try++) {
+      [N.U]::SetForegroundWindow([IntPtr]$dlg.Current.NativeWindowHandle) | Out-Null
+      Start-Sleep 1
+      [System.Windows.Forms.SendKeys]::SendWait('^a^v')
+      Start-Sleep 1
+      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      Start-Sleep 2
+      # Enter on a folder path opens that folder and may leave the path in the box, where another Enter would only open
+      # it again; with the box emptied, Enter picks the folder now shown.
+      $open = [Windows.Automation.AutomationElement]::FromHandle($studio.MainWindowHandle).FindAll('Children', [Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1
+      if ($open) {
+        Shot 'settings-picker-typed'
+        [N.U]::SetForegroundWindow([IntPtr]$open.Current.NativeWindowHandle) | Out-Null
+        Start-Sleep 1
+        [System.Windows.Forms.SendKeys]::SendWait('^a{DEL}')
+        Start-Sleep 1
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        Start-Sleep 2
+      }
+      if ((Value (Elem 'Clip folder*' 'Edit')) -eq $picked) { break }
+      Write-Output "try $try picked: $(Value (Elem 'Clip folder*' 'Edit'))"
+      if ($try -eq 1) {
+        Click-Window; Press 'Browse'; Start-Sleep 3
+        $dlg = [Windows.Automation.AutomationElement]::FromHandle($studio.MainWindowHandle).FindAll('Children', [Windows.Automation.Condition]::TrueCondition) |
+          Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1
+        if (-not $dlg) { break }
+      }
+    }
     Check 'the clip folder field reads the picked path' (Until 10 { (Value (Elem 'Clip folder*' 'Edit')) -eq $picked })
   }
   Press 'Discard'
