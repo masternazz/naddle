@@ -87,7 +87,8 @@ try {
   Get-Process naddle*, game -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 1
   Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
-  New-Item -ItemType Directory -Force "$root\Naddle\v3", $picked, $dir | Out-Null
+  # The test's own user folder has no Desktop, which the folder picker opens on; without one it shows an error first.
+  New-Item -ItemType Directory -Force "$root\Naddle\v3", "$root\Desktop", $picked, $dir | Out-Null
   $before = Cfg
   Check 'before the first start there is no config, or it is pending' ($null -eq $before -or $before.welcome_pending -eq $true)
   $hostp = Launch "$base\naddle-host.exe"
@@ -216,19 +217,26 @@ $f = New-Object Windows.Forms.Form; $f.Text = 'Stand-in game'; $f.Width = 400; $
   Press 'Browse'
   $dlg = $null
   for ($n = 0; $n -lt 20 -and -not $dlg; $n++) {
-    $dlg = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition) |
-      Where-Object { $_.Current.ProcessId -eq $studio.Id -and $_.Current.ClassName -eq '#32770' } | Select-Object -First 1
+    # The picker is owned by Studio's window, so UI Automation lists it as a child of that window.
+    $dlg = [Windows.Automation.AutomationElement]::FromHandle($studio.MainWindowHandle).FindAll('Children', [Windows.Automation.Condition]::TrueCondition) |
+      Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1
     if (-not $dlg) { Start-Sleep -Milliseconds 500 }
   }
-  Check 'the folder picker appears (a #32770 window of Studio)' ($null -ne $dlg)
+  Check 'the folder picker appears (a #32770 window owned by Studio)' ($null -ne $dlg)
   Shot 'settings-picker'
   if ($dlg) {
-    $edit = $dlg.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'Edit' } | Select-Object -First 1
-    $p = $null
-    if ($edit -and $edit.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $p.SetValue($picked) } else { Check 'the picker has a folder field' $false }
+    # The picker's visible Folder box and Select Folder button are not reachable through UI Automation (its Win32
+    # copies of them are hidden), so the path is typed as a person would: the box has the keyboard when it opens.
+    [N.U]::SetForegroundWindow([IntPtr]$dlg.Current.NativeWindowHandle) | Out-Null
     Start-Sleep 1
-    $select = Elem 'Select Folder' 'Button' $dlg
-    if ($select) { $select.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { Check 'the picker has Select Folder' $false }
+    [System.Windows.Forms.SendKeys]::SendWait($picked)
+    Start-Sleep 1
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Start-Sleep 2
+    # Enter on a typed folder may open it rather than pick it; then one more Enter picks the folder now shown.
+    $open = [Windows.Automation.AutomationElement]::FromHandle($studio.MainWindowHandle).FindAll('Children', [Windows.Automation.Condition]::TrueCondition) |
+      Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1
+    if ($open) { Write-Output 'picker still open after one Enter'; Shot 'settings-picker-typed'; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2 }
     Check 'the clip folder field reads the picked path' (Until 10 { (Value (Elem 'Clip folder*' 'Edit')) -eq $picked })
   }
   Press 'Discard'
