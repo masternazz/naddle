@@ -138,12 +138,17 @@ export function App() {
       <nav aria-label="Sections">
         <span className="brand">Naddle</span>
         {PAGES.map((name) => (
-          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => (name !== page || editing ? leave : (go: () => void) => go())(() => {
-              placed.current = true;
-              closeEditor();
-              setPage(name);
-              setMessage(null);
-            })}>
+          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => {
+              const go = () => {
+                placed.current = true;
+                closeEditor();
+                setPage(name);
+                setMessage(null);
+              };
+              // The page already shown has nothing to leave, so its unsaved changes are not asked about.
+              if (name === page && !editing) go();
+              else leave(go);
+            }}>
             {name}
           </button>
         ))}
