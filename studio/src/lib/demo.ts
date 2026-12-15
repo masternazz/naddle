@@ -84,6 +84,7 @@ export function demoApi(): Api {
       },
     },
     edit_choices: { share: false, max_megabytes: 20, height: 1080 },
+    welcome_pending: false,
   };
   let autostart = false;
   const hour = 3_600_000;
@@ -165,6 +166,8 @@ export function demoApi(): Api {
       { id: "cable", name: "CABLE Input (VB-Audio Virtual Cable)", input: false, default: false },
     ],
     playingPrograms: async () => ["chrome.exe", "Discord.exe", "Spotify.exe", "vlc.exe"],
+    runningPrograms: async () => ["game.exe", "chrome.exe", "Discord.exe"],
+    pickFolder: async () => null,
     clipMarkers: async (path) => (path.endsWith("clip-0.mp4") ? [12, 47] : []),
     recommendedQuality: async () => "High",
     clips: async () => clips,

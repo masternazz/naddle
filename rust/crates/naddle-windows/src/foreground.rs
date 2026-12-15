@@ -4,7 +4,7 @@ use naddle_core::GameWindow;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -17,10 +17,10 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
 };
-use windows::core::PWSTR;
+use windows::core::{BOOL, PWSTR};
 
 /// While the focus goes from one window to the other, Windows may say that none is in front.
 const HANDOVER: Duration = Duration::from_secs(1);
@@ -123,6 +123,30 @@ fn cloaked(window: HWND) -> bool {
     read.is_ok() && value != 0
 }
 
+/// The programs with a window open on the desktop, as file names such as `game.exe`: sorted, each once, without
+/// Naddle's own. For picking a game in Settings. Windows only lists the windows and says which program owns each;
+/// titles are never read and no process is opened beyond asking for its file name.
+pub fn running_programs() -> Vec<String> {
+    unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: `found` is the vector below, alive for the whole EnumWindows call.
+        unsafe {
+            if IsWindowVisible(window).as_bool()
+                && GetWindowTextLengthW(window) > 0
+                && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0
+                && !cloaked(window)
+                && let Some((_, program)) = window_owner(window.0 as isize)
+            {
+                (*(found.0 as *mut Vec<PathBuf>)).push(program);
+            }
+        }
+        true.into()
+    }
+    let mut found: Vec<PathBuf> = Vec::new();
+    // SAFETY: the callback only uses the pointer during this call.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut found as isize)) };
+    crate::wasapi::program_names(found)
+}
+
 /// The process and program that own `window` now. Windows reuses handles, so a remembered one
 /// must be checked against these before it is captured.
 pub fn window_owner(window: isize) -> Option<(u32, PathBuf)> {
@@ -178,6 +202,20 @@ pub(crate) fn fills_monitor(window: HWND) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn running_programs_are_sorted_once_each_without_naddle() {
+        let names = super::running_programs();
+        let mut sorted = names.clone();
+        sorted.sort_by_key(|name| name.to_lowercase());
+        sorted.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        assert_eq!(names, sorted);
+        assert!(
+            !names
+                .iter()
+                .any(|name| name.to_lowercase().starts_with("naddle-"))
+        );
+    }
+
     use super::*;
 
     #[test]
