@@ -39,6 +39,8 @@ try {
   Start-Sleep 3
   Open-Studio
   Start-Sleep 5
+  # Studio opens on the Library when there are clips; the mixer is on Replay.
+  Press 'Replay'; Start-Sleep 2
   Shot 'mixer'
   Press 'Tone record'; Start-Sleep 6
   Shot 'mixer-off'

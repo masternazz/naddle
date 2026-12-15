@@ -155,11 +155,12 @@ export function BasicsTab({ draft, setDraft, displays }: {
         <label>
           Clip folder (full path)
           <input required value={draft.clip_root} onChange={(e) => setDraft({ ...draft, clip_root: e.target.value })} />
-          <button type="button" onClick={async () => {
-            const picked = await api.pickFolder(draft.clip_root).catch(() => null);
-            if (picked) setDraft({ ...draft, clip_root: picked });
-          }}>Browse</button>
         </label>
+        {/* Outside the label, so the field's name is only "Clip folder (full path)". */}
+        <button type="button" onClick={async () => {
+          const picked = await api.pickFolder(draft.clip_root).catch(() => null);
+          if (picked) setDraft({ ...draft, clip_root: picked });
+        }}>Browse</button>
         <label>
           Pause recording below (GB free)
           <input type="number" min={0} step={0.5} required value={settings.reserve_bytes / GB}

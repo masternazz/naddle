@@ -119,7 +119,8 @@ try {
   $shared = $null
   for ($n = 0; $n -lt 90 -and -not $shared; $n++) { Start-Sleep 1; $shared = Saved | Where-Object { $before.FullName -notcontains $_.FullName } | Select-Object -First 1 }
   Start-Sleep 2
-  Write-Output "shared: $($shared.Name)"
+  $cut = Seconds $shared
+  Write-Output ("shared: {0}, {1:N1} s" -f $shared.Name, $cut)
   Start-Sleep 1
   $choices = EditChoices
   Write-Output ("edit_choices after a smaller file: {0}" -f ($choices | ConvertTo-Json -Compress))
@@ -128,10 +129,11 @@ try {
   Press 'Move the original to trash'
   Start-Sleep 3
   Check 'the original went to the trash' (-not (Test-Path $original.FullName) -and @(Get-ChildItem "$clips\.trash" -Recurse -Filter $original.Name).Count -eq 1)
-  Check 'the Library shows the new clip' ((Names) -contains $edited.BaseName)
+  # The Library shows the clip saved last, the smaller file; Quick trim below cuts that one.
+  Check 'the Library shows the new clip' ((Names) -contains $shared.BaseName)
   Shot 'trim-library'
 
-  # Quick trim: 5 seconds off the end of the new clip, with the end handle's keys.
+  # Quick trim: 5 seconds off the end of the smaller file, with the end handle's keys.
   # The toggle is drawn again as it opens, which UI Automation may report as an error.
   try { Press 'Quick trim' } catch { Write-Output "quick trim toggle: $_" }
   Find 'Save trimmed' | Out-Null

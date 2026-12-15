@@ -74,11 +74,12 @@ function Type-Number($n) {
 }
 function Set-Keep($n) {
   Click-Window
-  $f = Elem 'Keep the last*' 'Edit'
+  $f = Elem 'Keep the last*' 'Edit|Spinner'
   if (-not $f) { throw 'no Keep the last field' }
   Click-At $f; Type-Number $n
 }
-function Keep { [int](Value (Elem 'Keep the last*' 'Edit')) }
+# A number field is a Spinner to UI Automation.
+function Keep { [int](Value (Elem 'Keep the last*' 'Edit|Spinner')) }
 function Reopen { Get-Process naddle-studio -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Open-Studio; $script:studio = Get-Process naddle-studio | Select-Object -First 1; Start-Sleep 4 }
 
 $game = $null
