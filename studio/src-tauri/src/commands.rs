@@ -581,50 +581,12 @@ fn addon_path(name: &str) -> Outcome<PathBuf> {
     }
 }
 
-/// `program --version`, or None when it does not run, prints nothing or takes over 2 s.
-fn program_version(program: &Path) -> Option<String> {
-    use std::io::Read;
-    use std::process::Stdio;
-    use std::time::Instant;
-    let mut child = Command::new(program)
-        .arg("--version")
-        .creation_flags(0x0800_0000)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < Duration::from_secs(2) => {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    let mut text = String::new();
-    child
-        .stdout
-        .take()?
-        .take(1024)
-        .read_to_string(&mut text)
-        .ok()?;
-    let text = text.trim().to_string();
-    (status.success() && !text.is_empty()).then_some(text)
-}
-
 /// What is installed beside Studio. Reads files and runs the add-on; never uses the network.
 #[tauri::command]
 pub async fn addons() -> AddonsInfo {
     tauri::async_runtime::spawn_blocking(|| {
         let voice = addon_path("voice").ok().filter(|path| path.exists());
-        let version = voice.as_deref().and_then(program_version);
+        let version = voice.as_deref().and_then(naddle_windows::program_version);
         AddonsInfo {
             voice: AddonInfo {
                 installed: voice.is_some(),

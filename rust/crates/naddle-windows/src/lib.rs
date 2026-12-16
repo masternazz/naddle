@@ -24,6 +24,7 @@ mod nv12;
 mod overlay;
 mod overlay_paint;
 mod process_audio;
+mod program;
 mod recorder;
 mod recycle;
 mod screen;
@@ -62,6 +63,7 @@ pub use overlay_paint::write_overlay_sheet;
 pub use process_audio::{
     ProbeReport, probe as probe_process_audio, supported as process_audio_supported,
 };
+pub use program::program_version;
 pub use recorder::{Clip, Recorder, RecorderOptions, Started, Stats};
 pub use recycle::recycle;
 pub use screen::SourceHandle;

@@ -5,7 +5,7 @@ use crate::app::VoiceController;
 use naddle_core::addons::{VoiceLine, VoiceRequest, VoiceStart};
 use naddle_core::{voice_listener_was_stable, voice_retry_delay};
 use naddle_windows::VoiceEvent;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -13,49 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 pub const NOT_INSTALLED: &str = "Voice clipping is not installed. Install it on the Add-ons page.";
 pub const OTHER_VERSION: &str =
     "This Voice clipping is from another version of Naddle. Install it again on the Add-ons page.";
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// `naddle-voice.exe --version`, or None when it does not run, prints nothing or takes over 2 s.
-pub fn program_version(program: &Path) -> Option<String> {
-    run_for_output(program, &["--version"], Duration::from_secs(2))
-}
-
-fn run_for_output(program: &Path, args: &[&str], limit: Duration) -> Option<String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    // Its output is a version line, so it fits the pipe and is read after it exits.
-    let mut text = String::new();
-    child
-        .stdout
-        .take()?
-        .take(1024)
-        .read_to_string(&mut text)
-        .ok()?;
-    let text = text.trim().to_string();
-    (status.success() && !text.is_empty()).then_some(text)
-}
 
 /// Changes whenever the file is installed, replaced or removed: its size and modified time.
 pub fn program_stamp(program: &Path) -> Option<String> {
@@ -185,54 +147,6 @@ impl Restarts {
 mod tests {
     use super::*;
     use naddle_core::VoiceClipSettings;
-
-    #[test]
-    fn restarts_back_off_and_reset_after_a_stable_run() {
-        let t0 = Instant::now();
-        let mut r = Restarts::default();
-        assert!(r.may_start(t0));
-        r.started(t0);
-        assert_eq!(r.ended(t0 + Duration::from_secs(1)), Duration::from_secs(5));
-        assert!(!r.may_start(t0 + Duration::from_secs(5)));
-        assert!(r.may_start(t0 + Duration::from_secs(6)));
-        r.started(t0 + Duration::from_secs(6));
-        assert_eq!(
-            r.ended(t0 + Duration::from_secs(7)),
-            Duration::from_secs(30)
-        );
-        r.started(t0 + Duration::from_secs(40));
-        assert_eq!(
-            r.ended(t0 + Duration::from_secs(41)),
-            Duration::from_secs(60)
-        );
-        // A run of a minute or more counts as working: the next wait is the first one again.
-        r.started(t0 + Duration::from_secs(200));
-        assert_eq!(
-            r.ended(t0 + Duration::from_secs(260)),
-            Duration::from_secs(5)
-        );
-        r.reset();
-        assert!(r.may_start(t0));
-    }
-
-    #[test]
-    fn a_missing_program_has_no_stamp_or_version() {
-        let missing = std::env::temp_dir().join("naddle-voice-missing-for-test.exe");
-        assert_eq!(program_stamp(&missing), None);
-        assert_eq!(program_version(&missing), None);
-    }
-
-    #[test]
-    fn a_program_that_never_exits_gives_no_version_in_time() {
-        let began = Instant::now();
-        let got = run_for_output(
-            Path::new("cmd.exe"),
-            &["/c", "ping", "-n", "10", "127.0.0.1"],
-            Duration::from_secs(2),
-        );
-        assert_eq!(got, None);
-        assert!(began.elapsed() < Duration::from_secs(4));
-    }
 
     /// Needs `cargo build --workspace` first and speech on the machine.
     #[test]

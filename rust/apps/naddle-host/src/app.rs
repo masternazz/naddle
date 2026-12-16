@@ -1,15 +1,14 @@
 //! Wires the Host together and runs it until the user quits.
 
 use crate::tray_view::{length, tray_view};
-use crate::voice_child::{
-    ChildVoice, NOT_INSTALLED, OTHER_VERSION, Restarts, program_stamp, program_version,
-};
+use crate::voice_child::{ChildVoice, NOT_INSTALLED, OTHER_VERSION, Restarts, program_stamp};
 use crate::{CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal};
 use naddle_core::addons::{VOICE_PROGRAM, VoiceStart};
 use naddle_core::{
     Chord, GameWindow, HostStatus, HotkeyAction, PendingAutoNames, RecorderPhase, Settle,
 };
 use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
+use naddle_windows::program_version;
 use naddle_windows::{
     ShellEvent, TrayAction, TrayView, VoiceClipper, VoiceEvent, VoiceListenerConfig,
 };
