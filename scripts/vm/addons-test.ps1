@@ -6,7 +6,7 @@
 # shot-addons-*.png. Never run on a real PC: it installs, clicks, stops and starts Naddle.
 #
 # Needs in C:\naddle (with studio-common.ps1 and this script):
-#   naddle-voice.exe                       the built add-on (cargo build --release -p naddle-voice).
+#   addon\naddle-voice.exe                the built add-on (not beside the setup) (cargo build --release -p naddle-voice).
 #   update\Naddle-Setup-<X.Y.(Z+1)>.exe     the stand-in setup of the next version (only one there), made as
 #                                          update-test.ps1 describes, for the update check.
 #   Naddle-Setup-<X.Y.Z>.exe              installed first, always (the fake release is v<X.Y.Z>-alpha.1); it
@@ -133,6 +133,7 @@ try {
   $p = Start-Process $old -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
   $null = $p.Handle; $p.WaitForExit()
   Check "setup installed ($(Installed))" ($p.ExitCode -eq 0 -and (Installed) -and (Test-Path "$target\naddle-host.exe"))
+  Check 'setup alone installs no add-on' (-not (Test-Path "$target\naddle-voice.exe"))
   Start-Sleep 4
 
   $info = (Get-Item "$target\naddle-host.exe").VersionInfo.ProductVersion
@@ -141,7 +142,7 @@ try {
   $V2 = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)"
   $setup2 = "C:\naddle\update\Naddle-Setup-$V2.exe"
   Write-Output "running version $V, update to $V2"
-  Check 'built add-on, update setup and doctor found' ((Test-Path C:\naddle\naddle-voice.exe) -and (Test-Path $setup2) -and (Test-Path "$target\naddle-doctor.exe"))
+  Check 'built add-on, update setup and doctor found' ((Test-Path C:\naddle\addon\naddle-voice.exe) -and (Test-Path $setup2) -and (Test-Path "$target\naddle-doctor.exe"))
 
   # Start clean: no add-on in the install folder, the recorder and Studio fresh from it.
   Get-Process naddle-studio, naddle-voice, naddle-host -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -168,7 +169,7 @@ try {
 
   Remove-Item $site -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory $site | Out-Null
-  Copy-Item C:\naddle\naddle-voice.exe "$site\voice"
+  Copy-Item C:\naddle\addon\naddle-voice.exe "$site\voice"
   $good = Hash "$site\voice"
   $server = Start-Job -ArgumentList $site -ScriptBlock {
     param($site)
@@ -275,7 +276,7 @@ try {
     Shot 'addons-reinstall'
   }
   Check 'install again before update' $again
-  $bytes = [IO.File]::ReadAllBytes('C:\naddle\naddle-voice.exe') + (New-Object byte[] 16)
+  $bytes = [IO.File]::ReadAllBytes('C:\naddle\addon\naddle-voice.exe') + (New-Object byte[] 16)
   [IO.File]::WriteAllBytes("$site\voice", $bytes)
   $newer = Hash "$site\voice"
   Copy-Item $setup2 "$site\setup" -Force
