@@ -10,7 +10,7 @@ export const COSTS: Record<"overlay" | "cleanup" | "voice", Cost | null> = {
   voice: { memory: "11 MB", cpu: "0.4%", on: VM },
 };
 /** The download size of naddle-voice.exe, written from the built file at release time; null until then. */
-export const VOICE_SIZE: string | null = null;
+export const VOICE_SIZE: string | null = "0.6 MB";
 export function costLine(cost: Cost | null): string {
   return cost ? `Cost when on: ${cost.memory} memory and ${cost.cpu} CPU, measured on ${cost.on}.` : "Cost when on: not measured yet.";
 }

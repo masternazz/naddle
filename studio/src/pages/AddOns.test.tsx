@@ -49,7 +49,7 @@ it("installs, then turns Voice clipping on and shows the switch", async () => {
     onProgress(0.5);
     add.mockResolvedValue(present);
   });
-  expect(await screen.findByText("Download size: not measured yet. Version 0.10.0.")).toBeTruthy();
+  expect(await screen.findByText("Download: 0.6 MB. Version 0.10.0.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Install" }));
   await screen.findByRole("button", { name: "Remove" });
   expect(install).toHaveBeenCalledWith("voice", expect.any(Function));
@@ -131,5 +131,5 @@ it("hides the download line until the version is known", async () => {
   render(<AddOnsPage run={run} voiceError={null} />);
   await screen.findByRole("button", { name: "Install" });
   expect(screen.queryByText(/Version null/)).toBeNull();
-  expect(screen.queryByText(/Download size/)).toBeNull();
+  expect(screen.queryByText(/^Download/)).toBeNull();
 });
