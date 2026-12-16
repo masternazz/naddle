@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, within, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { api } from "./lib/host";
@@ -72,10 +72,105 @@ describe("session recording", () => {
   });
 });
 
+describe("navigation", () => {
+  it("has no Profiles page", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: "Settings" });
+    expect(screen.queryByRole("button", { name: "Profiles" })).toBeNull();
+  });
+});
+
+describe("leaving Settings with unsaved changes", () => {
+  const edit = async (to = "45") => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const keep = (await screen.findByLabelText(/Keep the last/)) as HTMLInputElement;
+    const old = keep.value;
+    fireEvent.change(keep, { target: { value: to } });
+    return { old };
+  };
+  const dialog = () => screen.queryByRole("alertdialog", { name: "Save your settings?" });
+  const inDialog = (name: string) => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name }));
+  const nav = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("Stay keeps Settings and the edit", async () => {
+    await edit();
+    nav("Library");
+    expect(dialog()!.textContent).toContain("Save your changes to the settings before you go?");
+    // The focus goes to Stay, which also scrolls the question into view.
+    expect(document.activeElement).toBe(within(dialog()!).getByRole("button", { name: "Stay" }));
+    inDialog("Stay");
+    expect(dialog()).toBeNull();
+    expect((screen.getByLabelText(/Keep the last/) as HTMLInputElement).value).toBe("45");
+  });
+
+  it("Discard leaves without saving", async () => {
+    const save = vi.spyOn(api, "saveSettings");
+    save.mockClear();
+    const { old } = await edit();
+    nav("Library");
+    inDialog("Discard");
+    expect(save).not.toHaveBeenCalled();
+    nav("Settings");
+    expect(((await screen.findByLabelText(/Keep the last/)) as HTMLInputElement).value).toBe(old);
+  });
+
+  it("Save saves and leaves", async () => {
+    const save = vi.spyOn(api, "saveSettings");
+    save.mockClear();
+    await edit();
+    nav("Library");
+    inDialog("Save");
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][0].defaults.replay_seconds).toBe(45);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-current")).toBe("page"));
+  });
+
+  it("a failed save keeps Settings open with the error", async () => {
+    vi.spyOn(api, "saveSettings").mockRejectedValueOnce("disk full");
+    await edit("50");
+    nav("Library");
+    inDialog("Save");
+    await screen.findByText(/disk full/);
+    expect((screen.getByLabelText(/Keep the last/) as HTMLInputElement).value).toBe("50");
+    expect(dialog()).toBeNull();
+    expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("pressing the page you are on does nothing", async () => {
+    await edit("55");
+    nav("Settings");
+    expect(dialog()).toBeNull();
+  });
+
+  it("asks when the recorder wants a clip shown", async () => {
+    const clips = await api.clips();
+    const now = await api.status();
+    const asking = (id: number) => ({ ...now, status: { ...now.status!, show_clip: { id, path: clips[2].path } } });
+    const status = vi.spyOn(api, "status").mockResolvedValue(asking(1));
+    await edit("60");
+    status.mockResolvedValue(asking(2));
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(dialog()).toBeTruthy());
+    status.mockRestore();
+  });
+
+  it("does not ask without changes or when switching tabs", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await screen.findByLabelText(/Keep the last/);
+    fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+    nav("Library");
+    expect(dialog()).toBeNull();
+    expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-current")).toBe("page");
+  });
+});
+
 describe("V2 import", () => {
   it("cannot import until the summary has been confirmed, and can be undone", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Advanced" }));
     fireEvent.click(await screen.findByRole("button", { name: "Review import" }));
     const apply = screen.getByRole("button", { name: "Import V2 settings" });
     expect(apply).toHaveProperty("disabled", true);
@@ -136,5 +231,33 @@ describe("opening a clip", () => {
     status.mockResolvedValue(asking(5, clips[2].path));
     fireEvent(document, new Event("visibilitychange"));
     await screen.findByRole("region", { name: clips[2].name });
+  });
+});
+
+describe("first-start card", () => {
+  it("shows once on Replay, opens Settings on Basics, and is gone after Done", async () => {
+    const config = await api.settings();
+    let stored = { ...config, welcome_pending: true };
+    vi.spyOn(api, "settings").mockImplementation(async () => stored);
+    vi.spyOn(api, "saveSettings").mockImplementation(async (c) => { stored = c; });
+    vi.spyOn(api, "clips").mockResolvedValue([]);
+    const first = render(<App />);
+    await screen.findByRole("region", { name: "Welcome" });
+    fireEvent.click(screen.getByRole("button", { name: "Change the clip folder" }));
+    expect((await screen.findByRole("tab", { name: "Basics" })).getAttribute("aria-selected")).toBe("true");
+    first.unmount();
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "Save replay" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Welcome" })).toBeNull();
+  });
+
+  it("closes with Done", async () => {
+    const config = await api.settings();
+    vi.spyOn(api, "settings").mockResolvedValue({ ...config, welcome_pending: true });
+    vi.spyOn(api, "saveSettings").mockResolvedValue();
+    vi.spyOn(api, "clips").mockResolvedValue([]);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("region", { name: "Welcome" })).toBeNull();
   });
 });

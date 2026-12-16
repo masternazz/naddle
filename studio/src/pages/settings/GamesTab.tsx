@@ -1,6 +1,6 @@
-import type { Run } from "../App";
-import type { Overrides, Profile } from "../lib/contracts";
-import { useConfig } from "./useConfig";
+import { useEffect, useState } from "react";
+import { api } from "../../lib/host";
+import type { Config, Overrides, Profile, Settings } from "../../lib/contracts";
 
 const INHERIT: Overrides = {
   replay_seconds: null,
@@ -17,22 +17,47 @@ const heightShown = (height: Overrides["output_height"]) =>
 const heightFrom = (value: string): Overrides["output_height"] =>
   value === "" ? null : value === "native" ? "Native" : { Height: Number(value) };
 
-export function Profiles({ run }: { run: Run }) {
-  const { draft, setDraft, changed, discard, save } = useConfig(run);
-  if (!draft) return <p className="empty">Loading profiles…</p>;
+export function GamesTab({ draft, setDraft }: { draft: Config; setDraft: (next: Config) => void }) {
   const profiles = draft.profiles;
   const update = (next: Profile[]) => setDraft({ ...draft, profiles: next });
   const edit = (index: number, change: Partial<Profile>) =>
     update(profiles.map((profile, i) => (i === index ? { ...profile, ...change } : profile)));
   const defaults = draft.defaults;
+  const setDefaults = (edit: Partial<Settings>) => setDraft({ ...draft, defaults: { ...defaults, ...edit } });
+
+  const [running, setRunning] = useState<string[] | null>(null);
+  const look = () => { api.runningPrograms().then(setRunning, () => setRunning([])); };
+  useEffect(() => { look(); }, []);
+  const known = new Set(profiles.map((p) => ("FileName" in p.matcher ? p.matcher.FileName : p.matcher.ExactPath.split(/[\\/]/).pop() ?? "").toLowerCase()));
+  const offered = (running ?? []).filter((name) => !known.has(name.toLowerCase()));
+  const add = (program: string) => update([...profiles, {
+    name: program.replace(/\.exe$/i, ""), matcher: { FileName: program }, overrides: INHERIT,
+  }]);
 
   return (
-    <form className="form" onSubmit={(e) => { e.preventDefault(); save(); }}>
-      <h1>Profiles</h1>
+    <>
       <p className="note">
         A profile gives one program its own settings, and lets Auto Game record it even in a window. Empty fields use
         your normal settings.
       </p>
+
+      <fieldset>
+        <legend>Add a game</legend>
+        {running !== null && (
+          <div role="group" aria-label="Running now">
+            <h3>Running now</h3>
+            {offered.map((name) => (
+              <button key={name} type="button" onClick={() => add(name)}>{name}</button>
+            ))}
+            {offered.length === 0 && <p className="note">No other program has a window open.</p>}
+          </div>
+        )}
+        <button type="button" onClick={look}>Look again</button>
+        <button type="button"
+          onClick={() => update([...profiles, { name: "", matcher: { FileName: "" }, overrides: INHERIT }])}>
+          Type a name instead
+        </button>
+      </fieldset>
 
       {profiles.map((profile, index) => {
         const program = "FileName" in profile.matcher ? profile.matcher.FileName : profile.matcher.ExactPath;
@@ -122,14 +147,14 @@ export function Profiles({ run }: { run: Run }) {
         );
       })}
 
-      <button type="button"
-        onClick={() => update([...profiles, { name: "", matcher: { FileName: "" }, overrides: INHERIT }])}>
-        Add profile
-      </button>
-      <div className="savebar">
-        <button type="submit" className="primary" disabled={!changed}>Save profiles</button>
-        <button type="button" disabled={!changed} onClick={discard}>Discard</button>
-      </div>
-    </form>
+      <fieldset>
+        <legend>Never record</legend>
+        <label>
+          Programs Auto Game ignores, one per line
+          <textarea rows={3} placeholder="chat.exe" value={defaults.excluded_executables.join("\n")}
+            onChange={(e) => setDefaults({ excluded_executables: e.target.value.split("\n") })} />
+        </label>
+      </fieldset>
+    </>
   );
 }

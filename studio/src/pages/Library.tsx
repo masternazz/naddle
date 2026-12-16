@@ -225,7 +225,7 @@ export function Library({ clips, run, onEdit, want, onWanted, saveKey, onShow }:
     const step = STEPS[e.key];
     if (step === undefined || order.length === 0) return;
     const target = e.target as HTMLElement;
-    if (/INPUT|SELECT|TEXTAREA|VIDEO/.test(target.tagName ?? "") || target.closest?.("[role=slider]")) return;
+    if (/INPUT|SELECT|TEXTAREA|VIDEO/.test(target.tagName ?? "") || target.closest?.("[role=slider], .quick")) return;
     e.preventDefault();
     const at = order.findIndex((clip) => clip.path === selected);
     const next = order[at < 0 ? 0 : Math.min(order.length - 1, Math.max(0, at + step))];

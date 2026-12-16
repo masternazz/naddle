@@ -373,7 +373,22 @@ describe("leaving the editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByRole("alertdialog")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Leave" }));
-    await screen.findByRole("tab", { name: "General" });
+    await screen.findByRole("tab", { name: "Basics" });
+  });
+
+  it("Leave from a recorder request closes the dirty editor and shows the clip", async () => {
+    const clips = await api.clips();
+    const now = await api.status();
+    const asking = (id: number) => ({ ...now, status: { ...now.status!, show_clip: { id, path: clips[2].path } } });
+    const status = vi.spyOn(api, "status").mockResolvedValue(asking(1));
+    await editFirstClip();
+    fireEvent.click(row("Game").getByRole("button", { name: "Mute" }));
+    status.mockResolvedValue(asking(2));
+    fireEvent(document, new Event("visibilitychange"));
+    await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+    await screen.findByRole("region", { name: clips[2].name });
+    status.mockRestore();
   });
 
   it("does not ask after the edits are saved", async () => {

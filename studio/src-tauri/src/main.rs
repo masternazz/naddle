@@ -61,6 +61,8 @@ fn main() {
             commands::list_displays,
             commands::list_audio_devices,
             commands::playing_programs,
+            commands::running_programs,
+            commands::pick_folder,
             commands::recommended_quality,
             commands::v2_state,
             commands::v2_import,

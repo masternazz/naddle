@@ -160,7 +160,7 @@ fn session_programs() -> Result<Vec<PathBuf>, CapabilityError> {
 }
 
 /// File names, each once, sorted as people read them, without Naddle's own.
-fn program_names(images: Vec<PathBuf>) -> Vec<String> {
+pub(crate) fn program_names(images: Vec<PathBuf>) -> Vec<String> {
     let mut names: Vec<String> = images
         .iter()
         .filter_map(|image| image.file_name()?.to_str().map(String::from))

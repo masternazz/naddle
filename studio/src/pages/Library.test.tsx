@@ -206,6 +206,17 @@ describe("empty", () => {
 });
 
 describe("quick trim", () => {
+  it("keeps the arrow keys when a button inside it has the focus", async () => {
+    await page();
+    fireEvent.click(await screen.findByRole("button", { name: /^clip 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Quick trim" }));
+    const trim = within(await screen.findByRole("region", { name: "Quick trim" }));
+    // Cancel only shows while saving, so the Save trimmed button stands in for it: any button inside Quick trim.
+    const button = await trim.findByRole("button", { name: "Save trimmed" });
+    button.focus();
+    fireEvent.keyDown(button, { key: "ArrowRight" });
+    expect(screen.getByRole("region", { name: "Deadlock clip 1" })).toBeTruthy();
+  });
   it("cuts the end with the keyboard and saves a full quality copy with every track as it is", async () => {
     Object.defineProperty(HTMLMediaElement.prototype, "currentTime", { configurable: true, get: () => 0, set: () => undefined });
     const original = (await api.clips())[0].path;

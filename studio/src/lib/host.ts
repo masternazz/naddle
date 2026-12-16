@@ -18,6 +18,8 @@ export interface Api {
   audioDevices(): Promise<AudioDevice[]>;
   /** File names of the programs Windows lists as playing sound now, as its volume mixer does. Local. */
   playingPrograms(): Promise<string[]>;
+  runningPrograms(): Promise<string[]>;
+  pickFolder(start: string): Promise<string | null>;
   clipMarkers(path: string): Promise<number[]>;
   recommendedQuality(): Promise<QualityPreset>;
   clips(): Promise<Clip[]>;
@@ -75,6 +77,8 @@ const tauriApi: Api = {
   displays: () => invoke("list_displays"),
   audioDevices: () => invoke("list_audio_devices"),
   playingPrograms: () => invoke("playing_programs"),
+  runningPrograms: () => invoke("running_programs"),
+  pickFolder: (start) => invoke("pick_folder", { start }),
   clipMarkers: (path) => invoke("clip_markers", { path }),
   recommendedQuality: () => invoke("recommended_quality"),
   clips: () => invoke("list_clips"),

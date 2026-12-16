@@ -221,3 +221,28 @@ Automation focus did not give the page the keyboard, so I and O never arrived, a
 test kept the front, so the stand-in game never came forward and no clip was saved. Both scripts now click first, as
 a person would, and passed. Tray and window passed 12 of 13, failing "again, behind another window: in front", the
 same Windows focus timing on the VM as in 0.6.0 and 0.7.0. Not tried with a real game or by the owner yet.
+
+## 0.9.0, 2026-12-14
+
+Settings: five tabs (Basics, Keys & overlay, Sound, Games, Advanced) with the Profiles page as the Games tab, games
+picked from the programs with a window open, Browse for the clip folder, Save, Discard or Stay when leaving Settings
+with unsaved changes, the restart note only when saving restarts the buffer, and a first-start card after Naddle sets
+the quality recommended for the PC. Also: the Library's arrow keys no longer act while Quick trim has the focus. All
+automated checks pass (Rust 336, Studio 179). On VM 159 with `Naddle-Setup-0.9.0.exe`: setup 29, updater 18 (0.9.0 to
+a stand-in 0.9.1), tray and window 13 (12 in the last full run, failing "in front" once, the VM's focus timing
+seen since 0.6.0; 13 on a rerun), overlay 10, recording key 4, panel 6, editor, the Library 10, one output device 8, the trim
+editor 9 (`trim-test.ps1` now also reads the remembered Save as back: full quality copy, then smaller file for
+sharing; Quick trim then cut the smaller file, about 15 s, to 10.0 s), the mixer check (Start with Windows on Basics,
+noise suppression on Sound, saved), and Settings 30 (`settings-test.ps1`, on a fresh data folder, three runs in a row): the card showed,
+the VM's quality was set to Low with `welcome_pending` false and the same values in Settings, not Custom; no card on
+the next start; the five tabs in order; the restart note came with a changed Keep the last and went when it was put
+back; leaving asked Save your settings? and Stay, Discard (file unchanged) and Save (file written) did what they say;
+Running now offered the stand-in game and pressing it added its profile; Browse opened the Windows folder picker over
+Studio, and a folder pasted into it came back into the field. The first full run found problems in the new and changed checks,
+all in the scripts (a number field is a Spinner to UI Automation, the mixer is on Replay, the folder picker is a child
+of Studio's window), and one in Studio: Browse sat inside the clip folder's label, so a screen reader heard "Clip
+folder (full path) Browse"; it now sits beside the field. The final review then moved the focus to Stay when the leave question opens, so the question scrolls into view
+on a long tab, and made the card say "picked for this PC" only when it was. The last full run, on the setup built after
+that, passed everything above except one tray focus miss and the folder picker step: the picker's autocomplete took
+keys from a typed path, so the check now pastes it and empties the box before picking. Not tried
+with a real game or by the owner yet.

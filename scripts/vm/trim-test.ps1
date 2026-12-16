@@ -22,6 +22,7 @@ function Seconds($file) {
   [double]$folder.ParseName($file.Name).ExtendedProperty('System.Media.Duration') / 1e7
 }
 # Shift held for each press: the editor's arrow keys and a handle's step a second with it.
+function EditChoices { (Get-Content "$root\Naddle\v3\config.json" -Raw | ConvertFrom-Json).edit_choices }
 function Shifted($code, $times) { for ($i = 0; $i -lt $times; $i++) { Key 0x10 $false; Tap $code; Key 0x10 $true } }
 Add-Type -Name W -Namespace N -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -104,14 +105,35 @@ try {
   # A full quality copy starts at the keyframe at or before 0:05 (one every 2 s), so it can be up to 2 s longer.
   Check 'the copy is 15 to 17 seconds long' ($cut -gt 14.8 -and $cut -lt 17.2)
   Shot 'trim-saved'
+  # Studio writes the Save as it was used into config.json (edit_choices: share, max_megabytes, height).
+  Start-Sleep 1
+  $choices = EditChoices
+  Write-Output ("edit_choices after a full quality copy: {0}" -f ($choices | ConvertTo-Json -Compress))
+  Check 'the editor remembers Save as (full quality copy)' ($choices -and $choices.share -eq $false)
+  # Once more, as a smaller file for sharing (it makes one more clip; the checks below look at their own clips).
+  Press 'Smaller file for sharing'
+  Start-Sleep 1
+  $before = Saved
+  Press 'Save as a new clip'
+  # 'Show clip' is on screen from the first save already, so wait for the new file itself.
+  $shared = $null
+  for ($n = 0; $n -lt 90 -and -not $shared; $n++) { Start-Sleep 1; $shared = Saved | Where-Object { $before.FullName -notcontains $_.FullName } | Select-Object -First 1 }
+  Start-Sleep 2
+  $cut = Seconds $shared
+  Write-Output ("shared: {0}, {1:N1} s" -f $shared.Name, $cut)
+  Start-Sleep 1
+  $choices = EditChoices
+  Write-Output ("edit_choices after a smaller file: {0}" -f ($choices | ConvertTo-Json -Compress))
+  Check 'the editor remembers Save as (smaller file for sharing)' ($choices -and $choices.share -eq $true)
 
   Press 'Move the original to trash'
   Start-Sleep 3
   Check 'the original went to the trash' (-not (Test-Path $original.FullName) -and @(Get-ChildItem "$clips\.trash" -Recurse -Filter $original.Name).Count -eq 1)
-  Check 'the Library shows the new clip' ((Names) -contains $edited.BaseName)
+  # The Library shows the clip saved last, the smaller file; Quick trim below cuts that one.
+  Check 'the Library shows the new clip' ((Names) -contains $shared.BaseName)
   Shot 'trim-library'
 
-  # Quick trim: 5 seconds off the end of the new clip, with the end handle's keys.
+  # Quick trim: 5 seconds off the end of the smaller file, with the end handle's keys.
   # The toggle is drawn again as it opens, which UI Automation may report as an error.
   try { Press 'Quick trim' } catch { Write-Output "quick trim toggle: $_" }
   Find 'Save trimmed' | Out-Null

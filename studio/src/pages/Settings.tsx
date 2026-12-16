@@ -2,19 +2,31 @@ import { useEffect, useRef, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
 import type { AudioChannel, AudioDevice, Display } from "../lib/contracts";
-import { GeneralTab } from "./settings/GeneralTab";
+import { BasicsTab } from "./settings/BasicsTab";
+import { GamesTab } from "./settings/GamesTab";
+import { KeysTab } from "./settings/KeysTab";
 import { AdvancedTab } from "./settings/AdvancedTab";
 import type { SoundSwitches } from "../lib/channels";
 import { SoundTab } from "./settings/SoundTab";
 import { voiceClipInvalid } from "./settings/VoiceClipSection";
+import { needsRestart } from "../lib/restart";
 import { useConfig } from "./useConfig";
 
-const TABS = ["General", "Sound", "Advanced"] as const;
+export const TABS = ["Basics", "Keys & overlay", "Sound", "Games", "Advanced"] as const;
+export type Tab = (typeof TABS)[number];
 
 /** `voiceClipError` comes from the status the app polls, so it stays current while Settings is open. */
-export function SettingsPage({ run, voiceClipError = null }: { run: Run; voiceClipError?: string | null }) {
-  const { draft, setDraft, reload, changed, discard, save } = useConfig(run);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("General");
+export function SettingsPage({ run, voiceClipError = null, openAt, onDirty, saveRef }: {
+  run: Run;
+  voiceClipError?: string | null;
+  openAt?: Tab;
+  /** Told whether there are unsaved changes, so the app can ask before leaving. */
+  onDirty?: (dirty: boolean) => void;
+  /** Filled with this page's save, so the app can save from its own question. */
+  saveRef?: { current: (() => Promise<boolean>) | null };
+}) {
+  const { saved, draft, setDraft, reload, changed, discard, save } = useConfig(run);
+  const [tab, setTab] = useState<Tab>(openAt ?? "Basics");
   const [displays, setDisplays] = useState<Display[]>([]);
   const [devices, setDevices] = useState<AudioDevice[] | null>(null);
   // The channel list last edited, so Automatic and back does not lose it.
@@ -28,6 +40,13 @@ export function SettingsPage({ run, voiceClipError = null }: { run: Run; voiceCl
     api.audioDevices().then(setDevices, () => undefined);
     api.status().then((snapshot) => setTaken(snapshot.status?.unavailable_hotkeys ?? []), () => setTaken([]));
   }, []);
+  useEffect(() => { onDirty?.(changed); }, [changed, onDirty]);
+  useEffect(() => () => { onDirty?.(false); }, [onDirty]);
+  useEffect(() => {
+    if (!saveRef) return;
+    saveRef.current = save;
+    return () => { saveRef.current = null; };
+  });
   if (!draft) return <p className="empty">Loading settings…</p>;
 
   return (
@@ -42,24 +61,16 @@ export function SettingsPage({ run, voiceClipError = null }: { run: Run; voiceCl
         ))}
       </div>
 
-      {tab === "General" && (
-        <GeneralTab
-          draft={draft}
-          setDraft={setDraft}
-          displays={displays}
-          taken={taken}
-          voiceClipError={voiceClipError}
-          run={run}
-          reload={reload}
-        />
-      )}
+      {tab === "Basics" && <BasicsTab draft={draft} setDraft={setDraft} displays={displays} />}
+      {tab === "Keys & overlay" && <KeysTab draft={draft} setDraft={setDraft} taken={taken} voiceClipError={voiceClipError} />}
       {tab === "Sound" && <SoundTab draft={draft} setDraft={setDraft} devices={devices} kept={keptChannels} switches={keptSwitches} />}
-      {tab === "Advanced" && <AdvancedTab draft={draft} setDraft={setDraft} devices={devices} />}
+      {tab === "Games" && <GamesTab draft={draft} setDraft={setDraft} />}
+      {tab === "Advanced" && <AdvancedTab draft={draft} setDraft={setDraft} run={run} reload={reload} />}
 
       <div className="savebar">
         <button type="submit" className="primary" disabled={!changed || draft.hotkeys.some((binding) => !binding.keys) || voiceClipInvalid(draft.voice_clip)}>Save settings</button>
         <button type="button" disabled={!changed} onClick={discard}>Discard</button>
-        <span className="note">Changing capture or quality restarts the buffer.</span>
+        {saved && needsRestart(saved, draft) && <span className="note">Saving these changes restarts the buffer, so the replay starts over.</span>}
       </div>
     </form>
   );

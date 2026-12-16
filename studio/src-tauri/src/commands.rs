@@ -264,7 +264,10 @@ pub async fn v2_import(app: AppHandle) -> Outcome<()> {
     if !backup.exists() {
         LocalStore::save_atomic(&backup, &load_config()?).map_err(text)?;
     }
-    save_settings(app, found.config).await
+    let mut config = found.config;
+    // The person has already been through the first start; an import must not show the card again.
+    config.welcome_pending = false;
+    save_settings(app, config).await
 }
 
 #[tauri::command]
@@ -326,6 +329,27 @@ pub async fn playing_programs() -> Vec<String> {
     tauri::async_runtime::spawn_blocking(naddle_windows::playing_programs)
         .await
         .unwrap_or_default()
+}
+
+/// Programs with a window open, for picking a game. Empty if Windows cannot be asked.
+#[tauri::command]
+pub async fn running_programs() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(naddle_windows::running_programs)
+        .await
+        .unwrap_or_default()
+}
+
+/// The folder the person picks, or None when they cancel. The picker sits over Studio's window.
+#[tauri::command]
+pub async fn pick_folder(window: tauri::WebviewWindow, start: String) -> Option<String> {
+    let owner = window.hwnd().map(|handle| handle.0 as isize).unwrap_or(0);
+    tauri::async_runtime::spawn_blocking(move || {
+        naddle_windows::pick_folder(owner, Path::new(&start))
+    })
+    .await
+    .ok()
+    .flatten()
+    .map(|path| path.display().to_string())
 }
 
 #[tauri::command]

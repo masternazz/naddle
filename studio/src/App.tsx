@@ -5,11 +5,11 @@ import { PHASES } from "./lib/format";
 import { Editor } from "./pages/Editor";
 import { Library } from "./pages/Library";
 import { saveKey } from "./lib/library";
-import { Profiles } from "./pages/Profiles";
 import { Replay } from "./pages/Replay";
-import { SettingsPage } from "./pages/Settings";
+import { SettingsPage, type Tab } from "./pages/Settings";
+import { firstStart, Welcome, type WelcomeFacts } from "./pages/Welcome";
 
-const PAGES = ["Replay", "Library", "Profiles", "Settings"] as const;
+const PAGES = ["Replay", "Library", "Settings"] as const;
 export type Page = (typeof PAGES)[number];
 
 /** Reports a command's outcome in the message line at the bottom of the window. */
@@ -24,6 +24,14 @@ export function App() {
   const dirty = useRef(false); // a ref: the click handler must see the value the editor reported a moment ago
   const setDirty = useCallback((d: boolean) => void (dirty.current = d), []);
   const [ask, setAsk] = useState<(() => void) | null>(null);
+  const settingsDirty = useRef(false);
+  const setSettingsDirty = useCallback((d: boolean) => void (settingsDirty.current = d), []);
+  const settingsSave = useRef<(() => Promise<boolean>) | null>(null);
+  const [askSettings, setAskSettings] = useState<(() => void) | null>(null);
+  // The status poll below is created once; it reaches the current `leave` through this.
+  const leaveRef = useRef<(go: () => void) => void>(() => undefined);
+  const [welcome, setWelcome] = useState<WelcomeFacts | null>(null);
+  const [settingsTab, setSettingsTab] = useState<Tab>("Basics");
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
   // A clip to show in the Library as soon as it is listed.
   const [want, setWant] = useState<string | null>(null);
@@ -57,7 +65,10 @@ export function App() {
       setSnapshot(next);
       if (!next.status) return;
       const ask = next.status.show_clip ?? null;
-      if (ask && asked.current !== null && ask.id !== asked.current) show(ask.path);
+      if (ask && asked.current !== null && ask.id !== asked.current) leaveRef.current(() => {
+        closeEditor();
+        show(ask.path);
+      });
       asked.current = ask?.id ?? 0;
     }, () => setSnapshot((s) => ({ ...s, status: null })));
   }, [show]);
@@ -66,6 +77,11 @@ export function App() {
   useEffect(() => {
     api.startClip().then((path) => path !== null && show(path), () => undefined);
   }, [show]);
+
+  // Fresh install: sets the recommended quality once; the card shows once (one state value).
+  useEffect(() => {
+    firstStart().then((facts) => { if (facts) setWelcome(facts); }, (error) => setMessage({ text: String(error), failed: true }));
+  }, []);
 
   useEffect(() => {
     let status: ReturnType<typeof setInterval> | undefined;
@@ -110,11 +126,13 @@ export function App() {
     [refresh, refreshClips],
   );
 
-  /** Leaving the editor with unsaved edits asks first. */
+  /** Leaving the editor or Settings with unsaved changes asks first. */
   const leave = (go: () => void) => {
     if (editing && dirty.current) setAsk(() => go);
+    else if (!editing && page === "Settings" && settingsDirty.current) setAskSettings(() => go);
     else go();
   };
+  leaveRef.current = leave;
   const closeEditor = () => {
     setEditing(null);
     setDirty(false);
@@ -128,18 +146,39 @@ export function App() {
       <nav aria-label="Sections">
         <span className="brand">Naddle</span>
         {PAGES.map((name) => (
-          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => leave(() => {
-              placed.current = true;
-              closeEditor();
-              setPage(name);
-              setMessage(null);
-            })}>
+          <button key={name} aria-current={page === name ? "page" : undefined} onClick={() => {
+              const go = () => {
+                placed.current = true;
+                closeEditor();
+                if (name === "Settings" && name !== page) setSettingsTab("Basics");
+                setPage(name);
+                setMessage(null);
+              };
+              // The page already shown has nothing to leave, so its unsaved changes are not asked about.
+              if (name === page && !editing) go();
+              else leave(go);
+            }}>
             {name}
           </button>
         ))}
         <span className={`state ${phase.tone}`}>{phase.title}</span>
       </nav>
       <main>
+        {askSettings && (
+          <div className="leave" role="alertdialog" aria-label="Save your settings?">
+            <p>Save your changes to the settings before you go?</p>
+            <div className="actions">
+              <button className="primary" onClick={async () => {
+                const go = askSettings;
+                setAskSettings(null);
+                if (await settingsSave.current?.()) go();
+              }}>Save</button>
+              <button onClick={() => { const go = askSettings; setAskSettings(null); go(); }}>Discard</button>
+              {/* Focus here scrolls the question into view: Settings is taller than the window. */}
+              <button autoFocus onClick={() => setAskSettings(null)}>Stay</button>
+            </div>
+          </div>
+        )}
         {editing && (
           <>
             {ask && (
@@ -158,10 +197,13 @@ export function App() {
               })} />
           </>
         )}
+        {!editing && page === "Replay" && welcome && (
+          <Welcome facts={welcome} recording={["Buffering", "Saving"].includes(snapshot.status?.phase ?? "")}
+            onChange={(tab) => { placed.current = true; setSettingsTab(tab); setPage("Settings"); setMessage(null); setWelcome(null); }} onDone={() => setWelcome(null)} />
+        )}
         {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
         {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} saveKey={saveKey(snapshot.hotkeys)} onShow={show} />}
-        {!editing && page === "Profiles" && <Profiles run={run} />}
-        {!editing && page === "Settings" && <SettingsPage run={run} voiceClipError={snapshot.status?.voice_clip_error ?? null} />}
+        {!editing && page === "Settings" && <SettingsPage run={run} openAt={settingsTab} voiceClipError={snapshot.status?.voice_clip_error ?? null} onDirty={setSettingsDirty} saveRef={settingsSave} />}
       </main>
       <p className={`message${message?.failed ? " failed" : ""}`} role="status" aria-live="polite">
         {message?.text}

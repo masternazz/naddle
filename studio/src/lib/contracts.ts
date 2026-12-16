@@ -189,6 +189,8 @@ export interface Config {
   voice_clip: VoiceClipSettings;
   /** The editor's Save as as it was last used; the next edit starts the same way. */
   edit_choices: EditChoices;
+  /** True only on a fresh install, until the first-start card has run. */
+  welcome_pending: boolean;
 }
 
 export interface Display {
