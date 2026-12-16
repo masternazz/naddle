@@ -25,7 +25,7 @@ it("shows three cards, the intro and the measured costs", async () => {
   expect(screen.getByText("Overlay and Mic clean-up are part of Naddle. Voice clipping is a download: Naddle fetches it from GitHub only when you press Install.")).toBeTruthy();
   expect(screen.getAllByText("Cost when on: not measured yet.")).toHaveLength(1);
   const vm = "a VM with 8 cores of an Intel Xeon E5-2697 v3 and 8 GB";
-  expect(screen.getByText(`Cost when on: under 1 MB memory and under 1% CPU, measured on ${vm}.`)).toBeTruthy();
+  expect(screen.getByText(`Cost when on: under 1 MB memory and under 2% CPU, measured on ${vm}.`)).toBeTruthy();
   expect(screen.getByText(`Cost when on: 11 MB memory and 0.4% CPU, measured on ${vm}.`)).toBeTruthy();
 });
 
