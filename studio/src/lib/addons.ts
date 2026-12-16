@@ -2,7 +2,13 @@ import { api } from "./host";
 
 /** What an add-on costs when on. Measured on the VM by scripts/vm/addons-test.ps1; null until then. */
 export interface Cost { memory: string; cpu: string; on: string }
-export const COSTS: Record<"overlay" | "cleanup" | "voice", Cost | null> = { overlay: null, cleanup: null, voice: null };
+const VM = "a VM with 8 cores of an Intel Xeon E5-2697 v3 and 8 GB";
+// The overlay is not measured: on the VM it draws over no game, where it costs nothing to see.
+export const COSTS: Record<"overlay" | "cleanup" | "voice", Cost | null> = {
+  overlay: null,
+  cleanup: { memory: "under 1 MB", cpu: "under 1%", on: VM },
+  voice: { memory: "11 MB", cpu: "0.4%", on: VM },
+};
 /** The download size of naddle-voice.exe, written from the built file at release time; null until then. */
 export const VOICE_SIZE: string | null = null;
 export function costLine(cost: Cost | null): string {
