@@ -152,6 +152,12 @@ try {
     Copy-Item C:\naddle\run\Naddle\v3\config.json $configPath
   }
   $overlayWas = Overlay-State
+  # The VM keeps its settings between runs: set the start state (add-on off, phrases present), then check it.
+  $c = Cfg
+  if (-not $c.voice_clip) { $c | Add-Member -Force voice_clip ([pscustomobject]@{}) }
+  $c.voice_clip | Add-Member -Force enabled $false
+  if (-not @($c.voice_clip.phrases).Count) { $c.voice_clip | Add-Member -Force phrases @('clip that') }
+  [IO.File]::WriteAllText($configPath, ($c | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
   $enabled0 = (Cfg).voice_clip.enabled
   $phrases0 = (Cfg).voice_clip.phrases | ConvertTo-Json -Compress
   Start-Process "$target\naddle-host.exe" -WorkingDirectory $target
