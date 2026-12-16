@@ -8,8 +8,8 @@
 #   naddle-voice.exe                       the built add-on (cargo build --release -p naddle-voice).
 #   update\Naddle-Setup-<X.Y.(Z+1)>.exe     the stand-in setup of the next version (only one there), made as
 #                                          update-test.ps1 describes, for the update check.
-# And Naddle installed (any X.Y.Z; the fake release is v<X.Y.Z>-alpha.1), recorder and Studio in
-# %LOCALAPPDATA%\Programs\Naddle V3, with naddle-doctor.exe beside them. If the fake server cannot start
+#   Naddle-Setup-<X.Y.Z>.exe              installed first, always (the fake release is v<X.Y.Z>-alpha.1); it
+#                                          must put naddle-doctor.exe in %LOCALAPPDATA%\Programs\Naddle V3. If the fake server cannot start
 # ("Access is denied"), allow it once as an administrator:  netsh http add urlacl url=http://localhost:8765/ user=naddle
 # Start it like update-test.ps1, in the desktop session (task name naddle-addons).
 $ErrorActionPreference = 'Continue'
@@ -117,6 +117,14 @@ try {
   $gb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
   Write-Output "measured on: $($cpuInfo.Name.Trim()), $script:cores cores, $gb GB"
 
+  # Always start from a fresh install of the setup in C:\naddle (install-test.ps1 ends with an uninstall).
+  $old = (Get-ChildItem C:\naddle\Naddle-Setup-*.exe | Select-Object -First 1).FullName
+  Get-Process naddle-studio, naddle-voice, naddle-host -ErrorAction SilentlyContinue | Stop-Process -Force
+  $p = Start-Process $old -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+  $null = $p.Handle; $p.WaitForExit()
+  Check "setup installed ($(Installed))" ($p.ExitCode -eq 0 -and (Installed) -and (Test-Path "$target\naddle-host.exe"))
+  Start-Sleep 4
+
   $info = (Get-Item "$target\naddle-host.exe").VersionInfo.ProductVersion
   if ($info -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "no version in '$info'" }
   $V = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
@@ -137,7 +145,7 @@ try {
   $enabled0 = (Cfg).voice_clip.enabled
   $phrases0 = (Cfg).voice_clip.phrases | ConvertTo-Json -Compress
   Start-Process "$target\naddle-host.exe" -WorkingDirectory $target
-  Start-Sleep 4
+  Check 'recorder runs from the install folder' (Until 20 { (Get-Process naddle-host -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$target\naddle-host.exe" }) })
   $hostId = (Get-Process naddle-host).Id
 
   Remove-Item $site -Recurse -Force -ErrorAction SilentlyContinue
