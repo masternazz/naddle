@@ -131,27 +131,27 @@ impl HostApp {
             .ok()
             .map(|exe| exe.with_file_name(VOICE_PROGRAM));
         let stamp_of = program.clone();
-        let version: std::sync::Mutex<Option<(String, Option<String>)>> = Default::default();
+        let version: std::sync::Mutex<Option<(String, String)>> = Default::default();
         let voice = VoiceProgram {
             stamp: Box::new(move || stamp_of.as_deref().and_then(program_stamp)),
             start: Box::new(move |config, tx| {
                 let program = program.as_deref().ok_or(NOT_INSTALLED)?;
-                // `--version` runs once per installed file, not on each restart.
+                // `--version` runs once per installed file; only an answer is kept, so a slow
+                // first run (a virus scan) is tried again.
                 let stamp = program_stamp(program);
                 let mut cached = version.lock().map_err(|_| "internal error")?;
                 if cached
                     .as_ref()
                     .is_none_or(|(at, _)| Some(at) != stamp.as_ref())
                 {
-                    *cached = stamp.map(|at| (at, program_version(program)));
+                    *cached = match (stamp, program_version(program)) {
+                        (Some(at), Some(read)) => Some((at, read)),
+                        _ => None,
+                    };
                 }
-                let ok = cached
-                    .as_ref()
-                    .is_some_and(|(_, v)| v.as_deref() == Some(env!("CARGO_PKG_VERSION")));
+                let read = cached.as_ref().map(|(_, read)| read.clone());
                 drop(cached);
-                if !ok {
-                    return Err(OTHER_VERSION.into());
-                }
+                version_verdict(read.as_deref(), env!("CARGO_PKG_VERSION"))?;
                 let start = VoiceStart {
                     settings: config.settings,
                     microphone_device: config.microphone_device,
@@ -397,6 +397,15 @@ impl HostApp {
         while actions.join_next().await.is_some() {}
         service.lifecycle().shutdown();
         outcome
+    }
+}
+
+/// Only a version that was read and differs from ours is another version; no answer is retried.
+pub(crate) fn version_verdict(read: Option<&str>, ours: &str) -> Result<(), String> {
+    match read {
+        Some(read) if read == ours => Ok(()),
+        Some(_) => Err(OTHER_VERSION.into()),
+        None => Err("it did not answer in time".into()),
     }
 }
 
@@ -737,6 +746,17 @@ fn open_clips(root: &Path) -> std::io::Result<()> {
 pub(crate) mod tests {
     use super::*;
     use naddle_core::{CaptureKind, StorageHealth};
+
+    #[test]
+    fn only_a_version_that_was_read_and_differs_is_another_version() {
+        assert_eq!(version_verdict(Some("0.10.0"), "0.10.0"), Ok(()));
+        assert_eq!(
+            version_verdict(Some("0.9.0"), "0.10.0"),
+            Err(OTHER_VERSION.into())
+        );
+        assert_ne!(version_verdict(None, "0.10.0"), Err(OTHER_VERSION.into()));
+        assert!(version_verdict(None, "0.10.0").is_err());
+    }
 
     #[test]
     fn a_click_on_the_saved_message_shows_that_clip_while_it_is_there() {
