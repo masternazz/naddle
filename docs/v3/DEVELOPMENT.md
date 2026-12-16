@@ -111,8 +111,9 @@ the newest version", or shows the new version, its notes as plain text and Updat
 
 ### Making a release
 
-1. Set the new version everywhere (above) and run `scripts\package-v3.ps1`. It writes `out\package\Naddle-Setup-<version>.exe`
-   and `out\package\SHA256SUMS.txt`.
+1. Set the new version everywhere (above) and run `scripts\package-v3.ps1`. It writes `out\package\Naddle-Setup-<version>.exe`,
+   `out\package\naddle-voice.exe` and `out\package\SHA256SUMS.txt`.
 2. Tag the commit `v<version>`, with `-alpha.N` or `-beta.N` for a test version: `v0.5.0-alpha.1`.
-3. Make the GitHub release from that tag, attach both files, and tick "Set as a pre-release" for a test version.
-   Publish it; drafts are not offered. Without both files Update now refuses to install.
+3. Make the GitHub release from that tag, attach the three files (`Naddle-Setup-<version>.exe`, `naddle-voice.exe`, `SHA256SUMS.txt`), and tick "Set as a pre-release" for a test version.
+   Publish it; drafts are not offered. Without the setup and `SHA256SUMS.txt` Update now refuses to install.
+   The setup does not include add-ons. `naddle-voice.exe` is downloaded only from the Add-ons page, or by the updater when it is installed.
