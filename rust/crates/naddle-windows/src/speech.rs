@@ -8,6 +8,7 @@
 
 use crate::CapabilityError;
 use crate::wait::Wake;
+use naddle_core::addons::VoiceLine;
 use naddle_core::{
     AutoNameSession, VoiceClipSettings, VoiceGrammars, match_trigger_phrase, normalize_phrase,
     voice_listener_was_stable, voice_retry_delay,
@@ -73,6 +74,48 @@ pub enum VoiceEvent {
     },
     /// The listener could not start or stopped working. It tries again by itself.
     Error(String),
+}
+
+impl From<VoiceEvent> for VoiceLine {
+    fn from(event: VoiceEvent) -> Self {
+        match event {
+            VoiceEvent::Triggered {
+                id,
+                phrase,
+                seconds,
+                auto_name,
+            } => Self::Triggered {
+                id,
+                phrase,
+                seconds,
+                auto_name,
+            },
+            VoiceEvent::Named { id, label } => Self::Named { id, label },
+            VoiceEvent::Listening { note } => Self::Listening { note },
+            VoiceEvent::Error(message) => Self::Error { message },
+        }
+    }
+}
+
+impl From<VoiceLine> for VoiceEvent {
+    fn from(line: VoiceLine) -> Self {
+        match line {
+            VoiceLine::Triggered {
+                id,
+                phrase,
+                seconds,
+                auto_name,
+            } => Self::Triggered {
+                id,
+                phrase,
+                seconds,
+                auto_name,
+            },
+            VoiceLine::Named { id, label } => Self::Named { id, label },
+            VoiceLine::Listening { note } => Self::Listening { note },
+            VoiceLine::Error { message } => Self::Error(message),
+        }
+    }
 }
 
 enum Command {
@@ -754,7 +797,32 @@ fn listen(
 
 #[cfg(test)]
 mod tests {
-    use super::next_trigger_id;
+    use super::{VoiceEvent, VoiceLine, next_trigger_id};
+
+    #[test]
+    fn every_event_survives_the_line_form() {
+        let events = [
+            VoiceEvent::Triggered {
+                id: 1,
+                phrase: "clip that".into(),
+                seconds: 30,
+                auto_name: true,
+            },
+            VoiceEvent::Named {
+                id: 1,
+                label: Some("ace".into()),
+            },
+            VoiceEvent::Named { id: 2, label: None },
+            VoiceEvent::Listening {
+                note: Some("n".into()),
+            },
+            VoiceEvent::Listening { note: None },
+            VoiceEvent::Error("boom".into()),
+        ];
+        for event in events {
+            assert_eq!(VoiceEvent::from(VoiceLine::from(event.clone())), event);
+        }
+    }
 
     #[test]
     fn trigger_ids_are_never_reused() {

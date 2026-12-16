@@ -1,5 +1,6 @@
 //! Platform-independent Naddle V3 types and policies.
 
+pub mod addons;
 mod assembler;
 mod audio_plan;
 mod auto_game;

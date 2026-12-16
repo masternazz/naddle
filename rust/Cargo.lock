@@ -214,6 +214,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "naddle-voice"
+version = "0.9.0"
+dependencies = [
+ "embed-resource",
+ "naddle-core",
+ "naddle-windows",
+ "serde_json",
+]
+
+[[package]]
 name = "naddle-windows"
 version = "0.9.0"
 dependencies = [
