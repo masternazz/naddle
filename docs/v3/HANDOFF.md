@@ -1,4 +1,4 @@
-# Naddle handoff (2026-12-14)
+# Naddle handoff (2026-12-16)
 
 Read this first, then `VALIDATION.md` (what is tested) and `RESEARCH-FEATURES.md` (gaps, risks,
 build order, open questions).
@@ -126,6 +126,26 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - The owner's installed V3 may be recording: ask before closing or updating it.
 - Do not replace the installed V2 copy at `I:\Downloads\Naddle-0.1.0`, or touch real
   `Videos\Naddle` data in tests.
+
+**Add-ons (0.10.0, 2026-12).** Voice clipping is an add-on, the program `rust/apps/naddle-voice`. It talks JSON lines
+on stdin and stdout with the types `naddle_core::addons::{VOICE_PROGRAM, VoiceStart, VoiceRequest, VoiceLine}` and exits
+when stdin closes; `--version` prints the version. The recorder runs it as a child in `naddle-host/src/voice_child.rs`:
+`ChildVoice`, `Restarts` (back-off 5 s, 30 s, 60 s, reset after 60 s stable) and `program_stamp` (size and modified time).
+The messages are `NOT_INSTALLED`, `OTHER_VERSION` and, from `version_verdict`, "it did not answer in time". The child is
+stopped only with `Child::kill`. `program_version` lives in `naddle_windows::program_version` (`program.rs`), bounded to
+2 s and shared by the host and Studio. `app.rs` `apply_voice_clip` is keyed on the config plus the add-on's stamp, and
+`version_verdict` caches only a version that was read, so a slow first run (a virus scan) is tried again. The updater
+(`update.rs`) has `download_addon(running, name, progress)`, which fetches from the release whose program version equals
+the running one, and `download_setup(running, wanted, addons, progress)`, which also fetches installed add-ons beside
+the setup; one bad add-on fails the whole update. Both check `SHA256SUMS.txt` and GitHub's size. The setup
+(`scripts/setup/naddle.iss`) takes `{src}\naddle-voice.exe` as `external skipifsourcedoesntexist`, has an
+`[UninstallDelete]`, and `FindOurs` also closes `naddle-voice.exe`. `package-v3.ps1` stages and checks four programs and
+writes two lines to `SHA256SUMS.txt`. Studio has the commands `addons`, `install_addon` and `remove_addon`,
+`pages/AddOns.tsx` and `lib/addons.ts`, whose COSTS and VOICE_SIZE `scripts/vm/addons-test.ps1` measured (Overlay was
+not, the VM has no game). `V3Config.addons_note_pending` drives the one-time note on the Replay page, and Settings, Keys
+and overlay hides the phrases without the add-on. Deliberate change from
+`design/2026-12-08-library-trim-settings-addons.md`: the recorder talks to the add-on in lines over the child's
+stdin/stdout, not over its command pipe, and there is no new rename command.
 
 **Settings (0.9.0, 2026-12).** Settings has five tabs on one `useConfig` draft (`Settings.tsx`, `TABS`, `openAt`):
 `settings/BasicsTab.tsx` (what to record, replay length and buffer, quality preset, clip folder with Browse, free-space
