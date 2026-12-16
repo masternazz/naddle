@@ -252,3 +252,4 @@ dd { text-align: right; }
 .update progress { flex: 1; min-width: 120px; accent-color: var(--ready); }
 
 .markers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#running-now { font-size: 1.17em; color: var(--text); margin: 1em 0; }

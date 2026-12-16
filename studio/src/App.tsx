@@ -165,8 +165,8 @@ export function App() {
       </nav>
       <main>
         {askSettings && (
-          <div className="leave" role="alertdialog" aria-label="Save your settings?">
-            <p>Save your changes to the settings before you go?</p>
+          <div className="leave" role="alertdialog" aria-label="Save your settings?" aria-describedby="leave-settings-text">
+            <p id="leave-settings-text">Save your changes to the settings before you go?</p>
             <div className="actions">
               <button className="primary" onClick={async () => {
                 const go = askSettings;
@@ -182,8 +182,8 @@ export function App() {
         {editing && (
           <>
             {ask && (
-              <div className="leave" role="alertdialog" aria-label="Leave without saving?">
-                <p>Leave without saving? Your edits to this clip will be lost.</p>
+              <div className="leave" role="alertdialog" aria-label="Leave without saving?" aria-describedby="leave-clip-text">
+                <p id="leave-clip-text">Leave without saving? Your edits to this clip will be lost.</p>
                 <div className="actions">
                   <button onClick={() => setAsk(null)}>Keep editing</button>
                   <button className="primary" onClick={() => ask()}>Leave</button>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../lib/host";
 import type { Run } from "../App";
@@ -107,4 +107,30 @@ it("shows the restart note only when saving restarts the buffer", async () => {
   fireEvent.click(screen.getByRole("tab", { name: "Keys & overlay" }));
   fireEvent.click(screen.getByRole("checkbox", { name: /on top of the game/ }));
   expect(screen.queryByText(note)).toBeNull();
+});
+
+it("says every running program has a profile when all of them do", async () => {
+  const config = await api.settings();
+  const profile = { name: "game", matcher: { FileName: "game.exe" }, overrides: {
+    replay_seconds: null, frames_per_second: null, bitrate_bits_per_second: null, microphone: null,
+    system_audio: null, output_height: null, hide_overlay: false } };
+  vi.spyOn(api, "settings").mockResolvedValue({ ...config, profiles: [profile] });
+  vi.spyOn(api, "runningPrograms").mockResolvedValue(["game.exe"]);
+  render(<SettingsPage openAt="Games" run={run} />);
+  expect(await screen.findByText("Every program with a window open already has a profile.")).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Running now" })).toBeTruthy();
+});
+
+it("keeps a noise measurement that finishes after leaving the Sound tab", async () => {
+  let done: (db: number) => void = () => undefined;
+  vi.spyOn(api, "measureNoise").mockReturnValue(new Promise<number>((resolve) => { done = resolve; }));
+  render(<SettingsPage openAt="Sound" run={run} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Measure my room" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Basics" }));
+  fireEvent.change(screen.getByLabelText(/Keep the last/), { target: { value: "45" } });
+  await act(async () => { done(-50); });
+  expect((screen.getByLabelText(/Keep the last/) as HTMLInputElement).value).toBe("45");
+  fireEvent.click(screen.getByRole("tab", { name: "Sound" }));
+  expect((screen.getByLabelText(/Silence the mic/) as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByText(/Opens at -50 dB/)).toBeTruthy();
 });

@@ -50,4 +50,38 @@ describe("useConfig", () => {
     await act(async () => { await result.current.save(); });
     expect(save.mock.calls[0][0].welcome_pending).toBe(false);
   });
+
+  describe("a first start that ran while Settings was open", () => {
+    const setup = async () => {
+      const config = await api.settings();
+      const pending = { ...config, welcome_pending: true };
+      vi.spyOn(api, "settings").mockResolvedValueOnce(pending);
+      const run = async (action: () => Promise<void>) => { await action(); return true; };
+      const { result } = renderHook(() => useConfig(run as never));
+      await waitFor(() => expect(result.current.draft).not.toBeNull());
+      vi.spyOn(api, "settings").mockResolvedValue({
+        ...config, welcome_pending: false, defaults: { ...config.defaults, output_height: 720, frames_per_second: 24 },
+      });
+      const save = vi.spyOn(api, "saveSettings").mockResolvedValue();
+      return { result, save };
+    };
+
+    it("keeps the preset", async () => {
+      const { result, save } = await setup();
+      act(() => result.current.setDraft((d) => d && { ...d, defaults: { ...d.defaults, replay_seconds: 77 } }));
+      await act(async () => { await result.current.save(); });
+      const sent = save.mock.calls[0][0].defaults;
+      expect(sent.output_height).toEqual(720);
+      expect(sent.frames_per_second).toBe(24);
+      expect(sent.replay_seconds).toBe(77);
+    });
+
+    it("keeps a field the draft changed", async () => {
+      const { result, save } = await setup();
+      act(() => result.current.setDraft((d) => d && { ...d, defaults: { ...d.defaults, frames_per_second: 30 } }));
+      await act(async () => { await result.current.save(); });
+      expect(save.mock.calls[0][0].defaults.frames_per_second).toBe(30);
+      expect(save.mock.calls[0][0].defaults.output_height).toEqual(720);
+    });
+  });
 });

@@ -83,7 +83,15 @@ export function olderThan(clips: Clip[], days: number, now: number): string[] {
   return clips.filter((clip) => !clip.favorite && now - clip.modifiedMs > days * DAY_MS).map((clip) => clip.path);
 }
 
+/** The first save key's keys and seconds; null when none saves a replay. */
+export function saveKeyOf(hotkeys: HotkeyBinding[]): { keys: string; seconds: number } | null {
+  for (const { action, keys } of hotkeys) {
+    if (typeof action === "object" && "SaveReplay" in action) return { keys, seconds: action.SaveReplay.seconds };
+  }
+  return null;
+}
+
 /** The keys of the first save key, for hints; null when none saves a replay. */
 export function saveKey(hotkeys: HotkeyBinding[]): string | null {
-  return hotkeys.find(({ action }) => typeof action === "object" && "SaveReplay" in action)?.keys ?? null;
+  return saveKeyOf(hotkeys)?.keys ?? null;
 }

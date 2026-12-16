@@ -126,6 +126,28 @@ describe("leaving Settings with unsaved changes", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-current")).toBe("page"));
   });
 
+  it("Save in the question refuses a hotkey with no keys and stays", async () => {
+    const save = vi.spyOn(api, "saveSettings");
+    save.mockClear();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Keys & overlay" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add hotkey" }));
+    nav("Library");
+    inDialog("Save");
+    await screen.findByText(/A hotkey has no keys/);
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.getByRole("tab", { name: "Keys & overlay" })).toBeTruthy();
+  });
+
+  it("describes both leave questions", async () => {
+    await edit("47");
+    nav("Library");
+    const dlg = screen.getByRole("alertdialog");
+    const id = dlg.getAttribute("aria-describedby")!;
+    expect(document.getElementById(id)!.textContent).toContain("Save your changes to the settings");
+  });
+
   it("a failed save keeps Settings open with the error", async () => {
     vi.spyOn(api, "saveSettings").mockRejectedValueOnce("disk full");
     await edit("50");
