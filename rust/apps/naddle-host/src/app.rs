@@ -131,11 +131,25 @@ impl HostApp {
             .ok()
             .map(|exe| exe.with_file_name(VOICE_PROGRAM));
         let stamp_of = program.clone();
+        let version: std::sync::Mutex<Option<(String, Option<String>)>> = Default::default();
         let voice = VoiceProgram {
             stamp: Box::new(move || stamp_of.as_deref().and_then(program_stamp)),
             start: Box::new(move |config, tx| {
                 let program = program.as_deref().ok_or(NOT_INSTALLED)?;
-                if program_version(program).as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+                // `--version` runs once per installed file, not on each restart.
+                let stamp = program_stamp(program);
+                let mut cached = version.lock().map_err(|_| "internal error")?;
+                if cached
+                    .as_ref()
+                    .is_none_or(|(at, _)| Some(at) != stamp.as_ref())
+                {
+                    *cached = stamp.map(|at| (at, program_version(program)));
+                }
+                let ok = cached
+                    .as_ref()
+                    .is_some_and(|(_, v)| v.as_deref() == Some(env!("CARGO_PKG_VERSION")));
+                drop(cached);
+                if !ok {
                     return Err(OTHER_VERSION.into());
                 }
                 let start = VoiceStart {
@@ -434,7 +448,9 @@ pub fn apply_voice_clip(
             Some(_) => {}
         }
     } else if active.as_ref().is_some_and(|child| child.ended()) {
-        *active = None;
+        if let Some(old) = active.take() {
+            tokio::task::spawn_blocking(move || drop(old));
+        }
         let delay = restarts.ended(now);
         let text = format!(
             "Voice clipping stopped. It starts again in {} s.",
