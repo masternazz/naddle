@@ -200,11 +200,11 @@ try {
 
   # 4. What it costs while it runs.
   Start-Sleep 3
-  $v = Sample 'naddle-voice' 30
+  $voiceUse = Sample 'naddle-voice' 30
   $card = (Names | Where-Object { $_ -match 'listen|microphone|stopped|Voice clipping' } | Sort-Object -Unique) -join ' | '
-  if ($v) { Write-Output ("measure voice: {0:N0} MB private, {1:N0} MB working set, {2} % CPU" -f $v.Private, $v.Working, (F1 $v.Cpu)) } else { Write-Output 'measure voice: add-on not running' }
+  if ($voiceUse) { Write-Output ("measure voice: {0:N0} MB private, {1:N0} MB working set, {2} % CPU" -f $voiceUse.Private, $voiceUse.Working, (F1 $voiceUse.Cpu)) } else { Write-Output 'measure voice: add-on not running' }
   Write-Output "measure voice card: $card"
-  Check 'add-on sampled' ([bool]$v)
+  Check 'add-on sampled' ([bool]$voiceUse)
 
   # 5. A stopped add-on is started again; the recorder never stopped.
   $oldVoice = (Voices | Select-Object -First 1).Id
