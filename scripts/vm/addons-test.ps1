@@ -238,9 +238,20 @@ try {
 
   # 7. An update brings the newer add-on: install again, then Update now.
   Publish "v$V-alpha.1" "$good  naddle-voice.exe"
+  # Leave the page and come back so it reads the folder fresh, and wait for an enabled Install button.
+  Press 'Library'
+  Start-Sleep 1
   Press 'Add-ons'
+  Check 'Install button enabled' (Until 15 { $b = Elem 'Install' 'Button'; $b -and $b.Current.IsEnabled })
   Press 'Install'
-  Until 30 { Test-Path "$target\naddle-voice.exe" } | Out-Null
+  $again = Until 30 { Test-Path "$target\naddle-voice.exe" }
+  if (-not $again) {
+    Write-Output "card texts: $(((Names | Sort-Object -Unique) -join ' | ') -replace '(?s)^(.{1500}).*', '$1')"
+    Write-Output "releases: $(Get-Content "$site\releases" -Raw)"
+    Write-Output "requests so far: $((Get-Content "$site\requests.log") -join '; ')"
+    Shot 'addons-reinstall'
+  }
+  Check 'install again before update' $again
   $bytes = [IO.File]::ReadAllBytes('C:\naddle\naddle-voice.exe') + (New-Object byte[] 16)
   [IO.File]::WriteAllBytes("$site\voice", $bytes)
   $newer = Hash "$site\voice"
