@@ -3,7 +3,8 @@
 //! `User-Agent: Naddle/<version>`, nothing else.
 
 use naddle_core::{
-    RELEASES_URL, Release, SUMS_FILE, expected_sha256, newest_release, parse_releases, web_address,
+    Asset, RELEASES_URL, Release, SUMS_FILE, expected_sha256, newest_release, parse_releases,
+    release_for, web_address,
 };
 use std::ffi::c_void;
 use std::fs::File;
@@ -56,12 +57,25 @@ fn releases(url: &str, test_server: bool, running: &str) -> io::Result<Vec<Relea
     parse_releases(&String::from_utf8_lossy(&list)).map_err(other)
 }
 
-/// Downloads the setup of Naddle `wanted` into a new folder under `%TEMP%` and gives its path. It
-/// is kept only if its size is the one GitHub lists and its SHA-256 is the one in the release's
-/// `SHA256SUMS.txt`. `progress` goes from 0 to 1.
-pub fn download_setup(running: &str, wanted: &str, progress: &dyn Fn(f32)) -> io::Result<PathBuf> {
+/// Downloads the setup of Naddle `wanted`, and each of the named `addons`, into one new folder
+/// under `%TEMP%` and gives the setup's path. Each is kept only if its size is the one GitHub lists
+/// and its SHA-256 is the one in the release's `SHA256SUMS.txt`; one missing or bad fails the
+/// whole download. `progress` goes from 0 to 1 for the setup.
+pub fn download_setup(
+    running: &str,
+    wanted: &str,
+    addons: &[&str],
+    progress: &dyn Fn(f32),
+) -> io::Result<PathBuf> {
     let (url, test_server) = source();
-    download_from(&url, test_server, running, wanted, progress)
+    download_from(&url, test_server, running, wanted, addons, progress)
+}
+
+/// Downloads the add-on `name` of the release of the running version into a new folder under
+/// `%TEMP%` and gives its path, checked as the setup is.
+pub fn download_addon(running: &str, name: &str, progress: &dyn Fn(f32)) -> io::Result<PathBuf> {
+    let (url, test_server) = source();
+    addon_from(&url, test_server, running, name, progress)
 }
 
 fn download_from(
@@ -69,6 +83,7 @@ fn download_from(
     test_server: bool,
     running: &str,
     wanted: &str,
+    addons: &[&str],
     progress: &dyn Fn(f32),
 ) -> io::Result<PathBuf> {
     let releases = releases(url, test_server, running)?;
@@ -79,60 +94,108 @@ fn download_from(
     let setup = release
         .setup()
         .ok_or_else(|| other(format!("Naddle {wanted} has no setup to download.")))?;
-    let plain_name = setup
+    let sums = checked_sums(release, &format!("Naddle {wanted}"), test_server, running)?;
+    let folder = fresh_folder()?;
+    let fetched = (|| {
+        let path = fetch_checked(setup, &sums, &folder, test_server, running, progress)?;
+        for name in addons {
+            let asset = release
+                .asset(name)
+                .ok_or_else(|| other(format!("Naddle {wanted} has no {name} to download.")))?;
+            fetch_checked(asset, &sums, &folder, test_server, running, &|_| {})?;
+        }
+        Ok(path)
+    })();
+    fetched.inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&folder);
+    })
+}
+
+fn addon_from(
+    url: &str,
+    test_server: bool,
+    running: &str,
+    name: &str,
+    progress: &dyn Fn(f32),
+) -> io::Result<PathBuf> {
+    let releases = releases(url, test_server, running)?;
+    let release = release_for(&releases, running).ok_or_else(|| {
+        other(format!(
+            "No release of Naddle {running} is listed on GitHub."
+        ))
+    })?;
+    let asset = release
+        .asset(name)
+        .ok_or_else(|| other(format!("Naddle {running} has no {name} to download.")))?;
+    let sums = checked_sums(release, &format!("Naddle {running}"), test_server, running)?;
+    let folder = fresh_folder()?;
+    fetch_checked(asset, &sums, &folder, test_server, running, progress).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&folder);
+    })
+}
+
+/// The text of the release's `SHA256SUMS.txt`.
+fn checked_sums(
+    release: &Release,
+    label: &str,
+    test_server: bool,
+    running: &str,
+) -> io::Result<String> {
+    let sums = release.sums().ok_or_else(|| {
+        other(format!(
+            "{label} has no {SUMS_FILE}, so the download cannot be checked."
+        ))
+    })?;
+    let sums = get_bytes(&sums.browser_download_url, test_server, running, SUMS_LIMIT)?;
+    Ok(String::from_utf8_lossy(&sums).into_owned())
+}
+
+/// Downloads `asset` into `folder`, kept only if its size and its line in `sums` match.
+fn fetch_checked(
+    asset: &Asset,
+    sums: &str,
+    folder: &Path,
+    test_server: bool,
+    running: &str,
+    progress: &dyn Fn(f32),
+) -> io::Result<PathBuf> {
+    let plain_name = asset
         .name
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c));
     if !plain_name {
-        return Err(other("The setup has an unexpected file name."));
+        return Err(other("The download has an unexpected file name."));
     }
-    let sums = release.sums().ok_or_else(|| {
-        other(format!(
-            "Naddle {wanted} has no {SUMS_FILE}, so the download cannot be checked."
-        ))
-    })?;
-    let sums = get_bytes(&sums.browser_download_url, test_server, running, SUMS_LIMIT)?;
-    let expected = expected_sha256(&String::from_utf8_lossy(&sums), &setup.name)
-        .ok_or_else(|| other(format!("{SUMS_FILE} has no line for {}.", setup.name)))?;
-
-    let folder = fresh_folder()?;
-    let path = folder.join(&setup.name);
-    let fetched = (|| {
-        let mut file = File::create_new(&path)?;
-        let mut hash = Sha256::new()?;
-        let mut done = 0u64;
-        get(
-            &setup.browser_download_url,
-            test_server,
-            running,
-            &mut |chunk| {
-                done += chunk.len() as u64;
-                if done > setup.size {
-                    return Err(other("The download is larger than GitHub says it is."));
-                }
-                hash.update(chunk)?;
-                file.write_all(chunk)?;
-                progress(done as f32 / setup.size.max(1) as f32);
-                Ok(())
-            },
-        )?;
-        if done != setup.size {
-            return Err(other("The download is incomplete."));
-        }
-        if hash.finish()? != expected {
-            return Err(other(
-                "The download does not match its checksum on GitHub. Nothing was installed.",
-            ));
-        }
-        Ok(())
-    })();
-    match fetched {
-        Ok(()) => Ok(path),
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&folder);
-            Err(error)
-        }
+    let expected = expected_sha256(sums, &asset.name)
+        .ok_or_else(|| other(format!("{SUMS_FILE} has no line for {}.", asset.name)))?;
+    let path = folder.join(&asset.name);
+    let mut file = File::create_new(&path)?;
+    let mut hash = Sha256::new()?;
+    let mut done = 0u64;
+    get(
+        &asset.browser_download_url,
+        test_server,
+        running,
+        &mut |chunk| {
+            done += chunk.len() as u64;
+            if done > asset.size {
+                return Err(other("The download is larger than GitHub says it is."));
+            }
+            hash.update(chunk)?;
+            file.write_all(chunk)?;
+            progress(done as f32 / asset.size.max(1) as f32);
+            Ok(())
+        },
+    )?;
+    if done != asset.size {
+        return Err(other("The download is incomplete."));
     }
+    if hash.finish()? != expected {
+        return Err(other(
+            "The download does not match its checksum on GitHub. Nothing was installed.",
+        ));
+    }
+    Ok(path)
 }
 
 /// A folder that did not exist before, so nothing else can have put a file there.
@@ -458,6 +521,7 @@ mod tests {
                 true,
                 "0.5.0",
                 "0.9.0-alpha.1",
+                &[],
                 &|done| steps.lock().unwrap().push(done),
             );
             match (result, problem) {
@@ -473,6 +537,97 @@ mod tests {
             }
             assert_eq!(seen.lock().unwrap()[0], "/releases Naddle/0.5.0");
         }
+    }
+
+    fn addon_list(base: &str, tag: &str, size: usize) -> Vec<u8> {
+        format!(
+            r#"[{{"tag_name":"{tag}","draft":false,"prerelease":true,"body":"",
+            "assets":[{{"name":"naddle-voice.exe","size":{size},"browser_download_url":"{base}/voice"}},
+            {{"name":"SHA256SUMS.txt","size":10,"browser_download_url":"{base}/sums"}}]}}]"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn an_addon_comes_only_from_the_release_of_the_running_version_and_must_match() {
+        let voice = b"pretend voice".to_vec();
+        let good = format!("{}  naddle-voice.exe\n", sha256(&voice));
+        let bad = format!("{}  naddle-voice.exe\n", sha256(b"other"));
+        let cases = [
+            ("v0.10.0-alpha.1", good.clone(), None),
+            ("v0.10.0-alpha.1", bad, Some("checksum")),
+            ("v0.11.0-alpha.1", good, Some("0.10.0")),
+        ];
+        for (tag, sums, problem) in cases {
+            let requests = if problem == Some("0.10.0") { 1 } else { 3 };
+            let (base, _) = serve(requests, |base| {
+                vec![
+                    ("/releases".into(), addon_list(base, tag, voice.len())),
+                    ("/sums".into(), sums.into_bytes()),
+                    ("/voice".into(), voice.clone()),
+                ]
+            });
+            let result = addon_from(
+                &format!("{base}/releases"),
+                true,
+                "0.10.0",
+                "naddle-voice.exe",
+                &|_| {},
+            );
+            match (result, problem) {
+                (Ok(path), None) => {
+                    assert_eq!(std::fs::read(&path).unwrap(), voice);
+                    assert_eq!(path.file_name().unwrap(), "naddle-voice.exe");
+                    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+                }
+                (Err(error), Some(problem)) => {
+                    assert!(error.to_string().contains(problem), "{error}");
+                }
+                (result, _) => panic!("{problem:?}: {result:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_setup_folder_also_gets_the_installed_addons() {
+        let setup = b"pretend setup".to_vec();
+        let voice = b"pretend voice".to_vec();
+        let sums = format!(
+            "{}  Naddle-Setup-0.9.0.exe\n{}  naddle-voice.exe\n",
+            sha256(&setup),
+            sha256(&voice)
+        );
+        let (base, _) = serve(4, |base| {
+            let mut list = String::from_utf8(release_list(base, setup.len())).unwrap();
+            list = list.replace(
+                r#"{"name":"SHA256SUMS.txt""#,
+                &format!(
+                    r#"{{"name":"naddle-voice.exe","size":{},"browser_download_url":"{base}/voice"}},{{"name":"SHA256SUMS.txt""#,
+                    voice.len()
+                ),
+            );
+            vec![
+                ("/releases".into(), list.into_bytes()),
+                ("/sums".into(), sums.into_bytes()),
+                ("/setup".into(), setup.clone()),
+                ("/voice".into(), voice.clone()),
+            ]
+        });
+        let path = download_from(
+            &format!("{base}/releases"),
+            true,
+            "0.5.0",
+            "0.9.0-alpha.1",
+            &["naddle-voice.exe"],
+            &|_| {},
+        )
+        .unwrap();
+        let folder = path.parent().unwrap().to_path_buf();
+        assert_eq!(
+            std::fs::read(folder.join("naddle-voice.exe")).unwrap(),
+            voice
+        );
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
