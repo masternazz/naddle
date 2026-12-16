@@ -54,7 +54,7 @@ export function SettingsPage({ run, voiceClipError = null, openAt, onDirty, save
     saveRef.current = async () => {
       const why = draft && saveInvalid(draft);
       if (why) {
-        await run(() => Promise.reject(new Error(why)));
+        await run(() => Promise.reject(why));
         return false;
       }
       return save();

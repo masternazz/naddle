@@ -135,7 +135,7 @@ describe("leaving Settings with unsaved changes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add hotkey" }));
     nav("Library");
     inDialog("Save");
-    await screen.findByText(/A hotkey has no keys/);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A hotkey has no keys. Fix it on the Keys & overlay tab."));
     expect(save).not.toHaveBeenCalled();
     expect(screen.getByRole("tab", { name: "Keys & overlay" })).toBeTruthy();
   });
