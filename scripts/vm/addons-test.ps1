@@ -1,7 +1,8 @@
 # Runs in the test VM's desktop session: the Add-ons page against a fake GitHub on localhost. A download whose
 # checksum does not match is refused; Install puts naddle-voice.exe in the install folder and the recorder
 # runs it; a stopped add-on is started again; Remove deletes it and keeps the phrases; an update brings the
-# newer add-on. Then prints what the add-ons cost on this machine. Writes C:\naddle\addons.log and
+# newer add-on. Then prints what the add-ons cost on this machine; the overlay and mic measurements are only
+# printed (measure overlay: / measure mic:) and cannot fail a check. Writes C:\naddle\addons.log and
 # shot-addons-*.png. Never run on a real PC: it installs, clicks, stops and starts Naddle.
 #
 # Needs in C:\naddle (with studio-common.ps1 and this script):
@@ -10,11 +11,12 @@
 #                                          update-test.ps1 describes, for the update check.
 #   Naddle-Setup-<X.Y.Z>.exe              installed first, always (the fake release is v<X.Y.Z>-alpha.1); it
 #                                          must put naddle-doctor.exe in %LOCALAPPDATA%\Programs\Naddle V3. If the fake server cannot start
-# ("Access is denied"), allow it once as an administrator:  netsh http add urlacl url=http://localhost:8765/ user=naddle
+# ("Access is denied"), allow it once as an administrator:  netsh http add urlacl url=http://localhost:8765/ user=<the test account>
 # Start it like update-test.ps1, in the desktop session (task name naddle-addons).
 $ErrorActionPreference = 'Continue'
 Start-Transcript C:\naddle\addons.log -Force | Out-Null
 . C:\naddle\studio-common.ps1
+# Used by Press in studio-common.ps1 for its timestamps.
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $target = "$env:LOCALAPPDATA\Programs\Naddle V3"
 $configPath = "$env:LOCALAPPDATA\Naddle\v3\config.json"
@@ -61,10 +63,10 @@ function Publish($tag, $sums, $setupName) {
 }
 # Studio from the install folder, told to ask the fake GitHub.
 function Open-Fake {
-  $info = New-Object Diagnostics.ProcessStartInfo "$target\naddle-studio.exe"
-  $info.UseShellExecute = $false
-  $info.EnvironmentVariables['NADDLE_UPDATE_URL'] = $url
-  $script:studio = [Diagnostics.Process]::Start($info)
+  $launch = New-Object Diagnostics.ProcessStartInfo "$target\naddle-studio.exe"
+  $launch.UseShellExecute = $false
+  $launch.EnvironmentVariables['NADDLE_UPDATE_URL'] = $url
+  $script:studio = [Diagnostics.Process]::Start($launch)
   for ($n = 0; $n -lt 60 -and $script:studio.MainWindowHandle -eq 0; $n++) { Start-Sleep -Milliseconds 500; $script:studio.Refresh() }
   [N.U]::ShowWindow($script:studio.MainWindowHandle, 3) | Out-Null
   [N.U]::SetForegroundWindow($script:studio.MainWindowHandle) | Out-Null
@@ -107,6 +109,11 @@ function Set-Overlay($on) {
   if ((Overlay-State) -ne $on) { Press 'Overlay on'; Until 10 { (Overlay-State) -eq $on } | Out-Null }
   Start-Sleep 5
 }
+function Same-Host { $h = @(Get-Process naddle-host -ErrorAction SilentlyContinue); $h.Count -eq 1 -and $h[0].Id -eq $script:hostId }
+# Texts the card shows when the recorder reports a voice problem (not the page's fixed descriptions).
+function Voice-Problems {
+  Names | Where-Object { $_ -match 'Voice clipping did not start|Voice clipping stopped|is not installed|another version|microphone' -and $_ -notlike 'Removes background noise*' } | Sort-Object -Unique
+}
 function F1($x) { if ($null -eq $x) { 'n/a' } else { '{0:N1}' -f $x } }
 
 $server = $null
@@ -118,7 +125,10 @@ try {
   Write-Output "measured on: $($cpuInfo.Name.Trim()), $script:cores cores, $gb GB"
 
   # Always start from a fresh install of the setup in C:\naddle (install-test.ps1 ends with an uninstall).
-  $old = (Get-ChildItem C:\naddle\Naddle-Setup-*.exe | Select-Object -First 1).FullName
+  $setups = @(Get-ChildItem C:\naddle\Naddle-Setup-*.exe)
+  Check 'exactly one Naddle-Setup-*.exe in C:\naddle' ($setups.Count -eq 1)
+  if ($setups.Count -ne 1) { throw 'need exactly one setup in C:\naddle' }
+  $old = $setups[0].FullName
   Get-Process naddle-studio, naddle-voice, naddle-host -ErrorAction SilentlyContinue | Stop-Process -Force
   $p = Start-Process $old -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
   $null = $p.Handle; $p.WaitForExit()
@@ -146,7 +156,9 @@ try {
   $phrases0 = (Cfg).voice_clip.phrases | ConvertTo-Json -Compress
   Start-Process "$target\naddle-host.exe" -WorkingDirectory $target
   Check 'recorder runs from the install folder' (Until 20 { (Get-Process naddle-host -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$target\naddle-host.exe" }) })
-  $hostId = (Get-Process naddle-host).Id
+  $hostId = @(Get-Process naddle-host)[0].Id
+  Check 'exactly one recorder runs' (@(Get-Process naddle-host -ErrorAction SilentlyContinue).Count -eq 1)
+  Check 'start state read: config found, voice_clip off, phrases not empty' ((Cfg) -and $enabled0 -eq $false -and $phrases0 -and $phrases0 -ne 'null' -and $phrases0 -ne '[]')
 
   Remove-Item $site -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory $site | Out-Null
@@ -198,13 +210,18 @@ try {
   Write-Output "requests: $($paths -join ', ')"
   Check 'requests are only releases, sums and voice' (@($paths | Where-Object { $_ -notin 'releases', 'sums', 'voice' }).Count -eq 0 -and $paths.Count -gt 0)
 
-  # 4. What it costs while it runs.
-  Start-Sleep 3
+  # 4. Listening: for 10 s the card shows no voice problem from the recorder; then what it costs.
+  $seen = @()
+  for ($n = 0; $n -lt 10; $n++) { $seen += @(Voice-Problems); Start-Sleep 1 }
+  $seen = @($seen | Sort-Object -Unique)
+  $listening = $seen.Count -eq 0
+  Write-Output "card voice texts: $(if ($seen) { $seen -join ' | ' } else { '(none)' })"
+  Check 'add-on listening: no voice clipping problem on the card' $listening
   $voiceUse = Sample 'naddle-voice' 30
   $card = (Names | Where-Object { $_ -match 'listen|microphone|stopped|Voice clipping' } | Sort-Object -Unique) -join ' | '
   if ($voiceUse) { Write-Output ("measure voice: {0:N0} MB private, {1:N0} MB working set, {2} % CPU" -f $voiceUse.Private, $voiceUse.Working, (F1 $voiceUse.Cpu)) } else { Write-Output 'measure voice: add-on not running' }
   Write-Output "measure voice card: $card"
-  Check 'add-on sampled' ([bool]$voiceUse)
+  Check 'add-on sampled while listening' ([bool]$voiceUse -and $listening)
 
   # 5. A stopped add-on is started again; the recorder never stopped.
   $oldVoice = (Voices | Select-Object -First 1).Id
@@ -212,13 +229,13 @@ try {
   Check 'stopped add-on: card says it starts again' (Shows 'Voice clipping stopped. It starts again in 5 s.' 10)
   Shot 'addons-stopped'
   Check 'new naddle-voice within 15 s' (Until 15 { (Voices | Where-Object { $_.Id -ne $oldVoice }).Count -ge 1 })
-  Check 'recorder kept running (same id)' ((Get-Process naddle-host -ErrorAction SilentlyContinue).Id -eq $hostId)
+  Check 'recorder kept running (same id)' (Same-Host)
 
   # 6. Remove: gone, off, phrases kept, recorder untouched, Install offered.
   Press 'Remove'
   Check 'Remove: no naddle-voice process, file gone' (Until 15 { (Voices).Count -eq 0 -and -not (Test-Path "$target\naddle-voice.exe") })
   Check 'Remove: voice_clip off, phrases kept' ((Cfg).voice_clip.enabled -eq $false -and ((Cfg).voice_clip.phrases | ConvertTo-Json -Compress) -eq $phrases0)
-  Check 'Remove: recorder same id' ((Get-Process naddle-host -ErrorAction SilentlyContinue).Id -eq $hostId)
+  Check 'Remove: recorder same id' (Same-Host)
   # Nothing is installed after Remove, so the card offers Install (Install again is for a copy of another version).
   Check 'Remove: Install offered again' (Until 10 { Elem 'Install' 'Button' })
   Shot 'addons-removed'

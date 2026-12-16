@@ -3,7 +3,7 @@ import { api } from "./host";
 /** What an add-on costs when on. Measured on the VM by scripts/vm/addons-test.ps1; null until then. */
 export interface Cost { memory: string; cpu: string; on: string }
 const VM = "a VM with 8 cores of an Intel Xeon E5-2697 v3 and 8 GB";
-// The overlay is not measured: on the VM it draws over no game, where it costs nothing to see.
+// The overlay is not measured: the VM has no game for it to draw over, so its cost could not be seen there.
 export const COSTS: Record<"overlay" | "cleanup" | "voice", Cost | null> = {
   overlay: null,
   cleanup: { memory: "under 1 MB", cpu: "under 1%", on: VM },
