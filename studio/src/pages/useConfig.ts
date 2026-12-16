@@ -43,7 +43,18 @@ export function useConfig(run: Run) {
             if (draft.defaults[key] === saved.defaults[key]) (defaults as Record<(typeof presetKeys)[number], unknown>)[key] = fresh.defaults[key];
           }
         }
-        next = { ...withSavedVolumes({ ...draft, defaults }, fresh), edit_choices: fresh.edit_choices, welcome_pending: fresh.welcome_pending };
+        // The Add-ons page writes these three directly, so take the fresh value of each the draft did not change.
+        if (draft.defaults.voice.noise_suppression === saved?.defaults.voice.noise_suppression) {
+          defaults = { ...defaults, voice: { ...defaults.voice, noise_suppression: fresh.defaults.voice.noise_suppression } };
+        }
+        const overlay = draft.overlay.enabled === saved?.overlay.enabled ? { ...draft.overlay, enabled: fresh.overlay.enabled } : draft.overlay;
+        const voice_clip = draft.voice_clip.enabled === saved?.voice_clip.enabled ? { ...draft.voice_clip, enabled: fresh.voice_clip.enabled } : draft.voice_clip;
+        next = {
+          ...withSavedVolumes({ ...draft, defaults, overlay, voice_clip }, fresh),
+          edit_choices: fresh.edit_choices,
+          welcome_pending: fresh.welcome_pending,
+          addons_note_pending: fresh.addons_note_pending,
+        };
         await api.saveSettings(next);
       }, "Settings saved.");
       if (!done) return false;

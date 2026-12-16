@@ -5,6 +5,7 @@ import { api } from "../../lib/host";
 import { SettingsPage } from "../Settings";
 
 beforeEach(async () => {
+  await api.installAddon("voice", () => undefined); // the phrases show only with the add-on
   const config = await api.settings();
   config.voice_clip = {
     enabled: false,

@@ -191,7 +191,12 @@ export interface Config {
   edit_choices: EditChoices;
   /** True only on a fresh install, until the first-start card has run. */
   welcome_pending: boolean;
+  /** True for settings from before 0.10, until the note about Voice clipping has been handled. */
+  addons_note_pending: boolean;
 }
+
+export interface AddonInfo { installed: boolean; version: string | null; current: boolean }
+export interface AddonsInfo { voice: AddonInfo }
 
 export interface Display {
   id: string;

@@ -143,11 +143,12 @@ function Overlay({ overlay, taken, used, onChange }: {
   );
 }
 
-export function KeysTab({ draft, setDraft, taken, voiceClipError }: {
+export function KeysTab({ draft, setDraft, taken, voiceClipError, voiceInstalled }: {
   draft: Config;
   setDraft: (next: Config) => void;
   taken: string[];
   voiceClipError: string | null;
+  voiceInstalled: boolean;
 }) {
   return (
     <>
@@ -164,11 +165,15 @@ export function KeysTab({ draft, setDraft, taken, voiceClipError }: {
         <p className="note">Hotkeys work while the recorder runs. Windows keys and F12 are not available.</p>
       </fieldset>
 
-      <VoiceClipSection
-        voiceClip={draft.voice_clip}
-        error={voiceClipError}
-        onChange={(voice_clip) => setDraft({ ...draft, voice_clip })}
-      />
+      {voiceInstalled ? (
+        <VoiceClipSection
+          voiceClip={draft.voice_clip}
+          error={voiceClipError}
+          onChange={(voice_clip) => setDraft({ ...draft, voice_clip })}
+        />
+      ) : (
+        <p className="note">Voice clipping is an add-on. Install it on the Add-ons page.</p>
+      )}
 
       <Overlay overlay={draft.overlay} taken={taken} used={draft.hotkeys.map((binding) => binding.keys)} onChange={(overlay) => setDraft({ ...draft, overlay })} />
     </>

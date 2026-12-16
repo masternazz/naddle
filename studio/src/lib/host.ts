@@ -1,6 +1,6 @@
 // The only way the page reaches the computer: named commands handled by the Rust side.
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AudioDevice, ChannelStatus, Clip, ClipDetails, Config, Display, EditChoices, EditRequest, TrackPreview, QualityPreset, Snapshot, UpdateInfo, V2State, VoiceSettings } from "./contracts";
+import type { AddonsInfo, AudioDevice, ChannelStatus, Clip, ClipDetails, Config, Display, EditChoices, EditRequest, TrackPreview, QualityPreset, Snapshot, UpdateInfo, V2State, VoiceSettings } from "./contracts";
 import { demoApi } from "./demo";
 
 export interface Api {
@@ -62,6 +62,11 @@ export interface Api {
   checkUpdate(testVersions: boolean): Promise<UpdateInfo | null>;
   /** Downloads and checks the setup, starts it and closes Naddle. Progress runs from 0 to 1. */
   installUpdate(version: string, onProgress: (done: number) => void): Promise<void>;
+  /** What is installed. Local; no network. */
+  addons(): Promise<AddonsInfo>;
+  /** Downloads and checks the add-on. Progress runs from 0 to 1. Does not change the settings. */
+  installAddon(name: "voice", onProgress: (done: number) => void): Promise<void>;
+  removeAddon(name: "voice"): Promise<void>;
 }
 
 const tauriApi: Api = {
@@ -117,6 +122,13 @@ const tauriApi: Api = {
     channel.onmessage = onProgress;
     return invoke("install_update", { version, onProgress: channel });
   },
+  addons: () => invoke("addons"),
+  installAddon: (name, onProgress) => {
+    const channel = new Channel<number>();
+    channel.onmessage = onProgress;
+    return invoke("install_addon", { name, onProgress: channel });
+  },
+  removeAddon: (name) => invoke("remove_addon", { name }),
 };
 
 // A browser without the desktop shell (design work and tests) gets sample data.

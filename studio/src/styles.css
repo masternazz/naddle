@@ -253,3 +253,7 @@ dd { text-align: right; }
 
 .markers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #running-now { font-size: 1.17em; color: var(--text); margin: 1em 0; }
+
+.card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); }
+.card h2 { margin: 0; font-size: 1rem; }
+.card p { margin: 0; }

@@ -85,7 +85,9 @@ export function demoApi(): Api {
     },
     edit_choices: { share: false, max_megabytes: 20, height: 1080 },
     welcome_pending: false,
+    addons_note_pending: false,
   };
+  let voiceInstalled = false;
   let autostart = false;
   const hour = 3_600_000;
   let beforeImport: Config | null = null;
@@ -240,6 +242,14 @@ export function demoApi(): Api {
         await new Promise((done) => setTimeout(done, 200));
         onProgress(step / 10);
       }
+    },
+    addons: async () => ({ voice: { installed: voiceInstalled, version: voiceInstalled ? "0.5.0" : null, current: voiceInstalled } }),
+    installAddon: async (_name, onProgress) => {
+      onProgress(1);
+      voiceInstalled = true;
+    },
+    removeAddon: async () => {
+      voiceInstalled = false;
     },
   };
 }

@@ -134,3 +134,18 @@ it("keeps a noise measurement that finishes after leaving the Sound tab", async 
   expect((screen.getByLabelText(/Silence the mic/) as HTMLInputElement).checked).toBe(true);
   expect(screen.getByText(/Opens at -50 dB/)).toBeTruthy();
 });
+
+it("without the Voice clipping add-on, Keys & overlay says so and has no phrase fields", async () => {
+  vi.spyOn(api, "addons").mockResolvedValue({ voice: { installed: false, version: null, current: false } });
+  render(<SettingsPage run={run} openAt="Keys & overlay" />);
+  expect(await screen.findByText("Voice clipping is an add-on. Install it on the Add-ons page.")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: /Voice clipping/ })).toBeNull();
+  expect(screen.queryByText("Phrases", { exact: false })).toBeNull();
+});
+
+it("with the add-on, Keys & overlay shows the Voice clipping phrases", async () => {
+  vi.spyOn(api, "addons").mockResolvedValue({ voice: { installed: true, version: "0.5.0", current: true } });
+  render(<SettingsPage run={run} openAt="Keys & overlay" />);
+  await waitFor(() => expect(screen.queryByText("Voice clipping is an add-on. Install it on the Add-ons page.")).toBeNull());
+  expect(screen.getByText(/clip that|Voice clipping/i)).toBeTruthy();
+});

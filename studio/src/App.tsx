@@ -7,9 +7,11 @@ import { Library } from "./pages/Library";
 import { saveKey } from "./lib/library";
 import { Replay } from "./pages/Replay";
 import { SettingsPage, type Tab } from "./pages/Settings";
+import { AddOnsPage } from "./pages/AddOns";
+import { addonsNote, clearAddonsNote } from "./lib/addons";
 import { firstStart, Welcome, type WelcomeFacts } from "./pages/Welcome";
 
-const PAGES = ["Replay", "Library", "Settings"] as const;
+const PAGES = ["Replay", "Library", "Add-ons", "Settings"] as const;
 export type Page = (typeof PAGES)[number];
 
 /** Reports a command's outcome in the message line at the bottom of the window. */
@@ -31,6 +33,7 @@ export function App() {
   // The status poll below is created once; it reaches the current `leave` through this.
   const leaveRef = useRef<(go: () => void) => void>(() => undefined);
   const [welcome, setWelcome] = useState<WelcomeFacts | null>(null);
+  const [note, setNote] = useState(false);
   const [settingsTab, setSettingsTab] = useState<Tab>("Basics");
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
   // A clip to show in the Library as soon as it is listed.
@@ -81,6 +84,11 @@ export function App() {
   // Fresh install: sets the recommended quality once; the card shows once (one state value).
   useEffect(() => {
     firstStart().then((facts) => { if (facts) setWelcome(facts); }, (error) => setMessage({ text: String(error), failed: true }));
+  }, []);
+
+  // People who used Voice clipping before it became an add-on are told once.
+  useEffect(() => {
+    addonsNote().then((show) => { if (show) setNote(true); }, (error) => setMessage({ text: String(error), failed: true }));
   }, []);
 
   useEffect(() => {
@@ -137,6 +145,13 @@ export function App() {
     setEditing(null);
     setDirty(false);
     setAsk(null);
+  };
+
+  /** Both buttons of the note clear it for good; Open Add-ons also goes to the page. */
+  const closeNote = (open: boolean) => {
+    setNote(false);
+    clearAddonsNote().catch((error) => setMessage({ text: String(error), failed: true }));
+    if (open) leave(() => { placed.current = true; closeEditor(); setPage("Add-ons"); setMessage(null); });
   };
 
   const phase = PHASES[snapshot.status?.phase ?? "Offline"];
@@ -201,8 +216,18 @@ export function App() {
           <Welcome facts={welcome} recording={["Buffering", "Saving"].includes(snapshot.status?.phase ?? "")}
             onChange={(tab) => { placed.current = true; setSettingsTab(tab); setPage("Settings"); setMessage(null); setWelcome(null); }} onDone={() => setWelcome(null)} />
         )}
+        {!editing && page === "Replay" && note && (
+          <section className="welcome" aria-label="Voice clipping moved">
+            <p>Voice clipping is now an add-on. Install it to keep using it.</p>
+            <div className="actions">
+              <button type="button" className="primary" onClick={() => closeNote(true)}>Open Add-ons</button>
+              <button type="button" onClick={() => closeNote(false)}>Not now</button>
+            </div>
+          </section>
+        )}
         {!editing && page === "Replay" && <Replay snapshot={snapshot} clips={clips} run={run} show={show} />}
         {!editing && page === "Library" && <Library clips={clips} run={run} onEdit={setEditing} want={want} onWanted={clearWant} saveKey={saveKey(snapshot.hotkeys)} onShow={show} />}
+        {!editing && page === "Add-ons" && <AddOnsPage run={run} voiceError={snapshot.status?.voice_clip_error ?? null} />}
         {!editing && page === "Settings" && <SettingsPage run={run} openAt={settingsTab} voiceClipError={snapshot.status?.voice_clip_error ?? null} onDirty={setSettingsDirty} saveRef={settingsSave} />}
       </main>
       <p className={`message${message?.failed ? " failed" : ""}`} role="status" aria-live="polite">
