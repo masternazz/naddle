@@ -148,7 +148,7 @@ export function KeysTab({ draft, setDraft, taken, voiceClipError, voiceInstalled
   setDraft: (next: Config) => void;
   taken: string[];
   voiceClipError: string | null;
-  voiceInstalled: boolean;
+  voiceInstalled: boolean | null;
 }) {
   return (
     <>
@@ -165,7 +165,7 @@ export function KeysTab({ draft, setDraft, taken, voiceClipError, voiceInstalled
         <p className="note">Hotkeys work while the recorder runs. Windows keys and F12 are not available.</p>
       </fieldset>
 
-      {voiceInstalled ? (
+      {voiceInstalled === null ? null : voiceInstalled ? (
         <VoiceClipSection
           voiceClip={draft.voice_clip}
           error={voiceClipError}

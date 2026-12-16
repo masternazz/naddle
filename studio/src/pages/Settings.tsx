@@ -41,8 +41,8 @@ export function SettingsPage({ run, voiceClipError = null, openAt, onDirty, save
   // The switches of Automatic, for the way back from own channels.
   const keptSwitches = useRef<SoundSwitches | null>(null);
   const [taken, setTaken] = useState<string[]>([]);
-  // Until known, the add-on counts as missing: its phrases are not shown or checked.
-  const [voiceInstalled, setVoiceInstalled] = useState(false);
+  // null until known: neither the phrases nor the note about the add-on show, and the phrases are not checked.
+  const [voiceInstalled, setVoiceInstalled] = useState<boolean | null>(null);
   useEffect(() => {
     api.addons().then(({ voice }) => setVoiceInstalled(voice.installed && voice.current), () => setVoiceInstalled(false));
     api.displays().then(setDisplays, () => setDisplays([]));
@@ -55,7 +55,7 @@ export function SettingsPage({ run, voiceClipError = null, openAt, onDirty, save
   useEffect(() => {
     if (!saveRef) return;
     saveRef.current = async () => {
-      const why = draft && saveInvalid(draft, voiceInstalled);
+      const why = draft && saveInvalid(draft, voiceInstalled === true);
       if (why) {
         await run(() => Promise.reject(why));
         return false;
@@ -85,7 +85,7 @@ export function SettingsPage({ run, voiceClipError = null, openAt, onDirty, save
       {tab === "Advanced" && <AdvancedTab draft={draft} setDraft={setDraft} run={run} reload={reload} />}
 
       <div className="savebar">
-        <button type="submit" className="primary" disabled={!changed || saveInvalid(draft, voiceInstalled) !== null}>Save settings</button>
+        <button type="submit" className="primary" disabled={!changed || saveInvalid(draft, voiceInstalled === true) !== null}>Save settings</button>
         <button type="button" disabled={!changed} onClick={discard}>Discard</button>
         {saved && needsRestart(saved, draft) && <span className="note">Saving these changes restarts the buffer, so the replay starts over.</span>}
       </div>

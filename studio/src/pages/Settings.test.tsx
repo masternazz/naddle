@@ -139,13 +139,17 @@ it("without the Voice clipping add-on, Keys & overlay says so and has no phrase 
   vi.spyOn(api, "addons").mockResolvedValue({ voice: { installed: false, version: null, current: false } });
   render(<SettingsPage run={run} openAt="Keys & overlay" />);
   expect(await screen.findByText("Voice clipping is an add-on. Install it on the Add-ons page.")).toBeTruthy();
-  expect(screen.queryByRole("group", { name: /Voice clipping/ })).toBeNull();
-  expect(screen.queryByText("Phrases", { exact: false })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Voice clipping" })).toBeNull();
+  expect(screen.queryByLabelText(/Listen for voice clip phrases/)).toBeNull();
 });
 
-it("with the add-on, Keys & overlay shows the Voice clipping phrases", async () => {
-  vi.spyOn(api, "addons").mockResolvedValue({ voice: { installed: true, version: "0.5.0", current: true } });
+it("shows neither the note nor the phrases until the add-on state is known", async () => {
+  let known: (v: { voice: { installed: boolean; version: string; current: boolean } }) => void = () => undefined;
+  vi.spyOn(api, "addons").mockReturnValue(new Promise((done) => { known = done; }));
   render(<SettingsPage run={run} openAt="Keys & overlay" />);
-  await waitFor(() => expect(screen.queryByText("Voice clipping is an add-on. Install it on the Add-ons page.")).toBeNull());
-  expect(screen.getByText(/clip that|Voice clipping/i)).toBeTruthy();
+  await screen.findByText("Hotkeys");
+  expect(screen.queryByText("Voice clipping is an add-on. Install it on the Add-ons page.")).toBeNull();
+  expect(screen.queryByLabelText(/Listen for voice clip phrases/)).toBeNull();
+  await act(async () => known({ voice: { installed: true, version: "0.5.0", current: true } }));
+  expect(await screen.findByLabelText(/Listen for voice clip phrases/)).toBeTruthy();
 });

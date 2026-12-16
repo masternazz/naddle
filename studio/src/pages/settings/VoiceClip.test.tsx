@@ -23,7 +23,8 @@ beforeEach(async () => {
   await api.saveSettings(config);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await api.removeAddon("voice");
   cleanup();
   vi.restoreAllMocks();
 });

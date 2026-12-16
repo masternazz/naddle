@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Run } from "../App";
 import { api } from "../lib/host";
 import { COSTS, VOICE_SIZE, costLine } from "../lib/addons";
@@ -11,6 +11,9 @@ export function AddOnsPage({ run, voiceError }: { run: Run; voiceError: string |
   const [version, setVersion] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  // The button pressed unmounts when the state changes, so focus goes to the card heading.
+  const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     api.settings().then(setConfig, (failure) => { run(() => Promise.reject(failure)); });
@@ -33,27 +36,33 @@ export function AddOnsPage({ run, voiceError }: { run: Run; voiceError: string |
     try {
       await api.installAddon("voice", (done) => setProgress(Math.round(done * 100)));
       await change((fresh) => ({ ...fresh, voice_clip: { ...fresh.voice_clip, enabled: true } }));
-      setVoice((await api.addons()).voice);
     } catch (failure) {
       setError(String(failure));
     } finally {
+      // Whatever happened, show what is on disk now.
+      await api.addons().then(({ voice: info }) => setVoice(info), () => undefined);
       setProgress(null);
+      heading.current?.focus();
     }
   };
   const remove = async () => {
     setError(null);
+    setRemoving(true);
     try {
       await change((fresh) => ({ ...fresh, voice_clip: { ...fresh.voice_clip, enabled: false } }));
       await api.removeAddon("voice");
-      setVoice((await api.addons()).voice);
     } catch (failure) {
       setError(String(failure));
+    } finally {
+      await api.addons().then(({ voice: info }) => setVoice(info), () => undefined);
+      setRemoving(false);
+      heading.current?.focus();
     }
   };
 
   if (!config || !voice) return <p className="empty">Loading add-ons…</p>;
   const running = voice.installed && voice.current;
-  const download = VOICE_SIZE ? `Download: ${VOICE_SIZE}. Version ${version}.` : `Download size: not measured yet. Version ${version}.`;
+  const download = !version ? null : VOICE_SIZE ? `Download: ${VOICE_SIZE}. Version ${version}.` : `Download size: not measured yet. Version ${version}.`;
 
   return (
     <div className="form">
@@ -83,10 +92,10 @@ export function AddOnsPage({ run, voiceError }: { run: Run; voiceError: string |
       </section>
 
       <section className="card" aria-labelledby="addon-voice">
-        <h2 id="addon-voice">Voice clipping</h2>
+        <h2 id="addon-voice" ref={heading} tabIndex={-1}>Voice clipping</h2>
         <p>Say a phrase such as "clip that" to save a replay, then say a name for the clip. Windows speech recognition listens on this PC; nothing is sent anywhere.</p>
         <p className="note">{costLine(COSTS.voice)}</p>
-        {!voice.installed && <p className="note">{download}</p>}
+        {!voice.installed && download && <p className="note">{download}</p>}
         {voice.installed && !voice.current && <p className="note">This copy is from another version of Naddle, so it does not run.</p>}
         {running && (
           <>
@@ -102,11 +111,11 @@ export function AddOnsPage({ run, voiceError }: { run: Run; voiceError: string |
         {error && <p className="taken" role="alert">{error}</p>}
         <div className="actions">
           {!running && (
-            <button type="button" className="primary" disabled={progress !== null} onClick={install}>
+            <button type="button" className="primary" disabled={progress !== null || removing} onClick={install}>
               {progress !== null ? `Installing… ${progress}%` : voice.installed ? "Install again" : "Install"}
             </button>
           )}
-          {voice.installed && <button type="button" disabled={progress !== null} onClick={remove}>Remove</button>}
+          {voice.installed && <button type="button" disabled={progress !== null || removing} onClick={remove}>Remove</button>}
         </div>
       </section>
     </div>

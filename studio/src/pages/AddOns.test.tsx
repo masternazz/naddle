@@ -97,3 +97,36 @@ it("shows the recorder's Voice clipping message", async () => {
   setup(missing, "Voice clipping is not installed. Install it on the Add-ons page.");
   expect(await screen.findByText("Voice clipping is not installed. Install it on the Add-ons page.")).toBeTruthy();
 });
+
+it("puts focus on the Voice clipping heading after Install and after Remove", async () => {
+  const { add } = setup();
+  vi.spyOn(api, "installAddon").mockImplementation(async () => { add.mockResolvedValue(present); });
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  await screen.findByRole("button", { name: "Remove" });
+  const heading = screen.getByRole("heading", { name: "Voice clipping" });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+  (heading as HTMLElement).blur();
+  vi.spyOn(api, "removeAddon").mockImplementation(async () => { add.mockResolvedValue(missing); });
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await screen.findByRole("button", { name: "Install" });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
+it("refreshes the state when the save after an install fails", async () => {
+  const { add, save } = setup();
+  vi.spyOn(api, "installAddon").mockImplementation(async () => { add.mockResolvedValue(present); });
+  save.mockRejectedValue("disk full");
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("disk full");
+  expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+});
+
+it("hides the download line until the version is known", async () => {
+  setup();
+  vi.spyOn(api, "version").mockRejectedValue("no");
+  cleanup();
+  render(<AddOnsPage run={run} voiceError={null} />);
+  await screen.findByRole("button", { name: "Install" });
+  expect(screen.queryByText(/Version null/)).toBeNull();
+  expect(screen.queryByText(/Download size/)).toBeNull();
+});

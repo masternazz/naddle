@@ -34,6 +34,7 @@ export function App() {
   const leaveRef = useRef<(go: () => void) => void>(() => undefined);
   const [welcome, setWelcome] = useState<WelcomeFacts | null>(null);
   const [note, setNote] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
   const [settingsTab, setSettingsTab] = useState<Tab>("Basics");
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
   // A clip to show in the Library as soon as it is listed.
@@ -150,6 +151,7 @@ export function App() {
   /** Both buttons of the note clear it for good; Open Add-ons also goes to the page. */
   const closeNote = (open: boolean) => {
     setNote(false);
+    mainRef.current?.focus(); // the pressed button is gone
     clearAddonsNote().catch((error) => setMessage({ text: String(error), failed: true }));
     if (open) leave(() => { placed.current = true; closeEditor(); setPage("Add-ons"); setMessage(null); });
   };
@@ -178,7 +180,7 @@ export function App() {
         ))}
         <span className={`state ${phase.tone}`}>{phase.title}</span>
       </nav>
-      <main>
+      <main ref={mainRef} tabIndex={-1}>
         {askSettings && (
           <div className="leave" role="alertdialog" aria-label="Save your settings?" aria-describedby="leave-settings-text">
             <p id="leave-settings-text">Save your changes to the settings before you go?</p>
