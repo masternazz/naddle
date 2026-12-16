@@ -2,11 +2,14 @@ mod common;
 
 use common::{FakeCapture, Rig};
 use naddle_core::{LocalStore, V3Config, VoiceClipPhrase};
-use naddle_host::{HostApp, HostPaths, VoiceController, VoiceFactory};
+use naddle_host::{
+    HostApp, HostPaths, NOT_INSTALLED, OTHER_VERSION, Restarts, VoiceController, VoiceFactory,
+    VoiceProgram, apply_voice_clip,
+};
 use naddle_windows::{ShellEvent, TrayAction, VoiceEvent, VoiceListenerConfig};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct TestVoice {
     cancelled: Arc<Mutex<Vec<u64>>>,
@@ -15,6 +18,13 @@ struct TestVoice {
 impl VoiceController for TestVoice {
     fn cancel_naming(&self, id: u64) {
         self.cancelled.lock().unwrap().push(id);
+    }
+}
+
+fn installed(factory: VoiceFactory) -> VoiceProgram {
+    VoiceProgram {
+        start: factory,
+        stamp: Box::new(|| Some("1".into())),
     }
 }
 
@@ -53,7 +63,13 @@ async fn voice_listener_is_not_started_when_disabled_by_default() {
         events.send(ShellEvent::Tray(TrayAction::Quit)).await
     };
     let (outcome, sent) = tokio::join!(
-        app.run_with_voice(receiver, |_, _| {}, |_, _| Vec::new(), |_, _| {}, factory),
+        app.run_with_voice(
+            receiver,
+            |_, _| {},
+            |_, _| Vec::new(),
+            |_, _| {},
+            installed(factory)
+        ),
         script
     );
     assert_eq!(outcome.unwrap(), "Quit in the tray menu");
@@ -116,7 +132,13 @@ async fn voice_trigger_saves_clip_and_renames_when_label_arrives_after_save() {
     };
 
     let (outcome, sent) = tokio::join!(
-        app.run_with_voice(receiver, tray, |_, _| Vec::new(), |_, _| {}, factory),
+        app.run_with_voice(
+            receiver,
+            tray,
+            |_, _| Vec::new(),
+            |_, _| {},
+            installed(factory)
+        ),
         script
     );
     assert_eq!(outcome.unwrap(), "Quit in the tray menu");
@@ -177,7 +199,13 @@ async fn voice_name_arriving_before_slow_save_finishes_still_renames_clip() {
     };
 
     let (outcome, sent) = tokio::join!(
-        app.run_with_voice(receiver, |_, _| {}, |_, _| Vec::new(), |_, _| {}, factory),
+        app.run_with_voice(
+            receiver,
+            |_, _| {},
+            |_, _| Vec::new(),
+            |_, _| {},
+            installed(factory)
+        ),
         script
     );
     assert_eq!(outcome.unwrap(), "Quit in the tray menu");
@@ -226,7 +254,13 @@ async fn empty_spoken_name_keeps_default_clip_name() {
     };
 
     let (outcome, sent) = tokio::join!(
-        app.run_with_voice(receiver, |_, _| {}, |_, _| Vec::new(), |_, _| {}, factory),
+        app.run_with_voice(
+            receiver,
+            |_, _| {},
+            |_, _| Vec::new(),
+            |_, _| {},
+            installed(factory)
+        ),
         script
     );
     assert_eq!(outcome.unwrap(), "Quit in the tray menu");
@@ -275,7 +309,13 @@ async fn rejected_save_cancels_auto_naming() {
     };
 
     let (outcome, sent) = tokio::join!(
-        app.run_with_voice(receiver, |_, _| {}, |_, _| Vec::new(), |_, _| {}, factory),
+        app.run_with_voice(
+            receiver,
+            |_, _| {},
+            |_, _| Vec::new(),
+            |_, _| {},
+            installed(factory)
+        ),
         script
     );
     assert_eq!(outcome.unwrap(), "Quit in the tray menu");
@@ -327,11 +367,160 @@ async fn a_retried_voice_problem_is_shown_once_even_if_listening_flaps() {
     };
 
     let (outcome, sent) = tokio::join!(
-        app.run_with_voice(receiver, tray, |_, _| Vec::new(), |_, _| {}, factory),
+        app.run_with_voice(
+            receiver,
+            tray,
+            |_, _| Vec::new(),
+            |_, _| {},
+            installed(factory)
+        ),
         script
     );
     assert_eq!(outcome.unwrap(), "Quit in the tray menu");
     sent.unwrap();
     let shown = messages.lock().unwrap();
     assert_eq!(shown.iter().filter(|m| *m == "no microphone").count(), 1);
+}
+
+async fn run_for(
+    app: HostApp,
+    program: VoiceProgram,
+    millis: u64,
+    tray: impl Fn(naddle_windows::TrayView, Option<&str>),
+    watch: impl Fn() + Send,
+) {
+    let (events, receiver) = tokio::sync::mpsc::channel(8);
+    let script = async move {
+        tokio::time::sleep(Duration::from_millis(millis)).await;
+        watch();
+        tokio::time::sleep(Duration::from_millis(millis)).await;
+        events.send(ShellEvent::Tray(TrayAction::Quit)).await
+    };
+    let (outcome, sent) = tokio::join!(
+        app.run_with_voice(receiver, tray, |_, _| Vec::new(), |_, _| {}, program),
+        script
+    );
+    assert_eq!(outcome.unwrap(), "Quit in the tray menu");
+    sent.unwrap();
+}
+
+fn enabled_config(rig: &Rig) -> V3Config {
+    let mut config = rig.settings.0.lock().unwrap().clone();
+    config.voice_clip.enabled = true;
+    config
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_add_on_is_not_started_and_says_so() {
+    let rig = Rig::new("voice-missing");
+    let app = setup_host(&rig, &enabled_config(&rig), "missing");
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&starts);
+    let program = VoiceProgram {
+        start: Box::new(move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Err("never".into())
+        }),
+        stamp: Box::new(|| None),
+    };
+    let service = app.service();
+    run_for(app, program, 700, |_, _| {}, || {}).await;
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        service.status_now().voice_clip_error.as_deref(),
+        Some(NOT_INSTALLED)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_add_on_from_another_version_is_not_retried_until_it_changes() {
+    let rig = Rig::new("voice-other");
+    let app = setup_host(&rig, &enabled_config(&rig), "other");
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&starts);
+    let stamp = Arc::new(Mutex::new("1".to_string()));
+    let read = Arc::clone(&stamp);
+    let program = VoiceProgram {
+        start: Box::new(move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Err(OTHER_VERSION.into())
+        }),
+        stamp: Box::new(move || Some(read.lock().unwrap().clone())),
+    };
+    let service = app.service();
+    let seen = Arc::clone(&starts);
+    let change = Arc::clone(&stamp);
+    let after_first = Arc::new(AtomicUsize::new(0));
+    let recorded = Arc::clone(&after_first);
+    run_for(
+        app,
+        program,
+        1600,
+        |_, _| {},
+        move || {
+            // Several ticks have passed with one start; now the add-on is replaced.
+            recorded.store(seen.load(Ordering::SeqCst), Ordering::SeqCst);
+            *change.lock().unwrap() = "2".into();
+        },
+    )
+    .await;
+    assert_eq!(after_first.load(Ordering::SeqCst), 1);
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        service.status_now().voice_clip_error.as_deref(),
+        Some(OTHER_VERSION)
+    );
+}
+
+struct EndingVoice(Arc<std::sync::atomic::AtomicBool>);
+
+impl VoiceController for EndingVoice {
+    fn cancel_naming(&self, _: u64) {}
+    fn ended(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_add_on_that_ends_is_started_again_only_after_the_back_off() {
+    let rig = Rig::new("voice-ended");
+    let app = setup_host(&rig, &enabled_config(&rig), "ended");
+    let service = app.service();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&starts);
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&ended);
+    let program = installed(Box::new(move |_, _| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(EndingVoice(Arc::clone(&flag))))
+    }));
+    let (_, mut rx) = tokio::sync::mpsc::channel::<VoiceEvent>(1);
+    let (mut applied, mut active, mut restarts) = (None, None, Restarts::default());
+    let t0 = Instant::now();
+    let mut tick = |now| {
+        apply_voice_clip(
+            &service,
+            &program,
+            &mut rx,
+            &mut applied,
+            &mut active,
+            &mut restarts,
+            now,
+        )
+    };
+    assert_eq!(tick(t0), None);
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    ended.store(true, Ordering::SeqCst);
+    let stopped = "Voice clipping stopped. It starts again in 5 s.";
+    assert_eq!(tick(t0 + Duration::from_secs(1)).as_deref(), Some(stopped));
+    assert_eq!(
+        service.status_now().voice_clip_error.as_deref(),
+        Some(stopped)
+    );
+    ended.store(false, Ordering::SeqCst);
+    assert_eq!(tick(t0 + Duration::from_secs(3)), None);
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert_eq!(tick(t0 + Duration::from_secs(7)), None);
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+    assert_eq!(service.status_now().voice_clip_error, None);
 }

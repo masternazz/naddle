@@ -198,6 +198,7 @@ dependencies = [
  "naddle-ipc",
  "naddle-windows",
  "serde",
+ "serde_json",
  "tokio",
 ]
 

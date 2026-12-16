@@ -429,6 +429,10 @@ impl HostLifecycle {
         self.unavailable_hotkeys = chords;
     }
 
+    pub fn voice_clip_error(&self) -> Option<String> {
+        self.voice_clip_error.clone()
+    }
+
     /// Returns whether the problem shown changed.
     pub fn set_voice_clip_error(&mut self, error: Option<String>) -> bool {
         let changed = self.voice_clip_error != error;
