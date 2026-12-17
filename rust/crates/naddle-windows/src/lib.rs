@@ -14,6 +14,7 @@ mod encoder;
 mod folder;
 mod foreground;
 mod free_space;
+mod game_library;
 mod hdr;
 mod hotkeys;
 mod index;

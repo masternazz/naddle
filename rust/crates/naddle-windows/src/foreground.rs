@@ -18,7 +18,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -103,6 +104,7 @@ pub fn foreground() -> Option<GameWindow> {
         SetThreadDpiAwarenessContext(previous);
         Some(GameWindow {
             window: window.0 as isize,
+            known_game: crate::game_library::is_known_game(&executable),
             executable,
             fills_monitor,
         })
@@ -174,8 +176,13 @@ pub(crate) fn executable(process: u32) -> Option<PathBuf> {
     Some(String::from_utf16_lossy(&buffer[..length as usize]).into())
 }
 
-/// A maximised window stops at the taskbar; a full-screen or borderless game does not.
+/// A full-screen or borderless game covers its whole monitor. A maximised window never counts, even
+/// where it covers the monitor because there is no taskbar or the taskbar hides itself.
 pub(crate) fn fills_monitor(window: HWND) -> bool {
+    // SAFETY: any window handle is accepted.
+    if unsafe { IsZoomed(window) }.as_bool() {
+        return false;
+    }
     let mut area = RECT::default();
     let mut monitor = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,

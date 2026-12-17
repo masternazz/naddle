@@ -51,10 +51,12 @@ pub struct GameWindow {
     pub executable: PathBuf,
     /// Covers its whole monitor, as full-screen and borderless games do.
     pub fills_monitor: bool,
+    /// The program is installed as a game (Steam, Epic, Xbox) or Windows has seen it as one.
+    pub known_game: bool,
 }
 
-/// An ordinary window is recorded only if the user made a profile for it, so a chat, music app
-/// or browser that happens to be in front is not captured. `others` are the programs whose sound
+/// A window is a game when it covers its monitor, its program is a known game, or the user made a
+/// profile for it, so a chat, music app or browser that happens to be in front is not captured. `others` are the programs whose sound
 /// Naddle records as voice chat or music; like browsers and players, they are never games unless
 /// the user made a profile for one.
 pub fn is_game(
@@ -84,7 +86,17 @@ pub fn is_game(
     {
         return false;
     }
-    candidate.fills_monitor
+    candidate.fills_monitor || candidate.known_game
+}
+
+/// How sure Naddle is that a window is the game: a profile beats everything, then a game that is
+/// both known and full screen, then one that is either.
+pub fn rank(candidate: &GameWindow, profiles: &[GameProfile]) -> u8 {
+    if has_profile(candidate, profiles) {
+        3
+    } else {
+        u8::from(candidate.known_game) + u8::from(candidate.fills_monitor)
+    }
 }
 
 pub fn has_profile(candidate: &GameWindow, profiles: &[GameProfile]) -> bool {
@@ -137,6 +149,7 @@ mod tests {
             window: 1,
             executable: PathBuf::from(executable),
             fills_monitor,
+            known_game: false,
         }
     }
 
@@ -185,6 +198,46 @@ mod tests {
             &[],
             &[]
         ));
+    }
+
+    fn known(executable: &str, fills_monitor: bool) -> GameWindow {
+        GameWindow {
+            known_game: true,
+            ..window(executable, fills_monitor)
+        }
+    }
+
+    #[test]
+    fn a_known_game_is_a_game_even_in_a_window() {
+        assert!(is_game(&known(r"C:\Games\game.exe", false), &[], &[], &[]));
+        assert!(!is_game(&window(r"C:\Apps\tool.exe", false), &[], &[], &[]));
+    }
+
+    #[test]
+    fn a_known_game_on_the_chat_music_or_browser_lists_is_not_a_game() {
+        let others = ["Discord.exe".to_string()];
+        assert!(!is_game(
+            &known(r"C:\Games\Discord.exe", false),
+            &[],
+            &[],
+            &others
+        ));
+        assert!(!is_game(
+            &known(r"C:\Games\chrome.exe", true),
+            &[],
+            &[],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn a_profile_ranks_first_then_known_and_full_screen() {
+        let profiles = [profile("special.exe")];
+        assert_eq!(rank(&window(r"C:\Apps\special.exe", false), &profiles), 3);
+        assert_eq!(rank(&known(r"C:\Games\game.exe", true), &profiles), 2);
+        assert_eq!(rank(&known(r"C:\Games\game.exe", false), &profiles), 1);
+        assert_eq!(rank(&window(r"C:\Games\game.exe", true), &profiles), 1);
+        assert_eq!(rank(&window(r"C:\Apps\tool.exe", false), &profiles), 0);
     }
 
     #[test]

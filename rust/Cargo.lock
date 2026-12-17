@@ -229,6 +229,7 @@ name = "naddle-windows"
 version = "0.10.0"
 dependencies = [
  "naddle-core",
+ "serde_json",
  "windows",
  "windows-core",
  "windows-sys 0.101.0",

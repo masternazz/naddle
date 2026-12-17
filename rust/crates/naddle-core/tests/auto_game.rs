@@ -6,6 +6,7 @@ fn window(exe: &str, fills_monitor: bool) -> GameWindow {
         window: 1,
         executable: exe.into(),
         fills_monitor,
+        known_game: false,
     }
 }
 
