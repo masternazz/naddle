@@ -1,0 +1,58 @@
+# Naddle V3 - game detection and overlay-monitor research (2026-12-17)
+
+Primary sources only where I could reach them. "not found" means I could not confirm it from a primary page.
+Several vendor pages (NVIDIA, AMD, Steam help, Xbox support) returned errors or empty bodies when fetched, so
+those rows lean on forum threads and are marked as such. Section 3 and 4 are my own reasoning, not quoted.
+
+Question: how do clippers decide which running program is a game (including windowed and borderless games)
+without mistaking chat apps, music players, browsers or launchers for games, and how do they put an overlay on
+the right monitor?
+
+## 1. What each tool does
+
+| Tool | Signals used | Needs injection or hooks | Network | Source |
+|---|---|---|---|---|
+| OBS Game Capture, "Capture any fullscreen application" | Foreground window; its rect must match its monitor rect within 2 px; skip a window that is both maximized and bordered; skip the exe if on a hard-coded blacklist (explorer, steam, battle.net, galaxyclient, skype, uplay, origin, devenv, taskmgr, chrome, discord, firefox, systemsettings, applicationframehost, cmd, shellexperiencehost, winstore.app, searchui, lockapp, windowsinternal...inputapp) | Yes. Injects a hook DLL into the target (`inject_hook`, `hook_direct`, `create_inject_process`, helper exes). Selection itself uses only plain window/monitor APIs | No | https://raw.githubusercontent.com/obsproject/obs-studio/master/plugins/win-capture/game-capture.c |
+| OBS window list (window-helpers) | Window must be visible, not a child, not `WS_EX_TOOLWINDOW`, not minimized/cloaked, non-zero client rect; skips OBS's own process, a list of Microsoft shell exes, and empty-title explorer windows; matches by class/title/exe, treats generic classes (Chrome, SDL_app, HwndWrapper) as weak, resolves UWP host windows to the real child | No (enumeration only) | No | https://raw.githubusercontent.com/obsproject/obs-studio/master/libobs/util/windows/window-helpers.c (summarised from a fetch; I did not read the raw file line by line) |
+| Medal | Auto-detects "almost every game" and starts recording; for an unrecognised game the user picks the running process from a dropdown, focuses the game, and Medal "hooks into" it; the team can later approve it into their database | Yes, the help text says it hooks into the game | The approval/request flow implies it; detection internals not published | https://support.medal.tv/support/solutions/articles/48001159663-how-to-add-non-supported-games-to-medal and https://support.medal.tv/support/solutions/articles/48000971430-supported-games . The article says nothing about windowed or borderless modes, process names or how detection works inside. |
+| Overwolf / Outplayed | Known-games list shipped in the client as `gamelist.xml`; each entry has a game ID and per-exe-variant instance IDs (Steam, GOG, 32/64-bit); each entry has a type of Game, Launcher or Application, so launchers and apps are told apart by the list, not by heuristics. Unlisted games can be tracked via the `tracked` API but "will not necessarily be detected as expected". Running-game info reports renderer and whether the in-game overlay rendered | Yes for its overlay (reports `overlayInputHookError`, `detectedRenderer`) | List updates ship with the client; not confirmed whether fetched at runtime | https://dev.overwolf.com/ow-native/guides/dev-tools/games-ids , https://dev.overwolf.com/ow-native/reference/games/tracked |
+| NVIDIA app / ShadowPlay | Known/supported games list (forum reports: "a supported game is required to use this feature"). With Desktop Capture off (Privacy Control, Alt+Z) it records only while a recognised game runs; with it on, it records the desktop and does not need game detection. Reports of failing on games it lists (Roblox) | Overlay in-process in the game, details not published | Not found | Forum threads only, no vendor spec reached: https://www.nvidia.com/en-us/geforce/forums/instant-replay-recording/15/316301/enable-desktop-recording-on-a-laptop/ and https://www.nvidia.com/en-us/geforce/forums/geforce-experience/14/458537/instant-replay-on-desktop/3098259/ . The official supported-games page and FAQ returned 404. |
+| AMD Adrenalin Record and Stream | Offers Desktop capture and a manual game selection; I found no description of automatic game detection | Not found | Not found | https://www.amd.com/en/products/software/adrenalin/video-streaming.html (search snippet only; the FAQ page timed out). Treat as unconfirmed. |
+| Xbox Game Bar / Game DVR | Capture works on the focused window; the user can mark a window with "Remember this is a game". Community reports describe per-app entries under `HKCU\System\GameConfigStore\Children` with `IsGame` and `BackgroundCaptureEnabled` values. No official Microsoft page documents these keys | Not found | No | Registry detail is from user reports only: https://steamcommunity.com/app/1172620/discussions/5/596261972223257086 and https://www.tenforums.com/tutorials/8686-game-dvr-remember-game-undo-windows-10-a.html (the latter returned 403, so only its title was seen). Game Mode itself applies to most games with no opt-in and gives resources to the app in focus: https://learn.microsoft.com/en-us/previous-versions/windows/desktop/gamemode/game-mode-portal (search snippet). Those Game Mode APIs are deprecated since Windows 10 1809. |
+| Steam Game Recording | Works for Steam games, and for non-Steam games that Steam launched and that accept the Steam overlay; it knows the game because Steam started it | Overlay compatible, in-process | Not needed to record | Search summaries of https://help.steampowered.com/en/faqs/view/23B7-49AD-4A28-9590 . That page body did not load when I fetched it, so this is secondhand. |
+| RePlays (open source clipper) | README says it "automatically manages recording of detected running games"; README gives no method | Not found | Not found | https://raw.githubusercontent.com/lulzsun/RePlays/main/README.md . I could not reach its detection source (guessed paths 404), so how it detects is not found. |
+| zeo/clip (open source clipper) | Polls the focused window 4 times a second. A window counts as a game when it covers its whole monitor (maximized does not count), has had focus for 1 second, and is not excluded (desktop, taskbar, Start, minimized, cloaked, tool windows, itself). Named by exe file description. User can switch an app on to record while not fullscreen, or off to never record it | None stated | None stated | https://raw.githubusercontent.com/zeo/clip/main/README.md . The README does not name the Windows APIs. |
+
+## 2. Windows APIs that give a no-injection answer
+
+- `SHQueryUserNotificationState` reports `QUNS_BUSY` for a full-screen application and `QUNS_RUNNING_D3D_FULL_SCREEN` for exclusive-mode Direct3D, and `QUNS_APP` for a Store app. Windows sends no notification when a full-screen app starts or stops, so it has to be polled. The page does not say whether borderless windows count; I have not tested that. https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shqueryusernotificationstate and https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ne-shellapi-query_user_notification_state
+- OBS shows the same plain-API recipe works for the "is it fullscreen" half: `GetForegroundWindow`, `GetWindowRect`, `MonitorFromRect`, `GetMonitorInfo`, then compare to the monitor rect with 2 px slack. The hook is only for capturing pixels, not for choosing the window. (game-capture.c link above.)
+- Window filtering that OBS does without hooks: visible, not child, not tool window, not cloaked (`DWMWA_CLOAKED`), non-empty rect, exe-name exclusions. (window-helpers.c link above.)
+
+## 3. Why "borderless windowed" breaks naive detection
+
+My reasoning, not a sourced claim: a borderless game is an ordinary top-level window sized to the monitor, so exclusive-fullscreen checks miss it, and a "foreground and not a known app" check wrongly picks up a music player or Discord window the user has focused. Both OBS and zeo/clip solve the first half by comparing the window rect to the monitor rect (OBS 2 px slack, and skips maximized+bordered; clip skips maximized). The second half is solved by an exclude list (OBS blacklist, clip's exclusions) and by a user on/off list. None of the sources used graphics-API presence or loaded-module checks to decide, and OBS's fullscreen-selection code does no such check (it only appears in the hook itself).
+
+A reported symptom (overlay or clip on a music app or Discord on another monitor) matches what happens if the foreground window is taken as the game without a fullscreen-on-its-monitor test and an exclude list, or if the overlay monitor is picked from the primary display instead of from the game window. I have not read Naddle's current code for this in this research pass.
+
+## 4. Overlay on the right monitor (no hooks)
+
+OBS and clip show how to find the monitor (`MonitorFromRect` or `MonitorFromWindow` on the game window, then `GetMonitorInfo`). None of the tools I could read documents how they place their own overlay. The Windows pieces are documented Win32 and are my suggestion: position the recorder's own topmost, click-through window on that monitor's `rcMonitor`. That fits `docs/v3/OVERLAY.md` (an ordinary window of the recorder).
+
+## 5. What fits Naddle
+
+Constraints: no injection, hooks, simulated input or other-process memory reads; fully offline; documented Win32, registry, file system and public WinRT only.
+
+Ranked, best first:
+
+1. **Window fills its own monitor, held for about a second, foreground, not cloaked, not a tool window, not a child.** This is what OBS and zeo/clip do, needs no hook, and handles borderless. Use the window's own monitor to place the overlay, not the primary display.
+2. **Exclude list.** Hard-coded exe names (OBS's list is a good seed: browsers, Discord, Steam, launchers, shell hosts, task manager, Skype, Battle.net, GOG, Uplay, Origin) plus Naddle's own process and the shell. Keeps Discord and music apps out even when they are fullscreen or focused.
+3. **User on/off list per exe.** zeo/clip and Medal both let the user force a program on or off. Offline, and the final word for edge cases (people who play many games in a borderless window).
+4. **Install location.** Exe sits under a Steam library `steamapps\common`, Epic, GOG, Xbox, EA or Ubisoft library folder. Read from files and registry. Reported as how other tools find installed games (https://docs.rs/game-detector/0.2.1/src/game_detector/steam.rs.html , a third-party Rust crate, not a clipper). Strong positive signal, cheap, offline. Not verified in any clipper's source.
+5. **`SHQueryUserNotificationState` as a tiebreaker.** Documented; catches exclusive full-screen D3D, may miss borderless. Use as confirmation, never as the only test.
+6. **Windows' own game flag.** `HKCU\System\GameConfigStore\Children` `IsGame`: only user-reported, undocumented, so use it as a hint at most and never write to it.
+7. **Bundled known-games list (shipped in the app, no runtime fetch).** Overwolf's model, but it needs upkeep and Naddle ships offline; keep small, as a boost not a gate.
+
+Not usable: graphics-module or hook checks (Medal, Overwolf, OBS hook, NVIDIA overlay all sit in-process), Overwolf's runtime list, Medal's database approval. Leave ones whose internals I could not read (AMD, NVIDIA, Steam, RePlays) out of design decisions until a primary page is found.
+
+Suggested decision shape (my suggestion): game = not excluded AND (user-forced-on OR (fills its monitor for about 1 s AND foreground)), with an install-folder hit allowing detection when the window is windowed and not-yet-fullscreen.
