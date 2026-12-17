@@ -117,6 +117,12 @@ fn epic_install(manifest: &str) -> Option<String> {
     root.contains('\\').then(|| root.to_owned())
 }
 
+/// A registry string ends at its first NUL; some are stored with more than one.
+fn until_nul(wide: &[u16]) -> String {
+    let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+    String::from_utf16_lossy(&wide[..end])
+}
+
 /// The `MatchedExeFullPath` values under `HKCU\System\GameConfigStore\Children`: undocumented,
 /// but where Game Bar keeps the games it has seen.
 fn seen_by_windows() -> HashSet<String> {
@@ -169,9 +175,7 @@ fn seen_by_windows() -> HashSet<String> {
                 Some(&mut size),
             ) == ERROR_SUCCESS
             {
-                // The size counts bytes, including the closing NUL.
-                let chars = (size as usize / 2).saturating_sub(1);
-                seen.insert(normalise(&String::from_utf16_lossy(&path[..chars])));
+                seen.insert(normalise(&until_nul(&path)));
             }
         }
         let _ = RegCloseKey(children);
@@ -274,6 +278,32 @@ mod tests {
         let drive = r#"{"AppCategories": ["games"], "InstallLocation": "C:\\"}"#;
         for manifest in [addon, tool, missing, drive, "not json"] {
             assert_eq!(epic_install(manifest), None, "{manifest}");
+        }
+    }
+
+    #[test]
+    fn registry_strings_end_at_their_first_nul() {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        assert_eq!(until_nul(&wide("C:\\a.exe\0\0\0")), r"C:\a.exe");
+        assert_eq!(until_nul(&wide("C:\\a.exe\0junk")), r"C:\a.exe");
+        assert_eq!(until_nul(&wide("C:\\a.exe")), r"C:\a.exe");
+    }
+
+    /// By hand on a real PC: `NADDLE_CHECK_EXE="C:\a.exe;D:\b.exe" cargo test -p naddle-windows
+    /// lists_this_pcs_known_games -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads this PC's real game lists"]
+    fn lists_this_pcs_known_games() {
+        // Fills the cache the way Auto Game does, then reads its sizes.
+        is_known_game(Path::new(""));
+        {
+            let cache = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
+            let (_, lists) = cache.as_ref().expect("filled above");
+            println!("epic={} windows={}", lists.epic.len(), lists.seen.len());
+        }
+        let paths = std::env::var("NADDLE_CHECK_EXE").unwrap_or_default();
+        for path in paths.split(';').filter(|path| !path.is_empty()) {
+            println!("{path} -> known={}", is_known_game(Path::new(path)));
         }
     }
 
