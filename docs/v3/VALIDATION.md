@@ -253,16 +253,17 @@ Add-ons: a page with Overlay and Mic clean-up built in and Voice clipping as a d
 `naddle-voice.exe` and starting it again after a back-off, Install and Remove, Update now bringing an installed add-on
 with it, and a one-time note on the Replay page. Also: a Settings save no longer undoes the quality picked on first
 start, the leave question's Save checks what the Save button checks, and a few notes and headings say things more
-exactly. All automated checks pass (Rust 344, Studio 203). On VM 159 with `Naddle-Setup-0.10.0.exe`: setup 29, updater
+exactly. All automated checks pass (Rust 345, Studio 203). On VM 159 with `Naddle-Setup-0.10.0.exe`: setup 29, updater
 18 (0.10.0 to a stand-in 0.10.1), tray and window 12 of 13 (one of the two "again ... in front" checks missed in every
 run, a different one from run to run, and each passed in at least two runs; the VM's focus timing seen since 0.6.0,
 and Studio's single-instance code did not change), overlay 10, recording key 4, panel 6, editor, the Library 10, one
-output device 8, the trim editor 9, the mixer check, Settings 30, and Add-ons 27 (`addons-test.ps1`): the setup alone
+output device 8, the trim editor 9, the mixer check, Settings 30, and Add-ons 30 (`addons-test.ps1`): the setup alone
 installed no add-on; a download whose checksum did not match was refused with a message, and nothing was installed or
 switched on; Install put the served file in the program folder with its SHA-256, turned Voice clipping on, and the
 add-on ran from there; GitHub (a local stand-in) was asked only for the release list, `SHA256SUMS.txt` and the add-on;
 no voice problem showed on the card while it listened; stopping the add-on showed "Voice clipping stopped. It starts
-again in 5 s.", a new one ran within 15 s, and the recorder kept running; Remove stopped it, deleted the file, turned
+again in 5 s.", a new one ran within 15 s, and the recorder kept running; killing the recorder ended the add-on
+within 5 s, and both ran again when the recorder was started; Remove stopped it, deleted the file, turned
 Voice clipping off and kept the phrases, with the recorder still running; after Install again, Update now to the
 stand-in 0.10.1 replaced the add-on with that release's copy.
 
@@ -276,5 +277,8 @@ because PowerShell names ignore case. The add-on built beside the setup was inst
 design: the setup takes `naddle-voice.exe` from its own folder. The overlay check's panel key clashed with a recording
 key left from an earlier run, so the recorder set the settings aside as damaged, which is right, and the check now
 clears the clash. The tray check typed into the Run box before it was up and its autocomplete ate keys; it now pastes.
-Not tested: speech on a real microphone (the VM's microphone hears nothing), and Naddle with a real game or by the
-owner.
+The final review then made the README say that only Update now brings a newer add-on (after a setup run by hand,
+Install again is needed) and made a voice start error show one tray message rather than one on every retry; on the
+setup built after that, setup 29, updater 18 and Add-ons 30 passed again.
+Not tested: a spoken phrase saving a clip (nobody spoke into the VM's microphone), and Naddle with a real game or by
+the owner.
