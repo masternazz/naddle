@@ -53,9 +53,16 @@ pub struct GameWindow {
     pub fills_monitor: bool,
 }
 
-/// An ordinary window is recorded only if the user made a profile for it, so a chat or browser
-/// that happens to be in front is not captured.
-pub fn is_game(candidate: &GameWindow, profiles: &[GameProfile], excluded: &[String]) -> bool {
+/// An ordinary window is recorded only if the user made a profile for it, so a chat, music app
+/// or browser that happens to be in front is not captured. `others` are the programs whose sound
+/// Naddle records as voice chat or music; like browsers and players, they are never games unless
+/// the user made a profile for one.
+pub fn is_game(
+    candidate: &GameWindow,
+    profiles: &[GameProfile],
+    excluded: &[String],
+    others: &[String],
+) -> bool {
     let path = candidate.executable.to_string_lossy();
     let name = path.rsplit(['\\', '/']).next().unwrap_or_default();
     if NEVER
@@ -71,6 +78,8 @@ pub fn is_game(candidate: &GameWindow, profiles: &[GameProfile], excluded: &[Str
     }
     if BROWSERS_AND_PLAYERS
         .iter()
+        .copied()
+        .chain(others.iter().map(String::as_str))
         .any(|program| program.eq_ignore_ascii_case(name))
     {
         return false;
@@ -141,10 +150,16 @@ mod tests {
 
     #[test]
     fn full_screen_browsers_and_players_are_not_games() {
-        assert!(!is_game(&window(r"C:\Apps\chrome.exe", true), &[], &[]));
-        assert!(!is_game(&window(r"C:\Apps\VLC.EXE", true), &[], &[]));
+        assert!(!is_game(
+            &window(r"C:\Apps\chrome.exe", true),
+            &[],
+            &[],
+            &[]
+        ));
+        assert!(!is_game(&window(r"C:\Apps\VLC.EXE", true), &[], &[], &[]));
         assert!(!is_game(
             &window(r"C:\Apps\Jellyfin Media Player.exe", true),
+            &[],
             &[],
             &[]
         ));
@@ -156,13 +171,35 @@ mod tests {
         assert!(is_game(
             &window(r"C:\Apps\chrome.exe", false),
             &profiles,
+            &[],
             &[]
         ));
     }
 
     #[test]
     fn full_screen_games_still_arm() {
-        assert!(is_game(&window(r"C:\Games\Game.exe", true), &[], &[]));
-        assert!(!is_game(&window(r"C:\Games\Game.exe", false), &[], &[]));
+        assert!(is_game(&window(r"C:\Games\Game.exe", true), &[], &[], &[]));
+        assert!(!is_game(
+            &window(r"C:\Games\Game.exe", false),
+            &[],
+            &[],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn chat_and_music_programs_are_not_games_unless_they_have_a_profile() {
+        let others = ["Discord.exe".to_string()];
+        let discord = window(r"C:\Users\x\AppData\Local\Discord\app-1\Discord.exe", true);
+        assert!(!is_game(&discord, &[], &[], &others));
+        let lower = ["discord.exe".to_string()];
+        assert!(!is_game(&discord, &[], &[], &lower));
+        assert!(is_game(&discord, &[profile("Discord.exe")], &[], &others));
+        assert!(is_game(
+            &window(r"C:\Games\game.exe", true),
+            &[],
+            &[],
+            &others
+        ));
     }
 }

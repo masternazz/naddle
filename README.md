@@ -158,7 +158,8 @@ website. Install on the Add-ons page also contacts GitHub, and only for the file
 against its checksum. Nothing is installed until you press Update now or Install.
 
 **Which games.** Full-screen and borderless games are found by themselves. Add a windowed game, or give one game its own
-quality, on the Games tab in Settings; pick it from the programs that are running. HDR games are saved as normal SDR video.
+quality, on the Games tab in Settings; pick it from the programs that are running. Programs on the voice chat and
+music lists are never picked as the game unless you make a profile for one. HDR games are saved as normal SDR video.
 
 ## Before you rely on it
 

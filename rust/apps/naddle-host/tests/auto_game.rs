@@ -51,6 +51,26 @@ fn waits_for_a_game_then_records_it() {
 }
 
 #[test]
+fn chat_and_music_apps_in_front_are_not_the_game() {
+    let rig = rig("chatmusic");
+    rig.settings
+        .0
+        .lock()
+        .unwrap()
+        .defaults
+        .music_programs
+        .push("player.exe".into());
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&window(7, "Discord.exe")));
+    host.observe_foreground(Some(&window(8, "player.exe")));
+    assert!(rig.calls().is_empty());
+
+    host.observe_foreground(Some(&window(1, "game.exe")));
+    assert_eq!(rig.calls(), ["start paused=false window=1 fps=60"]);
+}
+
+#[test]
 fn stays_with_the_game_when_another_app_comes_forward() {
     let rig = rig("sticky");
     let mut host = rig.lifecycle();

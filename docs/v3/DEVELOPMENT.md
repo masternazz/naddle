@@ -20,7 +20,7 @@ Plan: `docs/superpowers/plans/2026-11-11-naddle-v3-rust-tauri-successor.md`.
 writing media. Without the flag the Host shows a tray icon, claims Ctrl+Shift+F8 to F10 and keeps
 its files in `%LOCALAPPDATA%\Naddle\v3`. V2 uses the same hotkeys, so run only one of them.
 
-Auto Game, the default, records a full-screen app or one that has a profile. To record a screen
+Auto Game, the default, records a full-screen app or one that has a profile (programs on the voice chat and music lists are never picked unless they have a profile). To record a screen
 instead, set `defaults.capture` in `config.json` to a display ID from the capture doctor, for
 example `{"Display": "display:\\\\.\\DISPLAY2"}`. `record --cpu` in the doctor tests the processor
 encoder.

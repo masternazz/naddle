@@ -519,7 +519,15 @@ impl HostLifecycle {
             return;
         }
         let excluded = &self.config.defaults.excluded_executables;
-        let Some(front) = front.filter(|w| is_game(w, &self.config.profiles, excluded)) else {
+        let defaults = &self.config.defaults;
+        let others: Vec<String> = defaults
+            .voice_programs
+            .iter()
+            .chain(&defaults.music_programs)
+            .cloned()
+            .collect();
+        let Some(front) = front.filter(|w| is_game(w, &self.config.profiles, excluded, &others))
+        else {
             return;
         };
         let new_window = self
