@@ -44,6 +44,21 @@ const BROWSERS_AND_PLAYERS: &[&str] = &[
     "microsoft.media.player.exe",
 ];
 
+/// Programs sold on Steam that are not games, so their install folder does not make them one.
+const TOOLS: &[&str] = &[
+    "obs64.exe",
+    "obs32.exe",
+    "blender.exe",
+    "wallpaper32.exe",
+    "wallpaper64.exe",
+    "vrmonitor.exe",
+    "vrserver.exe",
+    "vrdashboard.exe",
+    "aseprite.exe",
+    "rpgmaker.exe",
+    "steamvr_room_setup.exe",
+];
+
 /// A window that is in front.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameWindow {
@@ -80,6 +95,7 @@ pub fn is_game(
     }
     if BROWSERS_AND_PLAYERS
         .iter()
+        .chain(TOOLS)
         .copied()
         .chain(others.iter().map(String::as_str))
         .any(|program| program.eq_ignore_ascii_case(name))
@@ -228,6 +244,16 @@ mod tests {
             &[],
             &[]
         ));
+    }
+
+    #[test]
+    fn tools_sold_on_steam_are_not_games_unless_they_have_a_profile() {
+        let obs = known(
+            r"D:\SteamLibrary\steamapps\common\OBS Studio\bin\64bit\obs64.exe",
+            false,
+        );
+        assert!(!is_game(&obs, &[], &[], &[]));
+        assert!(is_game(&obs, &[profile("obs64.exe")], &[], &[]));
     }
 
     #[test]
