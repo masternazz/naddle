@@ -122,7 +122,8 @@ fn a_closed_game_returns_to_waiting_and_the_next_one_arms() {
         rig.files()[0].starts_with("game "),
         "filed under the closed game"
     );
-    host.observe_foreground(Some(&window(2, "next.exe")));
+    // Within a minute only a full-screen known game replaces the kept replay.
+    host.observe_foreground(Some(&shaped(2, "next.exe", true, true)));
     assert_eq!(rig.calls(), ["stop", "start paused=false window=2 fps=60"]);
     host.shutdown();
 }
@@ -238,4 +239,55 @@ fn a_full_screen_app_does_not_take_over_from_a_known_game() {
     rig.calls();
     host.observe_foreground(Some(&shaped(2, "app.exe", true, false)));
     assert!(rig.calls().is_empty(), "lower rank, the buffer is kept");
+}
+
+/// Records `game.exe` full screen and known, then closes it, so its replay is kept.
+fn closed(name: &str) -> (Rig, naddle_host::HostLifecycle) {
+    let rig = rig(name);
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&shaped(1, "game.exe", true, true)));
+    rig.capture.lock().unwrap().alive = false;
+    host.tick(None);
+    rig.calls();
+    rig.capture.lock().unwrap().alive = true;
+    (rig, host)
+}
+
+#[test]
+fn a_windowed_program_does_not_throw_away_a_closed_games_replay() {
+    let (rig, mut host) = closed("keep");
+    host.observe_foreground(Some(&shaped(2, "launcher.exe", false, true)));
+    assert!(rig.calls().is_empty(), "the replay is kept");
+    assert_eq!(host.save_replay(30), ReplyCode::Ok);
+}
+
+#[test]
+fn a_full_screen_known_game_arms_soon_after_one_closed() {
+    let (rig, mut host) = closed("next");
+    host.observe_foreground(Some(&shaped(2, "next.exe", true, true)));
+    assert_eq!(rig.calls(), ["stop", "start paused=false window=2 fps=60"]);
+}
+
+#[test]
+fn after_a_minute_any_game_arms_again() {
+    let (rig, mut host) = closed("minute");
+    for _ in 0..120 {
+        host.tick(None);
+    }
+    host.observe_foreground(Some(&shaped(2, "launcher.exe", false, true)));
+    assert_eq!(rig.calls(), ["stop", "start paused=false window=2 fps=60"]);
+}
+
+#[test]
+fn a_game_that_goes_full_screen_keeps_its_new_rank() {
+    let rig = rig("refresh");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&shaped(1, "game.exe", false, true)));
+    rig.calls();
+    host.observe_foreground(Some(&shaped(1, "game.exe", true, true)));
+    assert!(rig.calls().is_empty(), "the same window is not restarted");
+    host.observe_foreground(Some(&shaped(2, "other.exe", true, true)));
+    assert!(rig.calls().is_empty(), "equal rank now, the game stays");
 }

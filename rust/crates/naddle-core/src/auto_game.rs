@@ -59,6 +59,37 @@ const TOOLS: &[&str] = &[
     "steamvr_room_setup.exe",
 ];
 
+/// Launchers and store clients: in front before and after a game, but never the game.
+const LAUNCHERS: &[&str] = &[
+    "steam.exe",
+    "steamwebhelper.exe",
+    "leagueclientux.exe",
+    "leagueclient.exe",
+    "riotclientux.exe",
+    "riotclientservices.exe",
+    "battle.net.exe",
+    "eadesktop.exe",
+    "origin.exe",
+    "epicgameslauncher.exe",
+    "upc.exe",
+    "ubisoftconnect.exe",
+    "galaxyclient.exe",
+    "playnite.desktopapp.exe",
+    "playnite.fullscreenapp.exe",
+    "robloxstudiobeta.exe",
+    "rockstarlauncher.exe",
+    "prismlauncher.exe",
+    "minecraftlauncher.exe",
+];
+
+/// Discord and its variants, even when the user takes them off the voice chat list.
+const VOICE_CHAT: &[&str] = &[
+    "discord.exe",
+    "discordptb.exe",
+    "discordcanary.exe",
+    "vesktop.exe",
+];
+
 /// A window that is in front.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameWindow {
@@ -96,6 +127,8 @@ pub fn is_game(
     if BROWSERS_AND_PLAYERS
         .iter()
         .chain(TOOLS)
+        .chain(LAUNCHERS)
+        .chain(VOICE_CHAT)
         .copied()
         .chain(others.iter().map(String::as_str))
         .any(|program| program.eq_ignore_ascii_case(name))
@@ -254,6 +287,31 @@ mod tests {
         );
         assert!(!is_game(&obs, &[], &[], &[]));
         assert!(is_game(&obs, &[profile("obs64.exe")], &[], &[]));
+    }
+
+    #[test]
+    fn launchers_are_not_games_unless_they_have_a_profile() {
+        let client = known(r"E:\Riot Games\League of Legends\LeagueClientUx.exe", false);
+        assert!(!is_game(&client, &[], &[], &[]));
+        assert!(!is_game(
+            &window(r"C:\Steam\steamwebhelper.exe", true),
+            &[],
+            &[],
+            &[]
+        ));
+        assert!(is_game(&client, &[profile("LeagueClientUx.exe")], &[], &[]));
+    }
+
+    #[test]
+    fn discord_is_never_a_game_even_off_the_voice_list() {
+        for exe in [
+            "Discord.exe",
+            "DiscordPTB.exe",
+            "DiscordCanary.exe",
+            "Vesktop.exe",
+        ] {
+            assert!(!is_game(&known(exe, true), &[], &[], &[]), "{exe}");
+        }
     }
 
     #[test]

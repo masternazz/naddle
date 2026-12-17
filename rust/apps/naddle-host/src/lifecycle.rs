@@ -17,6 +17,10 @@ use std::sync::{Arc, Mutex};
 /// Health checks run twice a second, so a failed target is retried every five seconds.
 const RETRY_TICKS: u32 = 10;
 
+/// For a minute after a game closes, only a full-screen known game or a profiled one may replace
+/// its kept replay, so a launcher that comes back does not throw it away.
+const KEEP_TICKS: u32 = 120;
+
 const GAME_CLOSED: &str = "The game closed. Its replay can still be saved.";
 const SETTINGS_DAMAGED: &str = "The settings file was damaged and has been set aside. Earlier \
     settings are in use; please check them.";
@@ -131,6 +135,8 @@ pub struct HostLifecycle {
     game: Option<GameWindow>,
     /// A closed Auto Game window's replay is still held by the capture port.
     kept: bool,
+    /// Ticks since the game whose replay is kept closed.
+    kept_ticks: u32,
     /// The folder name of whatever was captured last, so a late save is filed correctly.
     group: String,
     /// The user's choice. It outlives every restart.
@@ -278,6 +284,7 @@ impl HostLifecycle {
             state: State::Stopped,
             game: None,
             kept: false,
+            kept_ticks: 0,
             group: String::new(),
             paused: false,
             storage_paused: false,
@@ -479,6 +486,9 @@ impl HostLifecycle {
                 self.end_recording(None);
             }
         }
+        if self.kept {
+            self.kept_ticks = self.kept_ticks.saturating_add(1);
+        }
         // A chosen screen or window may come back, for instance after a display is replugged.
         // Auto Game instead waits for a different window.
         if matches!(self.state, State::Faulted(_)) && (!self.auto_game() || self.broke) {
@@ -501,6 +511,7 @@ impl HostLifecycle {
                 // Keep what was recorded, and wait for the next game rather than reopening a
                 // window that has gone.
                 self.kept = true;
+                self.kept_ticks = 0;
                 self.state = State::Waiting;
                 self.game = None;
                 self.notice = Some(GAME_CLOSED.into());
@@ -534,17 +545,23 @@ impl HostLifecycle {
             .game
             .as_ref()
             .is_none_or(|game| game.window != front.window);
+        let profiles = &self.config.profiles;
         let switch = match &self.state {
             State::Stopped => false,
-            State::Waiting => true,
+            State::Waiting => {
+                !self.kept || self.kept_ticks >= KEEP_TICKS || rank(front, profiles) >= 2
+            }
             State::Faulted(_) => new_window,
             State::Running => {
-                let profiles = &self.config.profiles;
-                new_window
-                    && self
-                        .game
-                        .as_ref()
-                        .is_some_and(|game| rank(front, profiles) > rank(game, profiles))
+                let better = self
+                    .game
+                    .as_ref()
+                    .is_some_and(|game| rank(front, profiles) > rank(game, profiles));
+                // The same window, now full screen for instance: later comparisons use its new rank.
+                if better && !new_window {
+                    self.game = Some(front.clone());
+                }
+                better && new_window
             }
         };
         if switch {
@@ -832,7 +849,9 @@ impl HostLifecycle {
                     // A save error outranks the reminder that the replay is still here.
                     Some(notice) if self.kept => notice.clone(),
                     None if self.kept => GAME_CLOSED.into(),
-                    _ => "Open a full-screen game, or one that has a profile.".into(),
+                    _ => {
+                        "Open a game, or add a profile for one that is not found by itself.".into()
+                    }
                 }),
             ),
             State::Running if self.storage_paused => (

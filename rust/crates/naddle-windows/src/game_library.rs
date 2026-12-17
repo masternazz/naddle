@@ -7,8 +7,12 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Crash reporters, anti-cheat services, installers and redistributables that sit in a game's folder.
-const HELPERS: [&str; 8] = [
-    "crash",
+const HELPERS: [&str; 12] = [
+    "crashhandler",
+    "crashreport",
+    "crashpad",
+    "crash_reporter",
+    "crashsender",
     "easyanticheat",
     "battleye",
     "beservice",
@@ -209,6 +213,23 @@ mod tests {
             "_CommonRedist.exe",
         ] {
             let exe = format!(r"D:\SteamLibrary\steamapps\common\Some Game\{helper}");
+            assert!(!by_path(&exe), "{helper}");
+        }
+    }
+
+    #[test]
+    fn games_with_crash_in_their_name_are_still_games() {
+        assert!(by_path(
+            r"D:\SteamLibrary\steamapps\common\Crash\CrashBandicoot.exe"
+        ));
+        for helper in [
+            "CrashHandler.exe",
+            "CrashReportClient.exe",
+            "crashpad_handler.exe",
+            "crash_reporter.exe",
+            "CrashSender1403.exe",
+        ] {
+            let exe = format!(r"D:\SteamLibrary\steamapps\common\Crash\{helper}");
             assert!(!by_path(&exe), "{helper}");
         }
     }
