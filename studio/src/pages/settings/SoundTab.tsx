@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { AudioChannel, AudioDevice, Config, Profile, Settings, VoiceSettings } from "../../lib/contracts";
 import { micChoice, probablyCleaned } from "../../lib/advanced";
 import { suggestChannels, withChannels, type SoundSwitches } from "../../lib/channels";
@@ -67,7 +67,7 @@ export function SaveSound({ draft, setDraft }: { draft: Config; setDraft: (next:
 
 export function SoundTab({ draft, setDraft, devices, kept, switches }: {
   draft: Config;
-  setDraft: (next: Config) => void;
+  setDraft: Dispatch<SetStateAction<Config | null>>;
   devices: AudioDevice[] | null;
   kept: MutableRefObject<AudioChannel[] | null>;
   switches: MutableRefObject<SoundSwitches | null>;
@@ -84,10 +84,6 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
     set(withChannels(settings, channels, switches.current));
   };
 
-  // The wait for a measurement is long; the result goes into whatever the draft is by then.
-  const draftNow = useRef(draft);
-  draftNow.current = draft;
-
   const mic = micChoice(settings);
   const micName = mic.kind === "device" && mic.id !== null ? devices?.find((d) => d.id === mic.id)?.name : undefined;
   const [count, setCount] = useState<number | null>(null);
@@ -99,8 +95,8 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
     const tick = setInterval(() => setCount((n) => (n && n > 1 ? n - 1 : n)), 1000);
     try {
       const level = Math.round(await api.measureNoise(mic.id, voice));
-      const now = draftNow.current;
-      setDraft({ ...now, defaults: { ...now.defaults, voice: { ...now.defaults.voice, gate: true, gate_open_db: level } } });
+      // The wait is long; the result goes into whatever the draft is by then.
+      setDraft((now) => now && { ...now, defaults: { ...now.defaults, voice: { ...now.defaults.voice, gate: true, gate_open_db: level } } });
       setMeasured(`Done. The silence-when-quiet switch is now on and opens at ${level} dB. Save to keep it.`);
     } catch (error) {
       setMeasured(`Could not measure: ${String(error)}`);
@@ -148,7 +144,7 @@ export function SoundTab({ draft, setDraft, devices, kept, switches }: {
           <input type="radio" name="sound-mode" checked={own} onChange={() => !own && setChannels(kept.current ?? suggestion.channels)} />
           My own channels
         </label>
-        <SaveSound draft={draft} setDraft={setDraft} />
+        <SaveSound draft={draft} setDraft={(next) => setDraft(next)} />
       </fieldset>
 
       {own ? (

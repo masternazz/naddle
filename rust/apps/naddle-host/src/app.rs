@@ -1,11 +1,14 @@
 //! Wires the Host together and runs it until the user quits.
 
 use crate::tray_view::{length, tray_view};
+use crate::voice_child::{ChildVoice, NOT_INSTALLED, OTHER_VERSION, Restarts, program_stamp};
 use crate::{CapturePort, FileSettings, HostLifecycle, HostService, RecoveryJournal};
+use naddle_core::addons::{VOICE_PROGRAM, VoiceStart};
 use naddle_core::{
     Chord, GameWindow, HostStatus, HotkeyAction, PendingAutoNames, RecorderPhase, Settle,
 };
 use naddle_ipc::{AuthenticatedPipeServer, ReplyCode, load_or_create_token};
+use naddle_windows::program_version;
 use naddle_windows::{
     ShellEvent, TrayAction, TrayView, VoiceClipper, VoiceEvent, VoiceListenerConfig,
 };
@@ -28,6 +31,10 @@ pub struct HostPaths {
 /// Controls a running voice-clip listener (real SAPI listener or a test double).
 pub trait VoiceController: Send {
     fn cancel_naming(&self, id: u64);
+    /// True once the listener ended by itself. A test double that never ends keeps the default.
+    fn ended(&self) -> bool {
+        false
+    }
 }
 
 impl VoiceController for VoiceClipper {
@@ -43,6 +50,13 @@ pub type VoiceFactory = Box<
         ) -> Result<Box<dyn VoiceController>, String>
         + Send,
 >;
+
+/// Starts the voice listener and says whether it is installed.
+pub struct VoiceProgram {
+    pub start: VoiceFactory,
+    /// Changes when the add-on is installed, replaced or removed; None when it is not installed.
+    pub stamp: Box<dyn Fn() -> Option<String> + Send>,
+}
 
 enum ActionOutcome {
     Message(Option<String>),
@@ -112,13 +126,42 @@ impl HostApp {
         register: impl Fn(&[Chord], Option<usize>) -> Vec<usize>,
         sound: fn(u8, bool),
     ) -> Result<&'static str, Box<dyn Error>> {
-        let factory: VoiceFactory = Box::new(|config, tx| {
-            VoiceClipper::start(config, move |event| {
-                let _ = tx.try_send(event);
-            })
-            .map(|clipper| Box::new(clipper) as Box<dyn VoiceController>)
-        });
-        self.run_with_voice(events, tray, register, sound, factory)
+        let program = std::env::current_exe()
+            .ok()
+            .map(|exe| exe.with_file_name(VOICE_PROGRAM));
+        let stamp_of = program.clone();
+        let version: std::sync::Mutex<Option<(String, String)>> = Default::default();
+        let voice = VoiceProgram {
+            stamp: Box::new(move || stamp_of.as_deref().and_then(program_stamp)),
+            start: Box::new(move |config, tx| {
+                let program = program.as_deref().ok_or(NOT_INSTALLED)?;
+                // `--version` runs once per installed file; only an answer is kept, so a slow
+                // first run (a virus scan) is tried again.
+                let stamp = program_stamp(program);
+                let mut cached = version.lock().map_err(|_| "internal error")?;
+                if cached
+                    .as_ref()
+                    .is_none_or(|(at, _)| Some(at) != stamp.as_ref())
+                {
+                    *cached = match (stamp, program_version(program)) {
+                        (Some(at), Some(read)) => Some((at, read)),
+                        _ => None,
+                    };
+                }
+                let read = cached.as_ref().map(|(_, read)| read.clone());
+                drop(cached);
+                version_verdict(read.as_deref(), env!("CARGO_PKG_VERSION"))?;
+                let start = VoiceStart {
+                    settings: config.settings,
+                    microphone_device: config.microphone_device,
+                };
+                ChildVoice::start(program, &start, move |event| {
+                    let _ = tx.try_send(event);
+                })
+                .map(|child| Box::new(child) as Box<dyn VoiceController>)
+            }),
+        };
+        self.run_with_voice(events, tray, register, sound, voice)
             .await
     }
 
@@ -128,7 +171,7 @@ impl HostApp {
         tray: impl Fn(TrayView, Option<&str>),
         register: impl Fn(&[Chord], Option<usize>) -> Vec<usize>,
         sound: fn(u8, bool),
-        voice_factory: VoiceFactory,
+        voice: VoiceProgram,
     ) -> Result<&'static str, Box<dyn Error>> {
         let Self { service, server } = self;
         check_health(&service);
@@ -141,12 +184,15 @@ impl HostApp {
         let (_, mut voice_rx) = tokio::sync::mpsc::channel::<VoiceEvent>(1);
         let mut applied_voice = None;
         let mut active_voice = None;
+        let mut restarts = Restarts::default();
         if let Some(msg) = apply_voice_clip(
             &service,
-            &voice_factory,
+            &voice,
             &mut voice_rx,
             &mut applied_voice,
             &mut active_voice,
+            &mut restarts,
+            Instant::now(),
         ) {
             tray(view_now(&service), Some(&msg));
         }
@@ -281,7 +327,7 @@ impl HostApp {
                                     } else {
                                         let stop_word = applied_voice
                                             .as_ref()
-                                            .map(|c| c.settings.auto_name.stop_phrase.as_str())
+                                            .map(|(c, _)| c.settings.auto_name.stop_phrase.as_str())
                                             .unwrap_or("stop");
                                         let prompt = format!(
                                             "{} — say a name or \"{stop_word}\"",
@@ -300,10 +346,12 @@ impl HostApp {
                     apply_hotkeys(&service, &register, &mut applied);
                     if let Some(msg) = apply_voice_clip(
                         &service,
-                        &voice_factory,
+                        &voice,
                         &mut voice_rx,
                         &mut applied_voice,
                         &mut active_voice,
+                        &mut restarts,
+                        Instant::now(),
                     ) {
                         tray(view_now(&service), Some(&msg));
                     }
@@ -351,48 +399,108 @@ impl HostApp {
     }
 }
 
-/// Starts, restarts or stops the voice listener when its settings change. Starting returns at
-/// once: the listener reports on `voice_rx` whether it is listening.
-fn apply_voice_clip(
+/// Only a version that was read and differs from ours is another version; no answer is retried.
+pub(crate) fn version_verdict(read: Option<&str>, ours: &str) -> Result<(), String> {
+    match read {
+        Some(read) if read == ours => Ok(()),
+        Some(_) => Err(OTHER_VERSION.into()),
+        None => Err("it did not answer in time".into()),
+    }
+}
+
+/// Starts, restarts or stops the voice listener when its settings or the add-on change, and
+/// starts it again, after a back-off, when it ended by itself. Starting returns at once: the
+/// listener reports on `voice_rx` whether it is listening.
+#[doc(hidden)]
+pub fn apply_voice_clip(
     service: &HostService,
-    factory: &VoiceFactory,
+    voice: &VoiceProgram,
     voice_rx: &mut tokio::sync::mpsc::Receiver<VoiceEvent>,
-    applied: &mut Option<VoiceListenerConfig>,
+    applied: &mut Option<(VoiceListenerConfig, Option<String>)>,
     active: &mut Option<Box<dyn VoiceController>>,
+    restarts: &mut Restarts,
+    now: Instant,
 ) -> Option<String> {
     let (settings, microphone_device) = service.lifecycle().voice_clip_config();
-    let wanted = settings.enabled.then_some(VoiceListenerConfig {
-        settings,
-        microphone_device,
+    let wanted = settings.enabled.then(|| {
+        (
+            VoiceListenerConfig {
+                settings,
+                microphone_device,
+            },
+            (voice.stamp)(),
+        )
     });
-    if wanted == *applied {
+    let mut voice_tx = None;
+    if wanted != *applied {
+        // Stopping waits for the process, so it happens beside the loop.
+        if let Some(old) = active.take() {
+            tokio::task::spawn_blocking(move || drop(old));
+        }
+        restarts.reset();
+        *applied = wanted.clone();
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
+        *voice_rx = rx;
+        voice_tx = Some(tx);
+        match wanted {
+            None => {
+                service.lifecycle().set_voice_clip_error(None);
+                return None;
+            }
+            Some((_, None)) => {
+                service
+                    .lifecycle()
+                    .set_voice_clip_error(Some(NOT_INSTALLED.into()));
+                return None;
+            }
+            Some(_) => {}
+        }
+    } else if active.as_ref().is_some_and(|child| child.ended()) {
+        if let Some(old) = active.take() {
+            tokio::task::spawn_blocking(move || drop(old));
+        }
+        let delay = restarts.ended(now);
+        let text = format!(
+            "Voice clipping stopped. It starts again in {} s.",
+            delay.as_secs()
+        );
+        service.lifecycle().set_voice_clip_error(Some(text.clone()));
+        return Some(text);
+    } else if active.is_some() || !restarts.may_start(now) {
         return None;
     }
-    // Stopping waits for the engine thread, so it happens beside the loop.
-    if let Some(old) = active.take() {
-        tokio::task::spawn_blocking(move || drop(old));
+    let Some((cfg, Some(_))) = applied.clone() else {
+        return None;
+    };
+    if active.is_some() {
+        return None;
     }
-    *applied = wanted.clone();
-    let (voice_tx, rx) = tokio::sync::mpsc::channel(64);
-    *voice_rx = rx;
-    match wanted {
-        None => {
+    if voice_tx.is_none() {
+        if service.lifecycle().voice_clip_error().as_deref() == Some(OTHER_VERSION) {
+            return None;
+        }
+        // A restart gets a fresh channel too, so the ended listener's late events are dropped.
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
+        *voice_rx = rx;
+        voice_tx = Some(tx);
+    }
+    let tx = voice_tx?;
+    match (voice.start)(cfg, tx) {
+        Ok(controller) => {
+            *active = Some(controller);
+            restarts.started(now);
             service.lifecycle().set_voice_clip_error(None);
             None
         }
-        Some(cfg) => match factory(cfg, voice_tx) {
-            Ok(controller) => {
-                *active = Some(controller);
-                service.lifecycle().set_voice_clip_error(None);
-                None
+        Err(error) => {
+            let changed = service
+                .lifecycle()
+                .set_voice_clip_error(Some(error.clone()));
+            if error != OTHER_VERSION {
+                restarts.ended(now);
             }
-            Err(error) => {
-                service
-                    .lifecycle()
-                    .set_voice_clip_error(Some(error.clone()));
-                Some(format!("Voice clipping did not start: {error}"))
-            }
-        },
+            changed.then(|| format!("Voice clipping did not start: {error}"))
+        }
     }
 }
 
@@ -637,6 +745,17 @@ fn open_clips(root: &Path) -> std::io::Result<()> {
 pub(crate) mod tests {
     use super::*;
     use naddle_core::{CaptureKind, StorageHealth};
+
+    #[test]
+    fn only_a_version_that_was_read_and_differs_is_another_version() {
+        assert_eq!(version_verdict(Some("0.10.0"), "0.10.0"), Ok(()));
+        assert_eq!(
+            version_verdict(Some("0.9.0"), "0.10.0"),
+            Err(OTHER_VERSION.into())
+        );
+        assert_ne!(version_verdict(None, "0.10.0"), Err(OTHER_VERSION.into()));
+        assert!(version_verdict(None, "0.10.0").is_err());
+    }
 
     #[test]
     fn a_click_on_the_saved_message_shows_that_clip_while_it_is_there() {

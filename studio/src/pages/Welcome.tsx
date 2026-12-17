@@ -1,5 +1,6 @@
 import type { Tab } from "./Settings";
 import { api } from "../lib/host";
+import { saveKeyOf } from "../lib/library";
 import { PRESETS, type Preset } from "../lib/quality";
 
 /** `picked`: the preset is this PC's recommendation; false when Windows could not be asked and Medium was used. */
@@ -21,9 +22,8 @@ export async function firstStart(): Promise<WelcomeFacts | null> {
   const fresh = await api.settings();
   if (!fresh.welcome_pending) return null;
   await api.saveSettings({ ...fresh, defaults: { ...fresh.defaults, ...PRESETS[preset] }, welcome_pending: false });
-  const save = fresh.hotkeys.find(({ action }) => typeof action === "object" && "SaveReplay" in action);
-  const seconds = save && typeof save.action === "object" && "SaveReplay" in save.action ? save.action.SaveReplay.seconds : fresh.defaults.replay_seconds;
-  return { keys: save?.keys ?? null, seconds, folder: fresh.clip_root, preset, picked };
+  const save = saveKeyOf(fresh.hotkeys);
+  return { keys: save?.keys ?? null, seconds: save?.seconds ?? fresh.defaults.replay_seconds, folder: fresh.clip_root, preset, picked };
 }
 
 export function Welcome({ facts, recording, onChange, onDone }: {

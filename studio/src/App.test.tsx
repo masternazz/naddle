@@ -126,6 +126,28 @@ describe("leaving Settings with unsaved changes", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-current")).toBe("page"));
   });
 
+  it("Save in the question refuses a hotkey with no keys and stays", async () => {
+    const save = vi.spyOn(api, "saveSettings");
+    save.mockClear();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Keys & overlay" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add hotkey" }));
+    nav("Library");
+    inDialog("Save");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("A hotkey has no keys. Fix it on the Keys & overlay tab."));
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.getByRole("tab", { name: "Keys & overlay" })).toBeTruthy();
+  });
+
+  it("describes both leave questions", async () => {
+    await edit("47");
+    nav("Library");
+    const dlg = screen.getByRole("alertdialog");
+    const id = dlg.getAttribute("aria-describedby")!;
+    expect(document.getElementById(id)!.textContent).toContain("Save your changes to the settings");
+  });
+
   it("a failed save keeps Settings open with the error", async () => {
     vi.spyOn(api, "saveSettings").mockRejectedValueOnce("disk full");
     await edit("50");
@@ -259,5 +281,49 @@ describe("first-start card", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Done" }));
     expect(screen.queryByRole("region", { name: "Welcome" })).toBeNull();
+  });
+});
+
+describe("add-ons", () => {
+  const withNote = async (voice: boolean, installed = false) => {
+    const config = await api.settings();
+    let stored = { ...config, addons_note_pending: true, voice_clip: { ...config.voice_clip, enabled: voice } };
+    vi.spyOn(api, "settings").mockImplementation(async () => structuredClone(stored));
+    const save = vi.spyOn(api, "saveSettings").mockImplementation(async (c) => { stored = c; });
+    vi.spyOn(api, "addons").mockResolvedValue({ voice: { installed, version: installed ? "0.5.0" : null, current: installed } });
+    vi.spyOn(api, "clips").mockResolvedValue([]);
+    return save;
+  };
+
+  it("puts Add-ons between Library and Settings", async () => {
+    render(<App />);
+    const nav = await screen.findByRole("navigation", { name: "Sections" });
+    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Replay", "Library", "Add-ons", "Settings"]);
+  });
+
+  it("shows the note to someone who used Voice clipping, and Open Add-ons opens the page and clears it", async () => {
+    const save = await withNote(true);
+    render(<App />);
+    await screen.findByRole("region", { name: "Voice clipping moved" });
+    fireEvent.click(screen.getByRole("button", { name: "Open Add-ons" }));
+    await screen.findByRole("heading", { name: "Add-ons" });
+    expect(screen.queryByRole("region", { name: "Voice clipping moved" })).toBeNull();
+    await waitFor(() => expect(save.mock.calls.at(-1)![0].addons_note_pending).toBe(false));
+  });
+
+  it("Not now clears the note", async () => {
+    const save = await withNote(true);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("region", { name: "Voice clipping moved" })).toBeNull();
+    await waitFor(() => expect(save.mock.calls.at(-1)![0].addons_note_pending).toBe(false));
+  });
+
+  it("shows no note with Voice clipping off, and clears the flag", async () => {
+    const save = await withNote(false);
+    render(<App />);
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][0].addons_note_pending).toBe(false);
+    expect(screen.queryByRole("region", { name: "Voice clipping moved" })).toBeNull();
   });
 });

@@ -66,6 +66,8 @@ Name: "v2off"; Description: "Turn off the old Naddle V2 at sign-in"; Check: V2Ac
 Source: "{#StageDir}\naddle-host.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\naddle-studio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\naddle-doctor.exe"; DestDir: "{app}"; Flags: ignoreversion
+; The add-on is not in the setup: installed only when the updater put it beside the setup.
+Source: "{src}\naddle-voice.exe"; DestDir: "{app}"; Flags: external skipifsourcedoesntexist ignoreversion
 
 ; What the zip install left behind.
 [InstallDelete]
@@ -73,6 +75,9 @@ Type: files; Name: "{app}\common.ps1"
 Type: files; Name: "{app}\uninstall.ps1"
 Type: files; Name: "{app}\VERSION"
 Type: files; Name: "{app}\README.txt"
+
+[UninstallDelete]
+Type: files; Name: "{app}\naddle-voice.exe"
 
 [Icons]
 Name: "{autoprograms}\Naddle V3"; Filename: "{app}\naddle-studio.exe"; WorkingDir: "{app}"
@@ -145,7 +150,7 @@ begin
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\cimv2');
     Items := Service.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process ' +
-      'WHERE Name = ''naddle-host.exe'' OR Name = ''naddle-studio.exe'' OR Name = ''naddle-doctor.exe''');
+      'WHERE Name = ''naddle-host.exe'' OR Name = ''naddle-studio.exe'' OR Name = ''naddle-doctor.exe'' OR Name = ''naddle-voice.exe''');
     for I := 0 to Items.Count - 1 do
     begin
       Item := Items.ItemIndex(I);

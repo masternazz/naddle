@@ -202,9 +202,11 @@ pub(crate) fn fills_monitor(window: HWND) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn running_programs_are_sorted_once_each_without_naddle() {
-        let names = super::running_programs();
+        let names = running_programs();
         let mut sorted = names.clone();
         sorted.sort_by_key(|name| name.to_lowercase());
         sorted.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
@@ -215,8 +217,6 @@ mod tests {
                 .any(|name| name.to_lowercase().starts_with("naddle-"))
         );
     }
-
-    use super::*;
 
     #[test]
     fn only_the_panel_stands_in_for_its_game() {

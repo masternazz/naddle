@@ -1,5 +1,6 @@
 //! Everything the page can ask for. It has no other access to the computer.
 
+use naddle_core::addons::VOICE_PROGRAM;
 use naddle_core::{
     ChannelStatus, ClipFile, Favorites, LocalStore, QualityPreset, StoreError, V3Config,
     VoiceSettings, clip_inside, clip_key, import_v2, read_info, recommend, restore,
@@ -557,6 +558,101 @@ pub async fn check_update(test_versions: bool) -> Outcome<Option<UpdateInfo>> {
     .map_err(text)?
 }
 
+#[derive(Serialize)]
+pub struct AddonInfo {
+    installed: bool,
+    version: Option<String>,
+    /// The add-on is the version of this Naddle.
+    current: bool,
+}
+
+#[derive(Serialize)]
+pub struct AddonsInfo {
+    voice: AddonInfo,
+}
+
+/// Where an add-on lives: beside Studio. Only Voice clipping exists.
+fn addon_path(name: &str) -> Outcome<PathBuf> {
+    match name {
+        "voice" => Ok(std::env::current_exe()
+            .map_err(text)?
+            .with_file_name(VOICE_PROGRAM)),
+        _ => Err("Unknown add-on.".into()),
+    }
+}
+
+/// What is installed beside Studio. Reads files and runs the add-on; never uses the network.
+#[tauri::command]
+pub async fn addons() -> AddonsInfo {
+    tauri::async_runtime::spawn_blocking(|| {
+        let voice = addon_path("voice").ok().filter(|path| path.exists());
+        let version = voice.as_deref().and_then(naddle_windows::program_version);
+        AddonsInfo {
+            voice: AddonInfo {
+                installed: voice.is_some(),
+                current: version.as_deref() == Some(VERSION),
+                version,
+            },
+        }
+    })
+    .await
+    .unwrap_or(AddonsInfo {
+        voice: AddonInfo {
+            installed: false,
+            version: None,
+            current: false,
+        },
+    })
+}
+
+/// Downloads and checks the add-on of this version and puts it beside Studio. The page turns it on.
+#[tauri::command]
+pub async fn install_addon(name: String, on_progress: tauri::ipc::Channel<f32>) -> Outcome<()> {
+    let path = addon_path(&name)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let last = std::cell::Cell::new(-1.0f32);
+        let download = naddle_windows::update::download_addon(VERSION, VOICE_PROGRAM, &|done| {
+            if done >= 1.0 || done - last.get() >= 0.01 {
+                last.set(done);
+                let _ = on_progress.send(done);
+            }
+        })
+        .map_err(text)?;
+        let staged = path.with_extension("exe.new");
+        let placed = std::fs::copy(&download, &staged)
+            .and_then(|_| std::fs::rename(&staged, &path))
+            .map_err(|error| {
+                let _ = std::fs::remove_file(&staged);
+                format!("The add-on could not be put in place: {error}")
+            });
+        if let Some(folder) = download.parent() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+        placed
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Deletes the add-on. It may take a moment to let go of its file after it is told to stop.
+#[tauri::command]
+pub async fn remove_addon(name: String) -> Outcome<()> {
+    let path = addon_path(&name)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        for attempt in 0..20 {
+            match std::fs::remove_file(&path) {
+                Ok(()) => return Ok(()),
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+                Err(_) if attempt < 19 => std::thread::sleep(Duration::from_millis(250)),
+                Err(_) => {}
+            }
+        }
+        Err("Voice clipping is still running. Try Remove again in a moment.".into())
+    })
+    .await
+    .map_err(text)?
+}
+
 /// Downloads and checks the setup of `version`, starts it and closes Studio. The setup closes the
 /// recorder and opens Naddle again when it is done. Progress goes from 0 to 1.
 #[tauri::command]
@@ -567,7 +663,14 @@ pub async fn install_update(
 ) -> Outcome<()> {
     let setup = tauri::async_runtime::spawn_blocking(move || {
         let last = std::cell::Cell::new(-1.0f32);
-        naddle_windows::update::download_setup(VERSION, &version, &|done| {
+        // An installed add-on comes along, so it is never left older than the recorder.
+        let installed = addon_path("voice").is_ok_and(|path| path.exists());
+        let addons: Vec<&str> = if installed {
+            vec![VOICE_PROGRAM]
+        } else {
+            Vec::new()
+        };
+        naddle_windows::update::download_setup(VERSION, &version, &addons, &|done| {
             // A message for each whole percent is plenty.
             if done >= 1.0 || done - last.get() >= 0.01 {
                 last.set(done);

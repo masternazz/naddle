@@ -3,6 +3,7 @@
 # Never run on a real PC: it clicks.
 $ErrorActionPreference = 'Continue'
 Start-Transcript C:\naddle\tray.log -Force | Out-Null
+Add-Type -AssemblyName Microsoft.VisualBasic
 . C:\naddle\studio-common.ps1
 Add-Type -Name W -Namespace N -MemberDefinition @'
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
@@ -25,8 +26,13 @@ function In-Front($what) {
 }
 # As a person does it, with Win+R: Windows lets a program come to the front only after real input.
 function Run($text) {
-  Key 0x5B $false; Key 0x52 $false; Key 0x52 $true; Key 0x5B $true; Start-Sleep 2
-  [Windows.Forms.SendKeys]::SendWait('"' + $text + '"{ENTER}')
+  Key 0x5B $false; Key 0x52 $false; Key 0x52 $true; Key 0x5B $true; Start-Sleep 1
+  # Keys sent before the Run box is up are lost; wait until it is the window in front.
+  for ($n = 0; $n -lt 20; $n++) { try { [Microsoft.VisualBasic.Interaction]::AppActivate('Run'); break } catch { Start-Sleep -Milliseconds 250 } }
+  Start-Sleep -Milliseconds 300
+  # Pasted, not typed: the box's autocomplete eats typed keys.
+  [Windows.Forms.Clipboard]::SetText('"' + $text + '"')
+  [Windows.Forms.SendKeys]::SendWait('^a^v{ENTER}')
 }
 function Cover { Start-Process notepad; Start-Sleep 3 }
 function Click($element, [switch]$Right) {
@@ -55,6 +61,8 @@ function Tray-Icon {
 
 try {
   Studios | Stop-Process -Force
+  # Covers left by an earlier run.
+  Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
   Run $link; Start-Sleep 6; In-Front 'first start'
   Cover; Run $link; In-Front 'again, behind another window'
   [N.U]::ShowWindow((Studios)[0].MainWindowHandle, 6) | Out-Null; Start-Sleep 1

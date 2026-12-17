@@ -128,7 +128,13 @@ impl Release {
         self.asset(SUMS_FILE)
     }
 
-    fn asset(&self, name: &str) -> Option<&Asset> {
+    /// The tag's version without `-alpha.1` or `+build`: what the program reports as its own.
+    pub fn program_version(&self) -> &str {
+        let full = self.version_text();
+        full.split(['-', '+']).next().unwrap_or(full)
+    }
+
+    pub fn asset(&self, name: &str) -> Option<&Asset> {
         self.assets.iter().find(|asset| asset.name == name)
     }
 }
@@ -137,6 +143,14 @@ impl Release {
 pub fn parse_releases(json: &str) -> Result<Vec<Release>, String> {
     serde_json::from_str(json)
         .map_err(|error| format!("the list of releases is unreadable: {error}"))
+}
+
+/// The first release that is not a draft and whose program version is `running`: the one that
+/// an add-on for the running Naddle comes from.
+pub fn release_for<'a>(releases: &'a [Release], running: &str) -> Option<&'a Release> {
+    releases
+        .iter()
+        .find(|release| !release.draft && release.program_version() == running)
 }
 
 /// The newest release above `running`, drafts left out. Test versions (alpha, beta, or marked as a
@@ -242,6 +256,28 @@ mod tests {
 
     fn v(text: &str) -> Version {
         Version::parse(text).unwrap_or_else(|| panic!("{text} should parse"))
+    }
+
+    #[test]
+    fn the_release_of_the_running_version_is_found_by_its_program_version() {
+        let release = |tag: &str, draft: bool| Release {
+            tag_name: tag.into(),
+            body: None,
+            draft,
+            prerelease: true,
+            assets: Vec::new(),
+        };
+        let list = [
+            release("v0.10.1-alpha.1", false),
+            release("v0.10.0-alpha.2", true),
+            release("v0.10.0-alpha.1", false),
+        ];
+        assert_eq!(list[0].program_version(), "0.10.1");
+        assert_eq!(
+            release_for(&list, "0.10.0").map(|r| r.tag_name.as_str()),
+            Some("v0.10.0-alpha.1")
+        );
+        assert!(release_for(&list, "0.9.0").is_none());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 Windows-first instant replay / game-clipping app.
 
-> **Status: alpha (0.9.0), usable, unsigned.** V3 is the current version: a Rust recorder in `rust/` and a
+> **Status: alpha (0.10.0), usable, unsigned.** V3 is the current version: a Rust recorder in `rust/` and a
 > Tauri/React desktop app in `studio/`. V2, the older C++ version, is still in `engine/` and `apps/`.
 > Don't claim more than `docs/v3/VALIDATION.md` says was tested.
 
@@ -71,7 +71,7 @@ path that the tool cleans up.
 - GPU-vendor independent: NVENC, AMF, Quick Sync, and a CPU fallback. Detect capability and
   fall back safely — never assume an encoder is present.
 - Fully local: no account, and it works fully offline. The network is used only when the user presses Check for updates
-  or Update now under Settings, Advanced. Never add automatic checks or prompts.
+  or Update now under Settings, Advanced, or Install on the Add-ons page. Never add automatic checks or prompts.
 - Audio tracks stay isolated (game / mic / voice chat / music / system).
 - Recording continues while a saved clip finalizes in the background.
 

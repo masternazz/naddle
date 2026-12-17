@@ -55,10 +55,10 @@ it("refuses a file over 2 MB before reading it", async () => {
 });
 
 function SoundPage({ start }: { start: Config }) {
-  const [draft, setDraft] = useState(start);
+  const [draft, setDraft] = useState<Config | null>(start);
   const kept = useRef<AudioChannel[] | null>(null);
   const switches = useRef<SoundSwitches | null>(null);
-  return <SoundTab draft={draft} setDraft={setDraft} devices={[]} kept={kept} switches={switches} />;
+  return <SoundTab draft={draft!} setDraft={setDraft} devices={[]} kept={kept} switches={switches} />;
 }
 
 it("has a music list beside voice chat, offers only what is on neither list and not a game, and looks again", async () => {

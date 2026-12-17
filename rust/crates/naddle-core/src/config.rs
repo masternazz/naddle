@@ -249,6 +249,10 @@ pub struct V3Config {
     /// Missing in an older file means false, so people who already use Naddle never see the card.
     #[serde(default)]
     pub welcome_pending: bool,
+    /// Shows the one-time note that Voice clipping is now an add-on. Missing in an older file
+    /// means true; a new config has nothing to explain, so false.
+    #[serde(default = "yes")]
+    pub addons_note_pending: bool,
 }
 
 /// The saved form of a chosen window: its handle, then the program that owned it.
@@ -281,6 +285,7 @@ impl V3Config {
             voice_clip: VoiceClipSettings::default(),
             edit_choices: EditChoices::default(),
             welcome_pending: true,
+            addons_note_pending: false,
         }
     }
 }
@@ -540,5 +545,14 @@ mod tests {
         old.as_object_mut().unwrap().remove("welcome_pending");
         let read: V3Config = serde_json::from_value(old).unwrap();
         assert!(!read.welcome_pending);
+    }
+
+    #[test]
+    fn the_add_ons_note_is_pending_in_an_older_file_and_not_in_a_new_config() {
+        assert!(!V3Config::new(PathBuf::from(r"C:\Clips")).addons_note_pending);
+        let mut old = serde_json::to_value(V3Config::new(PathBuf::from(r"C:\Clips"))).unwrap();
+        old.as_object_mut().unwrap().remove("addons_note_pending");
+        let read: V3Config = serde_json::from_value(old).unwrap();
+        assert!(read.addons_note_pending);
     }
 }

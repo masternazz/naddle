@@ -1,5 +1,6 @@
 //! Platform-independent Naddle V3 types and policies.
 
+pub mod addons;
 mod assembler;
 mod audio_plan;
 mod auto_game;
@@ -73,7 +74,7 @@ pub use storage_limit::{Recycled, clips_to_recycle, empty_trash, enforce_storage
 pub use storage_policy::{StorageDecision, decide_storage};
 pub use update::{
     Asset, RELEASES_URL, Release, SUMS_FILE, UpdateSettings, Version, WebAddress, expected_sha256,
-    newest_release, parse_releases, web_address,
+    newest_release, parse_releases, release_for, web_address,
 };
 pub use v2_import::{V2Import, import_v2};
 pub use voice::{Downmix, VoiceChain, VoiceSettings, gate_for_floor};

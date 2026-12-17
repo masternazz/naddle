@@ -1,5 +1,6 @@
 # Builds V3 and writes out\package\Naddle-Setup-<version>.exe (Inno Setup 6.5 or newer) and
-# out\package\SHA256SUMS.txt with its checksum.
+# out\package\SHA256SUMS.txt with its checksum. It also stages naddle-voice.exe and checksums it as its own
+# release file.
 # -Iscc names ISCC.exe if it is not found by itself.
 [CmdletBinding()]
 param([switch]$SkipBuild, [string]$Iscc)
@@ -39,7 +40,7 @@ $stage = "$root\out\package\Naddle-V3-$version"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item "$root\rust\target\release\naddle-host.exe", "$root\rust\target\release\naddle-doctor.exe",
-  "$root\studio\src-tauri\target\release\naddle-studio.exe" $stage
+  "$root\rust\target\release\naddle-voice.exe", "$root\studio\src-tauri\target\release\naddle-studio.exe" $stage
 
 # Inno Setup: the parameter, the environment, the registry, then the usual folders.
 function Find-Iscc {
@@ -93,8 +94,10 @@ foreach ($needle in $needles) {
   }
 }
 
-# Attached to the release beside the setup; Studio's updater checks the download against it.
-# The format of sha256sum: the hash, two spaces, the file name.
-$hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-[IO.File]::WriteAllText("$out\SHA256SUMS.txt", "$hash  Naddle-Setup-$version.exe`n")
-Write-Host ("Packaged $setup ({0:N1} MB) and SHA256SUMS.txt" -f ((Get-Item $setup).Length / 1MB))
+# Attached to the release beside the setup; Studio's updater checks the downloads against it.
+# The format of sha256sum: the hash, two spaces, the file name. The setup first.
+$voice = Join-Path $out 'naddle-voice.exe'
+Copy-Item (Join-Path $stage 'naddle-voice.exe') $voice -Force
+$line = { param($path) "$((Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path $path -Leaf)`n" }
+[IO.File]::WriteAllText("$out\SHA256SUMS.txt", (& $line $setup) + (& $line $voice))
+Write-Host ("Packaged $setup ({0:N1} MB), $voice and SHA256SUMS.txt" -f ((Get-Item $setup).Length / 1MB))

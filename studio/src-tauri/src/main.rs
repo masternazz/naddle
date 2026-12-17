@@ -91,6 +91,9 @@ fn main() {
             commands::app_version,
             commands::check_update,
             commands::install_update,
+            commands::addons,
+            commands::install_addon,
+            commands::remove_addon,
             commands::play_save_sound,
             commands::choose_save_sound,
         ])

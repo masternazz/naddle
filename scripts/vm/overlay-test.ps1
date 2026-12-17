@@ -41,6 +41,9 @@ try {
   $c.clip_root = "$env:USERPROFILE\Videos\Naddle test"
   # The overlay follows a game; while a whole screen is recorded there is none.
   $c.defaults.capture = 'AutoGame'
+  # The panel key must not clash with a saved key (the record test leaves Ctrl+Shift+F11 as the recording key),
+  # or the recorder sets the settings aside as damaged and uses the backup.
+  $c.hotkeys = @($c.hotkeys | Where-Object { $_.keys -ne 'Ctrl+Shift+F11' })
   $c | Add-Member -Force overlay ([pscustomobject]@{ enabled = $true; dot = $true; messages = $true; corner = 'TopRight'; panel_hotkey = 'Ctrl+Shift+F11' })
   $c.profiles = @([pscustomobject]@{ name = 'Notepad'; matcher = [pscustomobject]@{ FileName = 'Notepad.exe' }; overrides = [pscustomobject]@{} })
   # Without a byte order mark, which PowerShell 5 adds with -Encoding UTF8.

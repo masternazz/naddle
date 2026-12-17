@@ -44,12 +44,12 @@ export function GamesTab({ draft, setDraft }: { draft: Config; setDraft: (next: 
       <fieldset>
         <legend>Add a game</legend>
         {running !== null && (
-          <div role="group" aria-label="Running now">
-            <h3>Running now</h3>
+          <div role="group" aria-labelledby="running-now">
+            <h2 id="running-now">Running now</h2>
             {offered.map((name) => (
               <button key={name} type="button" onClick={() => add(name)}>{name}</button>
             ))}
-            {offered.length === 0 && <p className="note">No other program has a window open.</p>}
+            {offered.length === 0 && <p className="note">{running.length === 0 ? "No other program has a window open." : "Every program with a window open already has a profile."}</p>}
           </div>
         )}
         <button type="button" onClick={look}>Look again</button>
