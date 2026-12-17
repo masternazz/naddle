@@ -1,5 +1,6 @@
 # Builds V3 and writes out\package\Naddle-Setup-<version>.exe (Inno Setup 6.5 or newer) and
-# out\package\SHA256SUMS.txt with its checksum.
+# out\package\SHA256SUMS.txt with its checksum. It also stages naddle-voice.exe and checksums it as its own
+# release file.
 # -Iscc names ISCC.exe if it is not found by itself.
 [CmdletBinding()]
 param([switch]$SkipBuild, [string]$Iscc)

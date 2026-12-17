@@ -493,13 +493,13 @@ pub fn apply_voice_clip(
             None
         }
         Err(error) => {
-            service
+            let changed = service
                 .lifecycle()
                 .set_voice_clip_error(Some(error.clone()));
             if error != OTHER_VERSION {
                 restarts.ended(now);
             }
-            Some(format!("Voice clipping did not start: {error}"))
+            changed.then(|| format!("Voice clipping did not start: {error}"))
         }
     }
 }

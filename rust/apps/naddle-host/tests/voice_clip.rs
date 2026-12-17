@@ -524,3 +524,35 @@ async fn an_add_on_that_ends_is_started_again_only_after_the_back_off() {
     assert_eq!(starts.load(Ordering::SeqCst), 2);
     assert_eq!(service.status_now().voice_clip_error, None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_start_error_gives_one_message_and_a_new_one_gives_another() {
+    let rig = Rig::new("voice-error-once");
+    let app = setup_host(&rig, &enabled_config(&rig), "erroronce");
+    let service = app.service();
+    let error = Arc::new(Mutex::new("no microphone".to_string()));
+    let current = Arc::clone(&error);
+    let program = installed(Box::new(move |_, _| Err(current.lock().unwrap().clone())));
+    let (_, mut rx) = tokio::sync::mpsc::channel::<VoiceEvent>(1);
+    let (mut applied, mut active, mut restarts) = (None, None, Restarts::default());
+    let t0 = Instant::now();
+    let mut tick = |now| {
+        apply_voice_clip(
+            &service,
+            &program,
+            &mut rx,
+            &mut applied,
+            &mut active,
+            &mut restarts,
+            now,
+        )
+    };
+    let first = "Voice clipping did not start: no microphone";
+    assert_eq!(tick(t0).as_deref(), Some(first));
+    assert_eq!(tick(t0 + Duration::from_secs(120)), None);
+    *error.lock().unwrap() = "device busy".into();
+    assert_eq!(
+        tick(t0 + Duration::from_secs(240)).as_deref(),
+        Some("Voice clipping did not start: device busy")
+    );
+}

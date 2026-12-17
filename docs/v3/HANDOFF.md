@@ -25,7 +25,7 @@ clippy, tsc and `scripts/check-anticheat.ps1` clean. Proven on the test VM: see 
 
 ## Where things are (2026-12-04)
 
-All under `H:\vscode\_archive\`. `main` and `feat/naddle-v3` are pushed and the same.
+All in the maintainer's local archive. `main` and `feat/naddle-v3` are pushed and the same.
 
 | Folder | Branch | State |
 |---|---|---|
@@ -57,7 +57,7 @@ a shell belongs to the app too and was gone after the app updated itself.
 - The owner's PC still needs that real installation.
 
 **Video:** `naddle-0.4.0-alpha.1.mp4` is attached to the 0.4.0 release and linked from the README. Its project is
-`H:\vscode\_archive\naddle-video` (not a git repo; read the end of `STATUS.md`). The voice was made on the free
+the maintainer's local `naddle-video` folder (not a git repo; read the end of `STATUS.md`). The voice was made on the free
 ElevenLabs plan, so the video stays non-commercial and its title must keep "elevenlabs.io" wherever it is posted.
 
 **On-screen overlay (2026-12-04, branch `feat/overlay`, off by default).** `OVERLAY.md` says what it does, how it is
@@ -124,7 +124,7 @@ its remote debugging port. `timedemo` gives the frame rate without extra tools.
 - No capture, focus stealing, key injection or sound on the desktop PC without a go-ahead, and not
   while the owner is gaming. Do not click security prompts for the owner.
 - The owner's installed V3 may be recording: ask before closing or updating it.
-- Do not replace the installed V2 copy at `I:\Downloads\Naddle-0.1.0`, or touch real
+- Do not replace the installed V2 copy, or touch real
   `Videos\Naddle` data in tests.
 
 **Add-ons (0.10.0, 2026-12).** Voice clipping is an add-on, the program `rust/apps/naddle-voice`. It talks JSON lines

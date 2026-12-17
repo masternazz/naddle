@@ -230,6 +230,14 @@ try {
   Write-Output "measure voice card: $card"
   Check 'add-on sampled while listening' ([bool]$voiceUse -and $listening)
 
+  # 4b. The add-on never outlives the recorder: force-stop only the recorder, then start it again.
+  Stop-Process -Id $hostId -Force
+  Check 'recorder killed: add-on ends within 5 s' (Until 5 { (Voices).Count -eq 0 })
+  Start-Process "$target\naddle-host.exe" -WorkingDirectory $target
+  Check 'recorder runs again after the kill' (Until 20 { (Get-Process naddle-host -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$target\naddle-host.exe" }) })
+  $hostId = @(Get-Process naddle-host)[0].Id
+  Check 'add-on runs again after the recorder restart (voice_clip still on)' (Until 30 { (Voices | Where-Object { $_.Path -eq "$target\naddle-voice.exe" }).Count -ge 1 })
+
   # 5. A stopped add-on is started again; the recorder never stopped.
   $oldVoice = (Voices | Select-Object -First 1).Id
   Stop-Process -Id $oldVoice -Force

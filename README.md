@@ -30,7 +30,7 @@ Naddle in 100 seconds (voice: elevenlabs.io) · [1080p file](https://github.com/
 ## Install
 
 1. Download `Naddle-Setup-<version>.exe` from [Releases](https://github.com/masternazz/naddle/releases) and run it.
-   It installs for your account only and needs no administrator rights. Running it again updates Naddle.
+   It installs for your account only and needs no administrator rights. Running it again updates Naddle (see Add-ons below if you use one).
 2. Start a game. Naddle is already recording, and it starts again when you sign in.
 
 Open **Naddle V3** from the Start menu for your clips and settings. On first start Naddle picks a quality for your PC
@@ -122,7 +122,7 @@ extra volume, all off until you turn them on.
 
 Overlay and Mic clean-up are built in, each with a switch on the Add-ons page that shows what it costs when on. Voice
 clipping is a download: press **Install** on that page and Naddle fetches `naddle-voice.exe` for your version of
-Naddle, and **Remove** deletes it again. Your phrases are kept. Updating Naddle also updates an installed add-on.
+Naddle, and **Remove** deletes it again. Your phrases are kept. Update now also updates an installed add-on. After running a newer setup by hand, press Install again on the Add-ons page.
 On a test PC (8 cores, 8 GB) Voice clipping took 11 MB and 0.4% of the processor, and Mic clean-up under 1 MB and
 under 2%; the Overlay was not measured, because that PC had no game.
 
