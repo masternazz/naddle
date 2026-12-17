@@ -5,8 +5,8 @@ use naddle_core::{
     AudioChannel, CaptureKind, CaptureMode, ChannelSource, ChannelStatus, Chord, ClipInfo,
     Document, ExecutableIdentity, Favorites, FocusPrivacy, GameWindow, HostStatus, HotkeyBinding,
     RecorderPhase, RecorderSettings, ShowClip, StorageDecision, StorageHealth, StoreError,
-    V3Config, VoiceClipSettings, VoiceSettings, decide_storage, enforce_storage_limit, has_profile,
-    is_game, parse_window_value, plan_audio, resolve_profile,
+    V3Config, VoiceClipSettings, VoiceSettings, decide_storage, enforce_storage_limit, is_game,
+    parse_window_value, plan_audio, rank, resolve_profile,
 };
 use naddle_ipc::ReplyCode;
 use naddle_windows::{OverlayView, SessionEnd};
@@ -512,8 +512,8 @@ impl HostLifecycle {
     }
 
     /// Auto Game's choice of window, given the one that has stayed in front. The game being
-    /// recorded is kept, so looking at something else does not discard its buffer; only an app
-    /// with a profile takes over from one without.
+    /// recorded is kept, so looking at something else does not discard its buffer; only a
+    /// better-ranked game takes over (see `rank`).
     pub fn observe_foreground(&mut self, front: Option<&GameWindow>) {
         if !self.auto_game() {
             return;
@@ -539,12 +539,12 @@ impl HostLifecycle {
             State::Waiting => true,
             State::Faulted(_) => new_window,
             State::Running => {
+                let profiles = &self.config.profiles;
                 new_window
-                    && has_profile(front, &self.config.profiles)
                     && self
                         .game
                         .as_ref()
-                        .is_some_and(|game| !has_profile(game, &self.config.profiles))
+                        .is_some_and(|game| rank(front, profiles) > rank(game, profiles))
             }
         };
         if switch {

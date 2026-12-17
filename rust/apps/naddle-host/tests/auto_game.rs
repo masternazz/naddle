@@ -188,3 +188,54 @@ fn clips_are_filed_under_the_game() {
     assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
     assert!(rig.files()[0].starts_with("game 2"), "{:?}", rig.files());
 }
+
+fn shaped(id: isize, exe: &str, fills_monitor: bool, known_game: bool) -> GameWindow {
+    GameWindow {
+        fills_monitor,
+        known_game,
+        ..window(id, exe)
+    }
+}
+
+#[test]
+fn a_known_game_in_a_window_arms() {
+    let rig = rig("windowed");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&shaped(3, "game.exe", false, true)));
+    assert_eq!(rig.calls(), ["start paused=false window=3 fps=60"]);
+}
+
+#[test]
+fn a_full_screen_known_game_takes_over_from_a_windowed_one() {
+    let rig = rig("better");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&shaped(1, "launcher.exe", false, true)));
+    rig.calls();
+
+    host.observe_foreground(Some(&shaped(2, "game.exe", true, true)));
+    assert_eq!(rig.calls(), ["stop", "start paused=false window=2 fps=60"]);
+}
+
+#[test]
+fn a_windowed_known_program_does_not_take_over_from_a_full_screen_game() {
+    let rig = rig("equal");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&shaped(1, "game.exe", true, false)));
+    rig.calls();
+    host.observe_foreground(Some(&shaped(2, "other.exe", false, true)));
+    assert!(rig.calls().is_empty(), "equal rank, the buffer is kept");
+}
+
+#[test]
+fn a_full_screen_app_does_not_take_over_from_a_known_game() {
+    let rig = rig("lower");
+    let mut host = rig.lifecycle();
+    host.start();
+    host.observe_foreground(Some(&shaped(1, "game.exe", true, true)));
+    rig.calls();
+    host.observe_foreground(Some(&shaped(2, "app.exe", true, false)));
+    assert!(rig.calls().is_empty(), "lower rank, the buffer is kept");
+}

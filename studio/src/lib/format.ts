@@ -50,7 +50,7 @@ export const PHASES: Record<Phase | "Offline", { title: string; help: string; to
   Idle: { title: "Recorder is idle", help: "Nothing is being captured.", tone: "hold" },
   WaitingForGame: {
     title: "Waiting for a game",
-    help: "Open a full-screen game, or add a profile for a windowed one.",
+    help: "Open a game, or add a profile for one that is not found by itself.",
     tone: "hold",
   },
   Buffering: { title: "Replay is ready", help: "The last moments are being kept.", tone: "ready" },

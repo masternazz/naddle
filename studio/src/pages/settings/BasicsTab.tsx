@@ -71,7 +71,7 @@ export function BasicsTab({ draft, setDraft, displays }: {
           Source
           <select value={capture}
             onChange={(e) => set({ capture: e.target.value === "AutoGame" ? "AutoGame" : { Display: e.target.value } })}>
-            <option value="AutoGame">Auto Game (full-screen and profiled apps)</option>
+            <option value="AutoGame">Auto Game (games, full-screen and profiled apps)</option>
             {displays.map((display, index) => (
               <option key={display.id} value={display.id}>
                 Screen {index + 1}: {display.width}×{display.height}{display.primary ? " (main)" : ""}
