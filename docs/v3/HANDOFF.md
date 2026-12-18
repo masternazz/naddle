@@ -35,7 +35,7 @@ All in the maintainer's local archive. `main` and `feat/naddle-v3` are pushed an
 | `naddle` | base checkout | has an uncommitted `apps/recorder-host/main.cpp`; leave it alone |
 
 GitHub `masternazz/naddle` is public (since 2026-12-04). Pre-releases: v0.1.0-alpha.1/2 (V2), v0.3.0-alpha.1/2/3 and
-v0.4.0-alpha.1, v0.5.0-alpha.1 (V3, the first with a setup and an updater), v0.5.1-alpha.1 (the long-recording key), v0.5.2-alpha.1 (the panel says when a game keeps the focus), v0.5.3-alpha.1 (voice clipping, off by default), v0.6.0-alpha.1 (the Library), v0.7.0-alpha.1 (the Music track), v0.8.0-alpha.1 (the trim editor), v0.9.0-alpha.1 (Settings in five tabs) and v0.10.0-alpha.1 (Add-ons, with Voice clipping as a download).
+v0.4.0-alpha.1, v0.5.0-alpha.1 (V3, the first with a setup and an updater), v0.5.1-alpha.1 (the long-recording key), v0.5.2-alpha.1 (the panel says when a game keeps the focus), v0.5.3-alpha.1 (voice clipping, off by default), v0.6.0-alpha.1 (the Library), v0.7.0-alpha.1 (the Music track), v0.8.0-alpha.1 (the trim editor), v0.9.0-alpha.1 (Settings in five tabs), v0.10.0-alpha.1 (Add-ons, with Voice clipping as a download) and v0.10.1-alpha.1 (Auto Game finds windowed games and skips chat, music and launchers).
 
 **Installed on the owner's PC on 2026-12-03** (updated to 0.4.0 the same evening with their yes, `%LOCALAPPDATA%\Programs\Naddle V3`, starts at sign-in,
 default settings). V2's start entry is still there, but the owner had already disabled it in Windows, so
