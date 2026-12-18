@@ -282,3 +282,25 @@ Install again is needed) and made a voice start error show one tray message rath
 setup built after that, setup 29, updater 18 and Add-ons 30 passed again.
 Not tested: a spoken phrase saving a clip (nobody spoke into the VM's microphone), and Naddle with a real game or by
 the owner.
+
+## 0.10.1, 2026-12-17
+
+Auto Game picks the game. A chat or music program that went full screen (a stream watched full screen in Discord, a
+music app's full-screen player) was recorded instead of the game, with the overlay over it, and a game in a window was
+not found. Now Discord and the programs on the voice chat and music lists, launchers (Steam, the Riot, EA, Epic,
+Ubisoft, GOG, Battle.net, Rockstar and Minecraft launchers, Playnite) and common tools sold on Steam are never the game
+unless they have a profile; a program installed as a game (a Steam library, an Xbox games folder, an Epic install) or
+one Windows' Game Bar has seen as a game counts even in a window, but not its crash reporters, anti-cheat helpers or
+installers; a maximized window with a title bar no longer counts as full screen; a better match takes over from the
+first pick (a profile over everything, then a known game that fills its monitor, then one that is either); and for 60 s
+after a game closes only a full-screen known game or one with a profile replaces its kept replay. The recorder prints
+the file name of the program it starts recording. All automated checks pass (Rust 371, Studio 203). On VM 159 with
+`Naddle-Setup-0.10.1.exe`: setup 29, updater 18 (0.10.1 to a stand-in 0.10.2), overlay 10, recording key 4, panel 6,
+Add-ons 30, and the new game check 6 (`gamepick-test.ps1`, with stand-in programs: a full-screen `Discord.exe` was not
+recorded, a windowed program in a Steam library folder was, a full-screen one in a Steam library took over from it,
+and neither the windowed one nor Discord took it back). Earlier on the same build: tray and window 12 of 13 (the known
+focus timing), the Library 10, one output device 8, the trim editor 9, Settings 30 and the mixer check. On a real PC,
+read-only: the Steam, EA, Riot and Titanfall 2 games installed there were all found as games, and Discord, the music
+app, Steam, the browser and the launchers were not. The overlay check had failed because the VM had saved 43 Notepad
+windows that Notepad reopened and brought forward one after the other; the checks now close Notepad with no windows
+saved. Not tested: a real game on the VM, and Naddle with a real game by the owner.

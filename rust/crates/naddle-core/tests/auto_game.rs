@@ -6,6 +6,7 @@ fn window(exe: &str, fills_monitor: bool) -> GameWindow {
         window: 1,
         executable: exe.into(),
         fills_monitor,
+        known_game: false,
     }
 }
 
@@ -20,7 +21,7 @@ fn profile(name: &str) -> GameProfile {
 #[test]
 fn a_full_screen_app_or_a_profiled_one_is_a_game() {
     let profiles = [profile("windowed.exe")];
-    let game = |exe, full| is_game(&window(exe, full), &profiles, &[]);
+    let game = |exe, full| is_game(&window(exe, full), &profiles, &[], &[]);
     assert!(game(r"C:\Games\full.exe", true));
     assert!(game(r"C:\Games\Windowed.EXE", false));
     assert!(!game(r"C:\Apps\chat.exe", false), "an ordinary window");
@@ -33,7 +34,7 @@ fn windows_itself_and_naddle_are_never_games() {
         r"C:\Windows\System32\LockApp.exe",
         r"C:\Naddle\naddle-studio.exe",
     ] {
-        assert!(!is_game(&window(exe, true), &[], &[]), "{exe}");
+        assert!(!is_game(&window(exe, true), &[], &[], &[]), "{exe}");
     }
 }
 
@@ -44,7 +45,8 @@ fn the_users_exclusions_beat_full_screen_and_profiles() {
     assert!(!is_game(
         &window(r"C:\video.exe", true),
         &profiles,
-        &excluded
+        &excluded,
+        &[]
     ));
 }
 

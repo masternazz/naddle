@@ -34,7 +34,7 @@ pub use assembler::{
 pub use audio_plan::{
     AudioPlan, AudioSource, PlannedChannel, ProcessEntry, plan_audio, stamp_is_sane, voice_root,
 };
-pub use auto_game::{GameWindow, Settle, has_profile, is_game};
+pub use auto_game::{GameWindow, Settle, has_profile, is_game, rank};
 pub use buffer_plan::{BufferKind, BufferPlan, plan_buffer};
 pub use catalog::{Catalog, CatalogError, ClipRecord};
 pub use channels::{

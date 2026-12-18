@@ -17,8 +17,9 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
+    WS_CAPTION, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -103,6 +104,7 @@ pub fn foreground() -> Option<GameWindow> {
         SetThreadDpiAwarenessContext(previous);
         Some(GameWindow {
             window: window.0 as isize,
+            known_game: crate::game_library::is_known_game(&executable),
             executable,
             fills_monitor,
         })
@@ -174,14 +176,14 @@ pub(crate) fn executable(process: u32) -> Option<PathBuf> {
     Some(String::from_utf16_lossy(&buffer[..length as usize]).into())
 }
 
-/// A maximised window stops at the taskbar; a full-screen or borderless game does not.
+/// A full-screen or borderless game covers its whole monitor.
 pub(crate) fn fills_monitor(window: HWND) -> bool {
     let mut area = RECT::default();
     let mut monitor = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: both outputs are valid and `monitor` declares its size.
+    // SAFETY: both outputs are valid and `monitor` declares its size; the rest take any handle.
     unsafe {
         if GetWindowRect(window, &mut area).is_err()
             || !GetMonitorInfoW(
@@ -192,9 +194,16 @@ pub(crate) fn fills_monitor(window: HWND) -> bool {
         {
             return false;
         }
+        let style = GetWindowLongW(window, GWL_STYLE) as u32;
+        covers(area, monitor.rcMonitor, IsZoomed(window).as_bool(), style)
     }
-    let screen = monitor.rcMonitor;
-    area.left <= screen.left
+}
+
+/// A maximised window with a title bar is an app, even where it covers the monitor because there is
+/// no taskbar or the taskbar hides itself. A maximised borderless window can still be a game.
+fn covers(area: RECT, screen: RECT, maximised: bool, style: u32) -> bool {
+    !(maximised && style & WS_CAPTION.0 == WS_CAPTION.0)
+        && area.left <= screen.left
         && area.top <= screen.top
         && area.right >= screen.right
         && area.bottom >= screen.bottom
@@ -203,6 +212,36 @@ pub(crate) fn fills_monitor(window: HWND) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::WS_POPUP;
+
+    #[test]
+    fn a_maximised_window_with_a_title_bar_is_not_full_screen() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let taskbar = RECT {
+            bottom: 1040,
+            ..screen
+        };
+        let caption = WS_CAPTION.0;
+        let popup = WS_POPUP.0;
+        assert!(covers(screen, screen, false, popup), "borderless game");
+        assert!(
+            covers(screen, screen, true, popup),
+            "maximised borderless game"
+        );
+        assert!(
+            !covers(screen, screen, true, caption),
+            "maximised app, hidden taskbar"
+        );
+        assert!(
+            !covers(taskbar, screen, false, caption),
+            "stops at the taskbar"
+        );
+    }
 
     #[test]
     fn running_programs_are_sorted_once_each_without_naddle() {

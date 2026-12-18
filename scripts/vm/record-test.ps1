@@ -28,7 +28,7 @@ function Run($text) {
 }
 
 try {
-  Get-Process naddle-host, naddle-studio, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process naddle-host, naddle-studio -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Notepad
   Start-Sleep 2
   if (-not (Test-Path $config)) {
     New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null

@@ -40,6 +40,7 @@ fn game(id: isize, exe: &str) -> GameWindow {
         window: id,
         executable: format!(r"C:\Games\{exe}").into(),
         fills_monitor: true,
+        known_game: false,
     }
 }
 

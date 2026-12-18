@@ -157,8 +157,11 @@ request for the list of releases that names only Naddle's version, while GitHub 
 website. Install on the Add-ons page also contacts GitHub, and only for the file of the version you run, which is checked
 against its checksum. Nothing is installed until you press Update now or Install.
 
-**Which games.** Full-screen and borderless games are found by themselves. Add a windowed game, or give one game its own
-quality, on the Games tab in Settings; pick it from the programs that are running. HDR games are saved as normal SDR video.
+**Which games.** A game installed through Steam, Epic or the Xbox app, or one Windows' Game Bar knows, is found by itself,
+even in a window. So is any other app that covers its whole monitor (not a maximized window). When two qualify, a
+full-screen known game wins over a windowed or unknown one. Add any other game, or give one game its own quality, on the
+Games tab in Settings; pick it from the programs that are running. A profile wins over everything. Programs on the voice chat and
+music lists are never picked as the game unless you make a profile for one. HDR games are saved as normal SDR video.
 
 ## Before you rely on it
 
