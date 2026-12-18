@@ -30,7 +30,7 @@ function Run($text) {
 }
 
 try {
-  Get-Process naddle-host, naddle-studio, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process naddle-host, naddle-studio -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Notepad
   Start-Sleep 2
   # A first run has no settings file until something is changed; start from one a Studio test saved.
   if (-not (Test-Path $config)) {

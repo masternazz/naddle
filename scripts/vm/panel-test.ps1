@@ -49,7 +49,7 @@ function Timeline($label) {
 }
 
 try {
-  Get-Process naddle-host, naddle-studio, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process naddle-host, naddle-studio -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Notepad
   Start-Sleep 2
   Remove-Item "$config.corrupt-*" -ErrorAction SilentlyContinue
   if (-not (Test-Path $config)) { Copy-Item C:\naddle\run\Naddle\v3\config.json $config }

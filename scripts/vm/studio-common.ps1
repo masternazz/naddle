@@ -46,3 +46,11 @@ function Open-Studio {
   [N.U]::SetForegroundWindow($studio.MainWindowHandle) | Out-Null
   $script:win = [Windows.Automation.AutomationElement]::FromHandle($studio.MainWindowHandle)
 }
+# Notepad reopens every window it had when it was ended by force, each taking the front in turn for seconds,
+# so Auto Game sees a different window every tick. Its saved windows are dropped first: one window, at once.
+function Stop-Notepad {
+  Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Sleep 1
+  $state = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState"
+  Remove-Item "$state\WindowState", "$state\TabState" -Recurse -Force -ErrorAction SilentlyContinue
+}
