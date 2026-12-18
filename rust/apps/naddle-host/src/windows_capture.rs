@@ -66,6 +66,13 @@ fn check_owner(window: isize, expected: &Path) -> Result<(), String> {
     }
 }
 
+/// Which program Auto Game records, for the output beside the phase lines: its file name only, never
+/// its folder or a window title.
+fn recording_line(game: Option<&GameWindow>) -> Option<String> {
+    let name = game?.executable.file_name()?;
+    Some(format!("recording {}", name.to_string_lossy()))
+}
+
 impl CapturePort for WindowsCapture {
     fn start(&mut self, plan: &CaptureStart) -> Result<(), String> {
         let settings = &plan.settings;
@@ -131,6 +138,9 @@ impl CapturePort for WindowsCapture {
             "encoding {:?} with {}",
             recorder.started.codec, recorder.started.encoder
         );
+        if let Some(line) = recording_line(plan.game.as_ref()) {
+            println!("{line}");
+        }
         for missing in &recorder.started.missing_audio {
             eprintln!("audio not captured: {missing}");
         }
@@ -249,5 +259,25 @@ impl CapturePort for WindowsCapture {
     fn add_marker(&mut self) -> Result<(), String> {
         let recorder = self.recorder.as_ref().ok_or("nothing is being captured")?;
         recorder.add_marker().map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recorded_program_is_named_by_its_file_name_only() {
+        let game = GameWindow {
+            window: 1,
+            executable: r"D:\Games\Some Game\game.exe".into(),
+            fills_monitor: false,
+            known_game: true,
+        };
+        assert_eq!(
+            recording_line(Some(&game)).as_deref(),
+            Some("recording game.exe")
+        );
+        assert_eq!(recording_line(None), None);
     }
 }
