@@ -8,6 +8,15 @@ import { PRESETS, presetOf, type Preset } from "../../lib/quality";
 
 const GB = 1024 ** 3;
 
+export function displayLabel(display: Display, index: number): string {
+  const name = display.name.trim();
+  const size = `${display.width}×${display.height}`;
+  if (name) {
+    return `Screen ${index + 1}: ${name} (${size}${display.primary ? ", main" : ""})`;
+  }
+  return `Screen ${index + 1}: ${size}${display.primary ? " (main)" : ""}`;
+}
+
 export function BasicsTab({ draft, setDraft, displays }: {
   draft: Config;
   setDraft: (next: Config) => void;
@@ -74,7 +83,7 @@ export function BasicsTab({ draft, setDraft, displays }: {
             <option value="AutoGame">Auto Game (games, full-screen and profiled apps)</option>
             {displays.map((display, index) => (
               <option key={display.id} value={display.id}>
-                Screen {index + 1}: {display.width}×{display.height}{display.primary ? " (main)" : ""}
+                {displayLabel(display, index)}
               </option>
             ))}
             {capture === "window" && <option value="window">A chosen window</option>}

@@ -200,6 +200,7 @@ export interface AddonsInfo { voice: AddonInfo }
 
 export interface Display {
   id: string;
+  name: string;
   width: number;
   height: number;
   primary: boolean;
