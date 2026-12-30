@@ -51,10 +51,17 @@ fn capture_report(probe: bool) -> Result<(), CapabilityError> {
     let displays = capture::displays()?;
     for display in &displays {
         let primary = if display.primary { ", primary" } else { "" };
-        println!(
-            "{}: {}x{}{primary}",
-            display.id, display.width, display.height
-        );
+        if display.name.is_empty() {
+            println!(
+                "{}: {}x{}{primary}",
+                display.id, display.width, display.height
+            );
+        } else {
+            println!(
+                "{} ({}): {}x{}{primary}",
+                display.id, display.name, display.width, display.height
+            );
+        }
     }
     println!(
         "capturable windows: {} (titles are not read)",

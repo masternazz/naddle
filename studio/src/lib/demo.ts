@@ -157,7 +157,7 @@ export function demoApi(): Api {
     saveSettings: async (next) => {
       config = structuredClone(next);
     },
-    displays: async () => [{ id: "display:\\\\.\\DISPLAY1", width: 2560, height: 1440, primary: true }],
+    displays: async () => [{ id: "display:\\\\.\\DISPLAY1", name: "LG UltraGear", width: 2560, height: 1440, primary: true }],
     audioDevices: async () => [
       ...["Gaming", "Chat", "Media", "Aux", "Microphone"].map((kind, index) => ({
         id: `sonar-out-${index}`, name: `SteelSeries Sonar - ${kind} (SteelSeries Sonar Virtual Audio Device)`, input: false, default: false,

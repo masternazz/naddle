@@ -282,6 +282,7 @@ pub async fn v2_undo(app: AppHandle) -> Outcome<()> {
 #[derive(Serialize)]
 pub struct Display {
     id: String,
+    name: String,
     width: u32,
     height: u32,
     primary: bool,
@@ -294,6 +295,7 @@ pub fn list_displays() -> Outcome<Vec<Display>> {
         .into_iter()
         .map(|d| Display {
             id: d.id,
+            name: d.name,
             width: d.width,
             height: d.height,
             primary: d.primary,
